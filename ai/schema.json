@@ -1,0 +1,83 @@
+{
+  "type": "object",
+  "properties": {
+    "status": {
+      "type": "string",
+      "enum": [
+        "정상",
+        "주의",
+        "문제"
+      ]
+    },
+    "title": {
+      "type": "string"
+    },
+    "root_cause_check": {
+      "type": "string"
+    },
+    "cause": {
+      "type": "string"
+    },
+    "evidence": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "consequences": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "fixable": {
+      "type": "boolean"
+    },
+    "prescriptions": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "P01",
+          "P02",
+          "P03",
+          "P04",
+          "P05",
+          "P06",
+          "P07",
+          "P08",
+          "P09",
+          "P10",
+          "P11",
+          "P12",
+          "P13",
+          "P14",
+          "P15",
+          "P16",
+          "P17",
+          "P18",
+          "P19",
+          "P20",
+          "P21",
+          "P22",
+          "P23"
+        ]
+      },
+      "maxItems": 3
+    },
+    "explain": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "status",
+    "title",
+    "root_cause_check",
+    "cause",
+    "evidence",
+    "consequences",
+    "fixable",
+    "prescriptions",
+    "explain"
+  ]
+}

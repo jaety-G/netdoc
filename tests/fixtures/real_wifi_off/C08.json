@@ -1,0 +1,46 @@
+{
+ "proxy": {
+  "enabled": false,
+  "server": "",
+  "host": "",
+  "port": 0,
+  "reachable": null,
+  "bypass": "",
+  "pac": ""
+ },
+ "hosts": {
+  "path": "C:\\Windows\\System32\\drivers\\etc\\hosts",
+  "entries": []
+ },
+ "firewall": {
+  "profiles": [
+   {
+    "name": "Domain",
+    "enabled": "True",
+    "default_outbound": "NotConfigured"
+   },
+   {
+    "name": "Private",
+    "enabled": "True",
+    "default_outbound": "NotConfigured"
+   },
+   {
+    "name": "Public",
+    "enabled": "True",
+    "default_outbound": "NotConfigured"
+   }
+  ],
+  "active_categories": [],
+  "outbound_block_rules": []
+ },
+ "errors": [],
+ "watch_domains": [
+  "naver.com",
+  "google.com",
+  "anyang.ac.kr",
+  "daum.net",
+  "youtube.com",
+  "microsoft.com",
+  "windowsupdate.com"
+ ]
+}

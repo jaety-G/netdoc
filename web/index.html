@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>넷닥 네트워크 진단</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='1' y='1' width='30' height='30' rx='8' fill='%2316302a'/%3E%3Cpath d='M6 17h5l3-7 4 13 3-6h5' fill='none' stroke='%239be0c4' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <svg class="mark" viewBox="0 0 32 32" aria-hidden="true">
+      <rect x="1" y="1" width="30" height="30" rx="8"/>
+      <path d="M6 17h5l3-7 4 13 3-6h5"/>
+    </svg>
+    <div>
+      <h1>넷닥</h1>
+      <p>이 PC 안에서 네트워크를 진단합니다</p>
+    </div>
+  </div>
+  <ul class="chips">
+    <li id="chip-ai" data-state="unknown">AI 확인 중</li>
+    <li>기록은 이 PC에만 저장</li>
+  </ul>
+</header>
+
+<main class="layout">
+  <section class="path" aria-label="연결 경로">
+    <ol class="ladder" id="ladder"></ol>
+    <h2 class="side-title">그 밖의 검사</h2>
+    <ul class="side" id="side"></ul>
+    <button id="go" class="go" type="button">네트워크 진단</button>
+    <p class="timer" id="timer" aria-live="polite"></p>
+  </section>
+
+  <section class="report" aria-live="polite">
+    <div id="intro" class="intro">
+      <h2>인터넷이 안 되거나 자주 끊기나요?</h2>
+      <p>진단을 누르면 이 PC 안에서 10가지를 검사하고, 노트북에서 인터넷까지 가는 길 중 어디서 막혔는지 짚어 드립니다.</p>
+      <p>인터넷이 끊겨 있어도 동작하고, 검사 기록은 이 PC 밖으로 나가지 않습니다.</p>
+    </div>
+
+    <p id="error" class="error" hidden></p>
+
+    <article id="result" class="result" hidden>
+      <div class="verdict" id="verdict">
+        <p class="vstatus" id="vstatus"></p>
+        <h2 id="title"></h2>
+        <p id="cause" class="cause"></p>
+        <p id="where" class="where"></p>
+      </div>
+
+      <section class="rx" id="rx">
+        <h3>처방</h3>
+        <p id="rx-source" class="rx-source"></p>
+        <ol id="rx-list" class="rx-list"></ol>
+        <p id="rx-empty" class="rx-empty" hidden></p>
+        <div id="rx-actions">
+          <button class="apply" id="apply" type="button" disabled>처방 적용하기</button>
+          <p class="hint" id="apply-hint">고른 처방만 적용합니다. 바꾸기 전 설정을 백업하고, 효과가 없으면 원래대로 되돌립니다.</p>
+        </div>
+        <div class="confirm" id="confirm" hidden>
+          <p class="confirm-title">이 PC의 설정을 아래처럼 바꿉니다</p>
+          <ol id="confirm-list"></ol>
+          <div class="confirm-buttons">
+            <button type="button" class="apply primary" id="confirm-yes">적용</button>
+            <button type="button" class="apply" id="confirm-no">취소</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="after" id="after" hidden>
+        <h3>처방 전후 비교</h3>
+        <p id="after-summary" class="after-summary"></p>
+        <table class="table compare">
+          <thead><tr><th scope="col">검사</th><th scope="col">처방 전</th><th scope="col">처방 후</th></tr></thead>
+          <tbody id="compare-rows"></tbody>
+        </table>
+      </section>
+
+      <section class="doc" id="doc" hidden>
+        <h3 id="doc-title"></h3>
+        <pre id="doc-text"></pre>
+        <div class="doc-actions">
+          <button type="button" class="apply" id="doc-copy">복사</button>
+          <span id="doc-path" class="hint"></span>
+        </div>
+      </section>
+
+      <section class="ai" id="ai">
+        <h3>AI 소견</h3>
+        <div id="ai-body"></div>
+      </section>
+    </article>
+
+    <details class="fold" id="detail">
+      <summary>검사 결과 자세히</summary>
+      <table class="table">
+        <thead><tr><th scope="col">검사</th><th scope="col">상태</th><th scope="col">결과</th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </details>
+
+    <details class="fold" id="history">
+      <summary>지난 진단</summary>
+      <ul id="runs" class="runs"></ul>
+    </details>
+
+    <details class="fold dev" id="dev">
+      <summary>개발 도구</summary>
+      <div class="dev-grid">
+        <label>검사 대상
+          <select id="mode"></select>
+        </label>
+        <label class="check"><input type="checkbox" id="use-llm" checked> AI 진단 사용</label>
+      </div>
+      <p class="dev-note" id="ai-detail"></p>
+      <h4>AI에 넘긴 입력</h4>
+      <pre id="llm-input">아직 없음</pre>
+      <h4>AI 원문 답변</h4>
+      <pre id="llm-raw">아직 없음</pre>
+    </details>
+  </section>
+</main>
+<script src="/static/app.js"></script>
+</body>
+</html>

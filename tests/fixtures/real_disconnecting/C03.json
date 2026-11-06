@@ -1,0 +1,27 @@
+{
+ "ip": {
+  "addresses": [
+   {
+    "address": "172.16.22.5",
+    "prefix": 22,
+    "origin": "Dhcp",
+    "state": "Preferred"
+   }
+  ],
+  "dhcp": "",
+  "connection_state": "",
+  "gateways": [],
+  "dns_servers": [
+   null
+  ],
+  "dns_static": "",
+  "dns_dhcp": "168.126.63.1 8.8.8.8",
+  "dhcp_server": "172.16.20.254"
+ },
+ "adapter": {
+  "name": "Wi-Fi",
+  "index": 11,
+  "status": "Up"
+ },
+ "ctx_error": ""
+}

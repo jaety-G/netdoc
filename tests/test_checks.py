@@ -1,0 +1,173 @@
+"""검사 판정 + 규칙 진단 테스트 (시뮬레이션 원자료, 어느 OS에서나 실행)."""
+import pytest
+
+from checks.diagnose import rule_diagnosis
+from checks.models import Status
+from checks.runner import run_all
+from checks.simulate import SCENARIOS
+from checks.summary import llm_text
+
+N, W, P = Status.NORMAL, Status.WARNING, Status.PROBLEM
+
+
+def statuses(sim):
+    run = run_all(sim=sim, save=False)
+    return {f.id: f.status for f in run.findings}, run
+
+
+@pytest.mark.parametrize("sid", list(SCENARIOS))
+def test_rule_diagnosis_matches_expected(sid):
+    _, _, exp = SCENARIOS[sid]
+    run = run_all(sim=sid, save=False)
+    d = rule_diagnosis(run.findings)
+    assert d["root_cause_check"] == exp["root"]
+    assert d["prescriptions"] == exp["rx"]
+    from prescriptions.catalog import CATALOG
+    assert set(d["prescriptions"]) <= set(CATALOG)
+
+
+def test_f10_normal_has_no_warning_or_problem():
+    st, _ = statuses("F10")
+    assert all(s == N for s in st.values()), st  # 오탐 0: 정상 PC는 전부 정상
+
+
+def test_f01_dns_is_problem():  # 1단계 완료 기준: F01 고장 시 C06이 '문제'
+    st, run = statuses("F01")
+    assert st["C06"] == P
+    assert "1.2.3.4" in run.finding("C06").summary and "수동" in run.finding("C06").summary
+    assert st["C04"] == N and st["C05"] == N
+
+
+def test_f02_manual_ip():
+    st, _ = statuses("F02")
+    assert st["C03"] == W and st["C04"] == P
+
+
+def test_f03_proxy_vs_direct():
+    st, run = statuses("F03")
+    assert st["C07"] == P and st["C08"] == P
+    assert "직접 연결은 성공" in run.finding("C07").summary
+    assert run.finding("C08").metrics["problem_kinds"] == ["proxy"]
+
+
+def test_f04_hosts_only_naver_fails():
+    st, run = statuses("F04")
+    assert st["C06"] == N  # DNS 서버 직접 질의는 hosts 영향 없음
+    assert run.finding("C07").metrics["failed"] == ["www.naver.com"]
+    assert run.finding("C08").metrics["problem_kinds"] == ["hosts"]
+
+
+def test_f05_adapter_off_cascades():
+    st, _ = statuses("F05")
+    for cid in ["C01", "C02", "C03", "C04", "C05", "C06", "C07"]:
+        assert st[cid] == P, cid
+
+
+def test_f06_firewall_only_c08():
+    st, _ = statuses("F06")
+    assert st["C08"] == P
+    assert [c for c, s in st.items() if s != N] == ["C08"]
+
+
+def test_f06_benign_rule_ignored():
+    st, run = statuses("F10")  # F10에도 게임 런처 차단 규칙이 1개 있음
+    assert st["C08"] == N and run.finding("C08").metrics["outbound_block_rules"] == 1
+
+
+def test_f07_loss_and_band():
+    st, run = statuses("F07")
+    assert st["C02"] == W and st["C04"] == P
+    assert run.finding("C04").metrics["loss_pct"] == 6.0
+    assert run.finding("C02").metrics["band"] == "2.4GHz"
+
+
+def test_f08_power_save():
+    st, _ = statuses("F08")
+    assert st["C10"] == W
+    assert [c for c, s in st.items() if s != N] == ["C10"]
+
+
+def test_f09_upstream():
+    st, _ = statuses("F09")
+    assert st["C04"] == N and st["C05"] == P
+    d = rule_diagnosis(run_all(sim="F09", save=False).findings)
+    assert d["fixable"] is False and d["consequences"] == ["C06", "C07"]
+
+
+def test_x01_drops_after_resume():
+    st, run = statuses("X01")
+    m = run.finding("C09").metrics
+    assert st["C09"] == P and m["drops"] == 12 and m["after_resume"] == 12
+    assert "절전 해제 직후" in run.finding("C09").summary
+
+
+def test_c09_excludes_normal_disconnects():
+    _, run = statuses("F10")
+    m = run.finding("C09").metrics
+    assert m["normal_excluded"] == 2 and m["drops"] == 1  # 사용자 끊음·절전은 제외
+
+
+def test_llm_text_format():
+    _, run = statuses("F01")
+    lines = llm_text(run.findings).splitlines()
+    assert len(lines) == 10
+    assert lines[5].startswith("C06 DNS: 문제, 조회 실패")
+
+
+def test_replay_reproduces_sim(tmp_path):
+    a = run_all(sim="F07", runs_dir=tmp_path)
+    b = run_all(replay=a.raw_dir, save=False)
+    assert [f.to_dict() | {"raw_ref": "", "duration_ms": 0} for f in a.findings] == \
+           [f.to_dict() | {"raw_ref": "", "duration_ms": 0} for f in b.findings]
+    assert (tmp_path / a.run_id / "C04.json").exists()
+    assert a.finding("C04").raw_ref == f"{a.run_id}/C04.json"
+
+
+def test_collect_error_becomes_error_status():
+    from checks import c10_power
+    from checks.runner import _judge
+    f = _judge(c10_power, {"collect_error": "boom"})
+    assert f.status == Status.ERROR
+
+
+def test_c03_null_dns_while_disconnecting():
+    """실제 사례: 와이파이가 끊기는 순간 DNS 목록이 [null] → 판정 오류(TypeError)였음."""
+    import json
+    from pathlib import Path
+
+    from checks import c03_ip
+    raw = json.loads((Path(__file__).parent / "fixtures" / "real_disconnecting" / "C03.json").read_text(encoding="utf-8"))
+    f = c03_ip.judge(raw)
+    assert f.status != Status.ERROR and f.metrics["dns_servers"] == [] and f.metrics["gateway"] is None
+
+
+def test_live_run_prefetches_slow_commands_alongside_context():
+    """끊김 기록(wlanlog)·설정(settings)은 기준 정보가 필요 없어 context와 동시에 시작한다 (진단 시간 단축)."""
+    import threading
+    import time as _t
+    from checks.runner import run_all
+    from checks.simulate import scenario
+    from gateway.readonly import CmdResult
+
+    ctx, raws = scenario("F10")
+    started: dict[str, float] = {}
+    calls: list[str] = []
+    lock = threading.Lock()
+
+    class FakeGW:
+        audit: list = []
+
+        def run(self, cmd_id, requester="rule", approved=False, chosen_by="", **args):
+            with lock:
+                calls.append(cmd_id)
+                started.setdefault(cmd_id, _t.perf_counter())
+            if cmd_id == "context":
+                _t.sleep(0.3)
+                return CmdResult(cmd_id, 0, "", "", 300, ctx)
+            _t.sleep(0.05)
+            return CmdResult(cmd_id, 0, "", "", 50, {})
+
+    t0 = _t.perf_counter()
+    run_all(gateway=FakeGW(), save=False)
+    assert calls.count("wlanlog") == 1 and calls.count("settings") == 1
+    assert started["wlanlog"] - t0 < 0.2 and started["settings"] - t0 < 0.2   # context(0.3초)가 끝나기 전에 시작

@@ -1,0 +1,12 @@
+# 팀원마다 Git 줄바꿈 설정이 달라도 같은 파일이 나오게 고정한다
+* text=auto
+# cmd는 CRLF가 아니면 레이블·괄호 블록이 깨질 수 있다
+*.bat text eol=crlf
+*.cmd text eol=crlf
+# PowerShell 5.1 스크립트도 Windows 줄바꿈으로 통일
+*.ps1 text eol=crlf
+# 바이너리
+*.ico binary
+*.png binary
+*.db binary
+*.exe binary

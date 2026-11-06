@@ -1,0 +1,20 @@
+{
+ "netsh": {
+  "rc": 0,
+  "text": "\r\n시스템에 1 인터페이스가 있습니다. \r\n\r\n    이름                   : Wi-Fi\r\n    설명                   : Intel(R) Wi-Fi 6E AX211 160MHz\r\n    GUID                   : 6a3a2492-13e9-4b7d-81df-01810ab052fc\r\n    물리적 주소            : 8c:17:59:b7:8a:3b\r\n    인터페이스 유형         : 기본\r\n    상태                   : 연결되지 않음\r\n    송수신 장치 상태           : 하드웨어 켬\r\n                             소프트웨어 끔\r\n\r\n"
+ },
+ "adapter_name": "Wi-Fi",
+ "adapter_status": "Disconnected",
+ "radios": [
+  {
+   "kind": "Bluetooth",
+   "state": "On",
+   "name": "Bluetooth"
+  },
+  {
+   "kind": "WiFi",
+   "state": "Off",
+   "name": "Wi-Fi"
+  }
+ ]
+}

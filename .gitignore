@@ -1,0 +1,21 @@
+runs/
+__pycache__/
+.pytest_cache/
+*.pyc
+storage/*.db
+build/
+dist/
+.venv-build/
+NetDoc_data/
+eval/faults/state/
+# validation runs: keep only each run's summary table in git
+eval/results/*/*
+!eval/results/*/summary.md
+
+# update archives and local experiment output
+_update*.tgz
+data/
+*.log
+
+# copies of files Claude sent in chat (saved by the desktop app)
+Claude outputs/

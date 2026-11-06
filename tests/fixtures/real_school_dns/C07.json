@@ -1,0 +1,28 @@
+{
+ "results": [
+  {
+   "url": "https://www.naver.com/",
+   "host": "www.naver.com",
+   "ok": false,
+   "code": 0,
+   "ms": 12193,
+   "status": "NameResolutionFailure",
+   "error": "원격 이름을 확인할 수 없습니다.: 'www.naver.com'",
+   "via_proxy": false,
+   "proxy": "",
+   "tcp_direct": false
+  },
+  {
+   "url": "https://www.google.com/",
+   "host": "www.google.com",
+   "ok": false,
+   "code": 0,
+   "ms": 1,
+   "status": "NameResolutionFailure",
+   "error": "원격 이름을 확인할 수 없습니다.: 'www.google.com'",
+   "via_proxy": false,
+   "proxy": "",
+   "tcp_direct": false
+  }
+ ]
+}

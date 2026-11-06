@@ -1,0 +1,62 @@
+{
+ "servers": [
+  "168.126.63.1",
+  "8.8.8.8"
+ ],
+ "mode": "auto",
+ "names": [
+  "naver.com",
+  "google.com",
+  "anyang.ac.kr"
+ ],
+ "results": [
+  {
+   "name": "naver.com",
+   "server": "168.126.63.1",
+   "ok": false,
+   "ms": 641,
+   "answers": [],
+   "error": "naver.com : A socket operation was attempted to an unreachable network"
+  },
+  {
+   "name": "naver.com",
+   "server": "8.8.8.8",
+   "ok": false,
+   "ms": 2,
+   "answers": [],
+   "error": "naver.com : A socket operation was attempted to an unreachable network"
+  },
+  {
+   "name": "google.com",
+   "server": "168.126.63.1",
+   "ok": false,
+   "ms": 2,
+   "answers": [],
+   "error": "google.com : A socket operation was attempted to an unreachable network"
+  },
+  {
+   "name": "google.com",
+   "server": "8.8.8.8",
+   "ok": false,
+   "ms": 2,
+   "answers": [],
+   "error": "google.com : A socket operation was attempted to an unreachable network"
+  },
+  {
+   "name": "anyang.ac.kr",
+   "server": "168.126.63.1",
+   "ok": false,
+   "ms": 1,
+   "answers": [],
+   "error": "anyang.ac.kr : A socket operation was attempted to an unreachable network"
+  },
+  {
+   "name": "anyang.ac.kr",
+   "server": "8.8.8.8",
+   "ok": false,
+   "ms": 2,
+   "answers": [],
+   "error": "anyang.ac.kr : A socket operation was attempted to an unreachable network"
+  }
+ ]
+}

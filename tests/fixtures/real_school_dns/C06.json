@@ -1,0 +1,37 @@
+{
+ "servers": [
+  "1.8.8.20"
+ ],
+ "mode": "auto",
+ "names": [
+  "naver.com",
+  "google.com",
+  "anyang.ac.kr"
+ ],
+ "results": [
+  {
+   "name": "naver.com",
+   "server": "1.8.8.20",
+   "ok": false,
+   "ms": 7385,
+   "answers": [],
+   "error": "naver.com : This operation returned because the timeout period expired"
+  },
+  {
+   "name": "google.com",
+   "server": "1.8.8.20",
+   "ok": false,
+   "ms": 7010,
+   "answers": [],
+   "error": "google.com : This operation returned because the timeout period expired"
+  },
+  {
+   "name": "anyang.ac.kr",
+   "server": "1.8.8.20",
+   "ok": false,
+   "ms": 7002,
+   "answers": [],
+   "error": "anyang.ac.kr : This operation returned because the timeout period expired"
+  }
+ ]
+}

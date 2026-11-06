@@ -1,0 +1,163 @@
+"""넷닥 서버 (FastAPI). 127.0.0.1에서만 열린다.
+
+보안
+- 주소는 127.0.0.1 고정 (같은 와이파이의 다른 사람이 접속 불가)
+- Host 헤더가 127.0.0.1/localhost가 아니면 거부 (DNS 리바인딩 차단)
+- POST는 X-NetDoc 헤더가 있어야 받음 + Origin이 다르면 거부 (다른 웹사이트가 몰래 진단·처방을 요청하지 못하게)
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import sys
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+import netdoc_paths
+from ai.netdoc import OllamaClient
+from checks.simulate import SCENARIOS
+from prescriptions.catalog import CATALOG
+from storage import Store
+
+from .orchestrator import Busy, Orchestrator
+
+HOST = "127.0.0.1"
+PORT = 8765
+WEB = netdoc_paths.WEB_DIR
+VERSION = "0.3.0"
+
+
+class ApplyIn(BaseModel):
+    rx: list[str]
+
+
+class DiagnoseIn(BaseModel):
+    mode: str = "live"          # live / sim
+    sim: str | None = None
+    use_llm: bool = True
+
+
+def create_app(*, store: Store | None = None, llm: OllamaClient | None = None, runs_dir=None,
+               port: int = PORT, warmup: bool = True) -> FastAPI:
+    store = store or Store()
+    orch = Orchestrator(store, llm=llm, runs_dir=runs_dir)
+    orch.version = VERSION
+    allowed_hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
+    allowed_origins = {f"http://{h}" for h in allowed_hosts}
+
+    @asynccontextmanager
+    async def lifespan(_app):
+        if warmup:
+            orch.warmup_async()
+        yield
+
+    app = FastAPI(title="NetDoc", version=VERSION, docs_url=None, redoc_url=None, openapi_url=None,
+                  lifespan=lifespan)
+    app.state.orch = orch
+    app.state.store = store
+
+    @app.middleware("http")
+    async def local_only(request: Request, call_next):
+        host = request.headers.get("host", "")
+        if host not in allowed_hosts:
+            return JSONResponse({"detail": "127.0.0.1 주소로만 접속할 수 있습니다"}, status_code=403)
+        if request.method not in ("GET", "HEAD"):
+            origin = request.headers.get("origin")
+            if origin and origin not in allowed_origins:
+                return JSONResponse({"detail": "다른 사이트에서 온 요청은 받지 않습니다"}, status_code=403)
+            if request.headers.get("x-netdoc") != "1":
+                return JSONResponse({"detail": "넷닥 화면에서 온 요청이 아닙니다"}, status_code=403)
+        resp = await call_next(request)
+        resp.headers["Cache-Control"] = "no-store"
+        resp.headers["X-Content-Type-Options"] = "nosniff"
+        return resp
+
+    @app.get("/")
+    def index():
+        return FileResponse(WEB / "index.html")
+
+    @app.get("/api/status")
+    def status():
+        cur = orch.current
+        return {
+            "version": VERSION,
+            "platform": sys.platform,
+            "live_supported": sys.platform == "win32",
+            "ai": orch.ai_status(),
+            "busy": cur.id if cur and not cur.done else None,
+            "scenarios": [{"id": k, "desc": v[0]} for k, v in SCENARIOS.items()],
+            "llm_estimate_sec": orch.llm_estimate_sec(),
+        }
+
+    @app.get("/api/catalog")
+    def catalog():
+        return {k: v.to_dict() for k, v in CATALOG.items()}
+
+    @app.post("/api/diagnose")
+    def start(body: DiagnoseIn):
+        if body.mode == "live" and sys.platform != "win32":
+            raise HTTPException(400, "실제 검사는 Windows에서만 됩니다. 개발 도구에서 시뮬레이션을 고르세요")
+        try:
+            job = orch.start(body.mode, body.sim, body.use_llm)
+        except Busy as e:
+            raise HTTPException(409, {"message": "이미 진단 중입니다", "job_id": str(e)})
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        return {"job_id": job.id}
+
+    @app.post("/api/runs/{run_id}/apply")
+    def apply(run_id: str, body: ApplyIn):
+        """사용자가 고른 처방만 적용 (이것이 승인). 진단이 제안한 처방 밖은 거부."""
+        try:
+            job = orch.start_apply(run_id, body.rx)
+        except Busy as e:
+            raise HTTPException(409, {"message": "다른 작업이 진행 중입니다", "job_id": str(e)})
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        return {"job_id": job.id}
+
+    @app.get("/api/runs/{run_id}/audit")
+    def audit(run_id: str):
+        return store.audit_for(run_id)
+
+    @app.get("/api/jobs/{job_id}/events")
+    async def events(job_id: str, request: Request, since: int = 0):
+        job = orch.jobs.get(job_id)
+        if not job:
+            raise HTTPException(404, "없는 진단")
+        last = request.headers.get("last-event-id")
+        seq = int(last) + 1 if last and last.isdigit() else since
+
+        async def gen():
+            nonlocal seq
+            yield "retry: 1000\n\n"
+            while True:
+                for e in job.since(seq):
+                    yield f"id: {e['seq']}\nevent: {e['type']}\ndata: {json.dumps(e, ensure_ascii=False)}\n\n"
+                    seq = e["seq"] + 1
+                if job.done and seq >= len(job.events):
+                    break
+                if await request.is_disconnected():
+                    break
+                await asyncio.sleep(0.15)
+
+        return StreamingResponse(gen(), media_type="text/event-stream",
+                                 headers={"X-Accel-Buffering": "no"})
+
+    @app.get("/api/runs")
+    def runs(limit: int = 20):
+        return store.list_runs(min(max(limit, 1), 100))
+
+    @app.get("/api/runs/{run_id}")
+    def run_detail(run_id: str):
+        r = store.get_run(run_id)
+        if not r:
+            raise HTTPException(404, "없는 기록")
+        return r
+
+    app.mount("/static", StaticFiles(directory=WEB), name="static")
+    return app

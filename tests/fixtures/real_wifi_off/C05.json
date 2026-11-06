@@ -1,0 +1,26 @@
+{
+ "target": "8.8.8.8",
+ "ping": {
+  "target": "8.8.8.8",
+  "sent": 10,
+  "received": 0,
+  "rtts": [],
+  "statuses": {
+   "Exception": 10
+  },
+  "stopped_early": true,
+  "error": "Ping 요청 중에 예외가 발생했습니다."
+ },
+ "fallback_target": "1.1.1.1",
+ "fallback": {
+  "target": "1.1.1.1",
+  "sent": 10,
+  "received": 0,
+  "rtts": [],
+  "statuses": {
+   "Exception": 10
+  },
+  "stopped_early": true,
+  "error": "Ping 요청 중에 예외가 발생했습니다."
+ }
+}
