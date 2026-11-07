@@ -123,6 +123,52 @@ def bss_score(quality: int, band: str | None) -> int:
     return quality + (config.BSS_BAND_BONUS if band in ("5GHz", "6GHz") and quality >= 50 else 0)
 
 
+def _mac(m: str) -> list[int] | None:
+    try:
+        b = [int(x, 16) for x in m.replace("-", ":").split(":")]
+    except ValueError:
+        return None
+    return b if len(b) == 6 else None
+
+
+def same_router(a: str, b: str) -> bool:
+    """공유기 한 대가 대역마다 내보내는 주소인가: 앞 4바이트가 같고(첫 바이트의 '임의 주소' 비트는 무시)
+    끝 2바이트 차이가 작다. 실제 집 공유기: 28:4e:e9:29:1d:0c(5G) / 28:4e:e9:29:1d:0d(2.4G)"""
+    x, y = _mac(a or ""), _mac(b or "")
+    if not x or not y or x == y:
+        return False
+    if (x[0] & ~0x02) != (y[0] & ~0x02) or x[1:4] != y[1:4]:
+        return False
+    return abs(((x[4] << 8) | x[5]) - ((y[4] << 8) | y[5])) <= config.PEER_MAC_GAP
+
+
+def band_peer(bss_raw: dict | None, ssid: str | None, cur_bssid: str | None, cur_quality: int | None,
+              cur_band: str | None) -> dict | None:
+    """지금 2.4GHz인데, 같은 공유기가 다른 이름으로 내보내는 5·6GHz 와이파이가 저장돼 있고 신호도 충분한가 (P25)"""
+    if cur_band != "2.4GHz" or not bss_raw or not bss_raw.get("ok"):
+        return None
+    cur = bss_raw.get("current") or {}
+    ssid = cur.get("ssid") or ssid
+    cur_bssid = (cur.get("bssid") or cur_bssid or "").lower()
+    q_now = cur_quality if cur_quality is not None else cur.get("quality")
+    saved = {str(p) for p in as_list(bss_raw.get("profiles"))}
+    best = None
+    for b in as_list(bss_raw.get("bss")):
+        name, mac = b.get("ssid"), str(b.get("bssid") or "").lower()
+        band = band_of(b.get("freq_khz"))
+        q = int(b.get("quality") or 0)
+        if not name or name == ssid or band not in ("5GHz", "6GHz") or b.get("type", 1) != 1:
+            continue
+        if name not in saved or not same_router(cur_bssid, mac):
+            continue
+        if q < config.PEER_MIN_QUALITY or (q_now is not None and q < int(q_now) - config.PEER_MAX_DROP):
+            continue
+        if best is None or q > best["quality"]:
+            best = {"ssid": name, "profile": name, "bssid": mac, "quality": q, "band": band,
+                    "channel": channel_of(b.get("freq_khz"))}
+    return best
+
+
 def analyze_bss(bss_raw: dict | None, ssid: str | None, cur_bssid: str | None, cur_quality: int | None,
                 cur_band: str | None) -> dict:
     """같은 SSID의 공유기 중 지금보다 확실히 나은 것이 있으면 better_bss로 돌려준다."""
@@ -220,6 +266,10 @@ def judge(raw: dict) -> Finding:
     }
     m |= analyze_bss(raw.get("bss"), iface.get("ssid"), iface.get("bssid"), iface.get("signal_pct"),
                      iface.get("band_norm"))
+    peer = band_peer(raw.get("bss"), iface.get("ssid"), iface.get("bssid"), iface.get("signal_pct"),
+                     iface.get("band_norm"))
+    if peer:
+        m["band_peer"] = peer
     if not iface["connected"]:
         return Finding(ID, NAME, Status.PROBLEM, f"미연결 ({iface.get('state', '상태 모름')})",
                        evidence=f"인터페이스 {iface.get('name')} 상태: {iface.get('state')}", metrics=m)
@@ -250,4 +300,7 @@ def judge(raw: dict) -> Finding:
     if better:
         ev += f", 더 좋은 공유기 {better['bssid']} (신호 {better['quality']}%, {better['band']} 채널 {better['channel']})"
         summary += f", 같은 이름의 더 좋은 공유기 있음 (신호 {better['quality']}%, {better['band']})"
+    if peer:
+        ev += f". 같은 공유기의 {peer['band']} 와이파이 '{peer['ssid']}' 저장돼 있음 (신호 {peer['quality']}%)"
+        summary += f", 같은 공유기의 {peer['band']} 와이파이 있음 (신호 {peer['quality']}%)"
     return Finding(ID, NAME, status, summary, evidence=ev, metrics=m)

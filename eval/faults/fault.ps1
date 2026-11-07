@@ -4,7 +4,7 @@
 #   fault.ps1 -Do status           list faults that are currently made
 # Run as administrator. Keep this file ASCII-only.
 param(
-    [ValidateSet('F01', 'F02', 'F03', 'F04', 'F05', 'F06', 'F07', 'F08', 'F09', 'F10', 'F11', 'F12', 'F13', 'F14', 'F15', 'F16', 'F18', 'F19', 'F20', 'F21', 'F22', 'F23', 'F24', 'F25')][string]$Id = 'F10',
+    [ValidateSet('F01', 'F02', 'F03', 'F04', 'F05', 'F06', 'F07', 'F08', 'F09', 'F10', 'F11', 'F12', 'F13', 'F14', 'F15', 'F16', 'F18', 'F19', 'F20', 'F21', 'F22', 'F23', 'F24', 'F25', 'F26')][string]$Id = 'F10',
     [Parameter(Mandatory = $true)][ValidateSet('make', 'undo', 'status', 'heal')][string]$Do,
     [string]$WifiProfile = ''
 )
@@ -517,6 +517,66 @@ switch ($Id) {
                 throw "F25 did not take effect: the driver did not stay on $($weak.bssid). Heard: $heard"
             }
             Write-Output "Moved to weak access point $($weak.bssid) ($($weak.quality)%). Best: $($best.bssid) ($($best.quality)%). Heard: $heard"
+        } else {
+            $s = Load-State
+            [NetDoc.Wlan]::Connect($h, $ig, $s.profile, $s.bssid)
+            $now = $null
+            for ($i = 0; $i -lt 40; $i++) {
+                Start-Sleep -Milliseconds 500
+                $now = [NetDoc.Wlan]::Current($h, $ig)
+                if ($now -and $now.State -eq 1 -and $now.Bssid -eq $s.bssid) { break }
+            }
+            if (-not ($now -and $now.State -eq 1)) { [NetDoc.Wlan]::Connect($h, $ig, $s.profile, '') }
+            Done-State
+        }
+        [NetDoc.Wlan]::Close($h)
+    }
+    'F26' {  # the router sends 2.4 GHz and 5 GHz under DIFFERENT names (SK_xxxx_2.4G / SK_xxxx_5G) and the PC sits on
+             # the 2.4 GHz one. Make: from the 5 GHz network, move to the saved 2.4 GHz network of the same router.
+             # Same router = first 4 bytes of the address equal (ignoring the locally-administered bit), last 2 within 16.
+        . (Join-Path $PSScriptRoot '..\..\checks\ps\wlan_api.ps1')
+        $h = [NetDoc.Wlan]::Open()
+        $ig = (Select-WlanInterface $h '').Guid
+        function Same-Router([string]$a, [string]$b) {
+            $x = @($a.Split(':') | ForEach-Object { [Convert]::ToInt32($_, 16) })
+            $y = @($b.Split(':') | ForEach-Object { [Convert]::ToInt32($_, 16) })
+            if ($x.Count -ne 6 -or $y.Count -ne 6 -or $a -eq $b) { return $false }
+            if (($x[0] -band 0xFD) -ne ($y[0] -band 0xFD) -or $x[1] -ne $y[1] -or $x[2] -ne $y[2] -or $x[3] -ne $y[3]) { return $false }
+            return ([Math]::Abs(($x[4] * 256 + $x[5]) - ($y[4] * 256 + $y[5])) -le 16)
+        }
+        if ($Do -eq 'make') {
+            $cur = [NetDoc.Wlan]::Current($h, $ig)
+            if (-not $cur) { throw 'Connect to Wi-Fi first' }
+            [NetDoc.Wlan]::Scan($h, $ig); Start-Sleep -Seconds 4
+            $saved = @([NetDoc.Wlan]::Profiles($h, $ig))
+            $heard = @([NetDoc.Wlan]::BssList($h, $ig))
+            $mine = @($heard | Where-Object { $_.Bssid -eq $cur.Bssid }) | Select-Object -First 1
+            if (-not $mine -or $mine.FreqKhz -lt 3000000) {
+                [NetDoc.Wlan]::Close($h)
+                Write-Output "SKIP: connect to the 5 GHz network first (now: $($cur.Ssid))."
+                exit 3
+            }
+            $peer = @($heard | Where-Object { $_.FreqKhz -lt 3000000 -and $_.Ssid -ne $cur.Ssid -and $saved -contains $_.Ssid -and (Same-Router $cur.Bssid $_.Bssid) }) |
+                Sort-Object Quality -Descending | Select-Object -First 1
+            if (-not $peer) {
+                [NetDoc.Wlan]::Close($h)
+                Write-Output "SKIP: no saved 2.4 GHz network with a different name on the same router as $($cur.Ssid)."
+                exit 3
+            }
+            Save-State @{ profile = $cur.Profile; ssid = $cur.Ssid; bssid = $cur.Bssid; peer = $peer.Ssid; peer_bssid = $peer.Bssid }
+            [NetDoc.Wlan]::Connect($h, $ig, $peer.Ssid, $peer.Bssid)
+            $now = $null
+            for ($i = 0; $i -lt 40; $i++) {
+                Start-Sleep -Milliseconds 500
+                $now = [NetDoc.Wlan]::Current($h, $ig)
+                if ($now -and $now.State -eq 1 -and $now.Bssid -eq $peer.Bssid) { break }
+            }
+            if (-not ($now -and $now.Bssid -eq $peer.Bssid)) {
+                [NetDoc.Wlan]::Connect($h, $ig, $cur.Profile, $cur.Bssid)
+                Done-State
+                throw "F26 did not take effect: could not join $($peer.Ssid)"
+            }
+            Write-Output "Moved from $($cur.Ssid) to $($peer.Ssid) ($($peer.Bssid), $($peer.Quality)%)."
         } else {
             $s = Load-State
             [NetDoc.Wlan]::Connect($h, $ig, $s.profile, $s.bssid)

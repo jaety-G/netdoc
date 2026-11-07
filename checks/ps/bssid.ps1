@@ -6,7 +6,7 @@ param([int]$Scan = 0, [string]$Guid = '')
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-$out = [ordered]@{ ok = $false; scanned = $false; iface = $null; current = $null; bss = @(); errors = @(); ms = 0 }
+$out = [ordered]@{ ok = $false; scanned = $false; iface = $null; current = $null; bss = @(); profiles = @(); errors = @(); ms = 0 }
 $sw = [System.Diagnostics.Stopwatch]::StartNew()
 try {
     . (Join-Path $PSScriptRoot 'wlan_api.ps1')
@@ -26,6 +26,7 @@ try {
         [ordered]@{ ssid = $_.Ssid; bssid = $_.Bssid; rssi = $_.Rssi; quality = $_.Quality; freq_khz = $_.FreqKhz;
                     phy = $_.Phy; type = $_.BssType }
     })
+    try { $out.profiles = @([NetDoc.Wlan]::Profiles($h, $iface.Guid)) } catch { $out.errors += "profiles: $($_.Exception.Message)" }
     [NetDoc.Wlan]::Close($h)
     $out.ok = $true
 } catch { $out.errors += "bss: $($_.Exception.Message)" }

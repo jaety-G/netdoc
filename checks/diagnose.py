@@ -12,6 +12,14 @@ MAIN = ["C01", "C02", "C03", "C04", "C05", "C06", "C07"]
 _P24_SAY = "같은 이름의 와이파이 중 신호가 더 센 공유기로 옮겨 붙을게요. 몇 초 동안 끊겼다가 다시 연결돼요."
 STATUS_KO = {Status.NORMAL: "정상", Status.WARNING: "주의", Status.PROBLEM: "문제"}
 
+# 규칙이 '짐작'으로 처방을 고르는 진단 (원인 후보가 여럿이거나 검사값 하나로 가려지지 않음).
+# 자동 모드(A)에서는 이런 진단일 때 AI가 원인을 다시 따지고 처방을 고른다. 나머지는 '확정': 규칙이 결정.
+UNSURE = {
+    "공유기와 통신 안 됨", "무선 구간 패킷 손실", "DNS 서버 응답 없음", "DNS 응답 불안정", "웹 접속 실패 (원인 미확인)",
+    "잦은 끊김", "공유기 너머 구간 문제", "게이트웨이 주소 없음", "IP 주소를 받지 못함", "와이파이 드라이버 오류",
+    "와이파이 신호 보통", "와이파이 신호 약함", "일부 외부 주소만 응답 없음",
+}
+
 
 def rule_diagnosis(findings: list[Finding]) -> dict:
     f = {x.id: x for x in findings}
@@ -40,6 +48,8 @@ def rule_diagnosis(findings: list[Finding]) -> dict:
             "status": STATUS_KO[status], "title": title, "root_cause_check": root, "cause": cause,
             "evidence": evidence, "consequences": consequences, "fixable": fixable,
             "prescriptions": prescriptions[:3], "explain": explain, "source": "rule",
+            # 같은 이름의 더 센 공유기가 보이는 신호 문제는 원인이 분명함 (P24)
+            "sure": title not in UNSURE or (root == "C02" and "P24" in prescriptions),
         }
 
     PB = Status.PROBLEM
@@ -157,7 +167,8 @@ def rule_diagnosis(findings: list[Finding]) -> dict:
         pre, near = (["P24"], f" 같은 이름의 더 센 공유기(신호 {b['quality']}%, {b['band']})도 근처에 있습니다.") if b else ([], "")
         ev2 = ["C02", "C04"] if b else ["C04"]
         if band == "2.4GHz":
-            rx = ["P09", "P10"]
+            # 같은 공유기의 5GHz 와이파이(다른 이름)가 저장돼 있으면 그쪽으로 옮기는 게 먼저 (P09는 같은 이름 안에서만 효과)
+            rx = (["P25"] if m("C02").get("band_peer") else []) + ["P09", "P10"]
             bt = str(m("C02").get("bluetooth") or "").lower() == "on"
             why = (f"노트북과 공유기 사이에서 {loss:g}%의 손실이 생기고 있고, 혼잡한 2.4GHz 대역을 "
                    + ("블루투스와 함께 쓰고 있습니다." if bt else "쓰고 있습니다.")) + near
@@ -275,7 +286,7 @@ def rule_diagnosis(findings: list[Finding]) -> dict:
     if W("C02"):
         mm = m("C02")
         b = mm.get("better_bss")
-        rx = (["P24"] if b else []) + (["P09"] if mm.get("band") == "2.4GHz" else [])
+        rx = (["P24"] if b else []) + (["P25"] if mm.get("band_peer") else []) + (["P09"] if mm.get("band") == "2.4GHz" else [])
         cause = f"와이파이 신호가 {mm.get('signal')}%로 다소 약합니다."
         if b:
             cause += f" 같은 이름의 더 센 공유기(신호 {b['quality']}%, {b['band']})가 근처에 있습니다."
@@ -296,4 +307,4 @@ def rule_diagnosis(findings: list[Finding]) -> dict:
 
     return {"status": "정상", "title": "이상 없음", "root_cause_check": "", "cause": "모든 검사가 정상입니다.",
             "evidence": [], "consequences": [], "fixable": True, "prescriptions": [],
-            "explain": "네트워크에서 문제를 찾지 못했어요.", "source": "rule"}
+            "explain": "네트워크에서 문제를 찾지 못했어요.", "source": "rule", "sure": True}

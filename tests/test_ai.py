@@ -144,3 +144,22 @@ def test_missing_netdoc_model_is_created_on_first_run(monkeypatch):
     monkeypatch.setattr(netdoc.subprocess, "run",
                         lambda *a, **k: calls.append(a[0]) or type("P", (), {"returncode": 0, "stdout": b"", "stderr": b""})())
     assert c.sync_model() == "updated" and calls[0][:2] == ["ollama", "create"]
+
+
+def test_plan_speed_keeps_only_candidates():
+    """B 모드 시도 순서: AI가 후보 밖 ID를 내면 빼고, 실패하면 None (규칙 순서로)"""
+    from ai.netdoc import plan_speed
+
+    class C:
+        def __init__(self, reply):
+            self.reply, self.got = reply, None
+        def chat_custom(self, system, content, schema):
+            self.got = (system, content, schema)
+            if isinstance(self.reply, Exception):
+                raise self.reply
+            return {"message": {"content": self.reply}}
+    c = C('{"order": ["p10", "P99", "P24", "P10"], "reason": "MIMO부터"}')
+    assert plan_speed("[측정]", ["P24", "P10"], c) == {"order": ["P10", "P24"], "reason": "MIMO부터"}
+    assert c.got[2]["properties"]["order"]["items"]["enum"] == ["P24", "P10"] and "P24 더 좋은 공유기로 옮기기" in c.got[1]
+    assert plan_speed("x", ["P24"], C(RuntimeError("timeout"))) is None
+    assert plan_speed("x", ["P24"], C('{"order": [], "reason": ""}')) is None

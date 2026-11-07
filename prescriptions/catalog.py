@@ -1,4 +1,4 @@
-"""처방 카탈로그 P01~P24 (설계 문서 5-1).
+"""처방 카탈로그 P01~P25 (설계 문서 5-1).
 
 AI와 규칙은 여기 있는 ID만 고를 수 있다. 실제 적용 코드(백업·확인·롤백)는 3단계에서 붙인다.
 targets: 이 처방이 고치는 검사. 대상 검사가 전부 정상이면 '정상인 검사를 고치는 처방'으로 보고 뺀다.
@@ -59,6 +59,8 @@ CATALOG: dict[str, Rx] = {r.id: r for r in [
        ("C04", "C05", "C06", "C07", "C08")),
     Rx("P24", "더 좋은 공유기로 옮기기", "같은 이름 와이파이의 더 센 공유기(BSSID)를 두고 먼 공유기에 붙어 있음", False,
        "지금 공유기(BSSID)", "신호·공유기 ping", ("C02", "C04")),
+    Rx("P25", "같은 공유기의 5GHz 와이파이로", "공유기가 2.4GHz·5GHz를 다른 이름으로 내보내는데 2.4GHz에 붙어 있음", False,
+       "지금 와이파이·공유기", "대역·신호·공유기 ping", ("C02", "C04")),
 ]}
 
 ENABLERS = {"P07", "P14", "P15", "P16"}   # 켜기만 하는 처방: 성공해도 다음 처방(예: 재연결)을 이어서 한다
@@ -101,6 +103,8 @@ def applicable(rx_id: str, findings: dict) -> tuple[bool, str]:
         return False, "MTU가 기본값"
     if rx_id == "P24" and not (c02.get("connected") and c02.get("better_bss")):
         return False, "같은 이름의 와이파이 중 지금보다 확실히 나은 공유기가 없음"
+    if rx_id == "P25" and not (c02.get("connected") and c02.get("band_peer")):
+        return False, "같은 공유기의 5GHz 와이파이가 저장돼 있지 않거나 신호가 약함"
     if rx_id == "P23" and "firewall_default" not in c08_kinds:
         return False, "방화벽 기본 차단이 아님"
     if rx_id == "P06" and c02.get("connected") and st("C04") == "normal":

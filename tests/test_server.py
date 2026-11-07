@@ -126,6 +126,75 @@ def test_live_rejected_off_windows(make):
 
 def test_pages_served(make):
     c = make()
-    assert "네트워크 진단" in c.get("/").text
+    assert "무엇이 불편하세요" in c.get("/").text
     assert c.get("/static/app.js").status_code == 200
     assert c.get("/api/catalog").json()["P13"]["kind"] == "report"
+
+
+def test_auto_repair_one_button(make, monkeypatch):
+    """버튼 하나(자동 모드 A): 검사 → 처방 자동 적용 → 재검사까지, 승인 요청 없이 끝남"""
+    monkeypatch.setattr("prescriptions.engine.SIM_DELAY", 0)
+    c = make()
+    r = c.post("/api/auto", json={"auto": "A", "mode": "sim", "sim": "F01"}, headers=H)
+    assert r.status_code == 200, r.text
+    ev = events(c, r.json()["job_id"])
+    types = [t for t, _ in ev]
+    assert types[0] == "start" and "auto_round" in types and "confirm_request" not in types
+    rep = ev[-1][1]["report"]["repair"]
+    assert ev[-1][0] == "done" and rep["outcome"] == "resolved" and rep["kept"][0]["rx"] == "P01"
+    assert "last_run" not in rep and ev[-1][1]["report"]["speed"] is None
+
+
+def test_auto_speed_one_button(make, monkeypatch):
+    """속도 개선(B): 고장이 없으면 바로 속도 측정 → 시도 → 남김/되돌림"""
+    monkeypatch.setattr("prescriptions.engine.SIM_DELAY", 0)
+    c = make()
+    r = c.post("/api/auto", json={"auto": "B", "mode": "sim", "sim": "F25"}, headers=H)
+    ev = events(c, r.json()["job_id"])
+    types = [t for t, _ in ev]
+    assert "auto_round" not in types and "speed_plan" in types and types.count("speed_try") == 2
+    rep = ev[-1][1]["report"]
+    assert rep["repair"] is None and [t["rx"] for t in rep["speed"]["kept"]] == ["P24"]
+
+
+def test_auto_speed_repairs_first_when_broken(make, monkeypatch):
+    """B를 눌렀는데 DNS가 고장(F01) → A로 먼저 고친 뒤 속도 측정"""
+    monkeypatch.setattr("prescriptions.engine.SIM_DELAY", 0)
+    c = make()
+    r = c.post("/api/auto", json={"auto": "B", "mode": "sim", "sim": "F01"}, headers=H)
+    ev = events(c, r.json()["job_id"])
+    types = [t for t, _ in ev]
+    assert types.index("auto_round") < types.index("speed_start")
+    rep = ev[-1][1]["report"]
+    assert rep["repair"]["outcome"] == "resolved" and rep["speed"] is not None
+
+
+def test_auto_rejects_unknown_mode_and_missing_answer(make):
+    c = make()
+    assert c.post("/api/auto", json={"auto": "Z", "mode": "sim", "sim": "F01"}, headers=H).status_code == 400
+    assert c.post("/api/jobs/nope/answer", json={"key": "P22-1", "yes": True}, headers=H).status_code == 404
+
+
+def test_job_ask_waits_for_answer_and_defaults_to_no():
+    import threading
+    from server.orchestrator import Job
+    j = Job({})
+    got = {}
+    t = threading.Thread(target=lambda: got.update(a=j.ask("P22-1", {"rx": "P22"}, timeout=5)))
+    t.start()
+    for _ in range(100):
+        if any(e["type"] == "confirm_request" for e in j.events):
+            break
+        threading.Event().wait(0.01)
+    assert j.answer("P22-1", True) and (t.join() or got["a"] is True)
+    assert j.ask("P23-2", {"rx": "P23"}, timeout=0.05) is False     # 답이 없으면 하지 않음
+
+
+def test_screen_files_and_number_font_are_served(make):
+    """새 화면: 처음 화면 버튼 A·B, 숫자 글꼴은 web/fonts에 포함 (오프라인)"""
+    c = make()
+    html = c.get("/").text
+    assert 'data-auto="A"' in html and 'data-auto="B"' in html and 'id="monitor"' in html
+    r = c.get("/static/fonts/barlow-semi-condensed-latin-600-normal.woff2")
+    assert r.status_code == 200 and len(r.content) > 10000
+    assert "speed.cloudflare.com" in html          # 밖으로 나가는 통신은 속도 측정뿐이라고 화면에 밝힘

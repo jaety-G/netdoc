@@ -35,6 +35,18 @@ class ApplyIn(BaseModel):
     rx: list[str]
 
 
+class AutoIn(BaseModel):
+    auto: str = "A"             # A 연결 복구 (B 속도 개선은 다음 단계)
+    mode: str = "live"          # live / sim
+    sim: str | None = None
+    use_llm: bool = True
+
+
+class AnswerIn(BaseModel):
+    key: str
+    yes: bool
+
+
 class DiagnoseIn(BaseModel):
     mode: str = "live"          # live / sim
     sim: str | None = None
@@ -108,6 +120,25 @@ def create_app(*, store: Store | None = None, llm: OllamaClient | None = None, r
         except ValueError as e:
             raise HTTPException(400, str(e))
         return {"job_id": job.id}
+
+    @app.post("/api/auto")
+    def auto(body: AutoIn):
+        """버튼 하나: 검사 → 처방 자동 적용 → 실패 시 AI 재추론. 버튼을 누른 것이 승인 (P22·P23만 따로 확인)."""
+        if body.mode == "live" and sys.platform != "win32":
+            raise HTTPException(400, "실제 검사는 Windows에서만 됩니다. 개발 도구에서 시뮬레이션을 고르세요")
+        try:
+            job = orch.start_auto(body.auto, body.mode, body.sim, body.use_llm)
+        except Busy as e:
+            raise HTTPException(409, {"message": "이미 진행 중입니다", "job_id": str(e)})
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        return {"job_id": job.id}
+
+    @app.post("/api/jobs/{job_id}/answer")
+    def answer(job_id: str, body: AnswerIn):
+        if not orch.answer(job_id, body.key, body.yes):
+            raise HTTPException(404, "기다리는 확인 요청이 없습니다")
+        return {"ok": True}
 
     @app.post("/api/runs/{run_id}/apply")
     def apply(run_id: str, body: ApplyIn):

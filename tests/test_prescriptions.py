@@ -531,3 +531,81 @@ def test_p24_gateway_checks_bssid_and_guid():
         gw.build("bssids", Scan=0, Guid="not-a-guid")
     with pytest.raises(GatewayError):
         gw.run("rx_P24", Action="apply", Bssid="70:5d:cc:aa:bb:cc", WifiProfile="x")   # 승인 없음
+
+
+def test_bat_files_are_ascii_crlf():
+    """실제 사고(11/7): 고장.bat을 고치며 줄 끝이 LF로 바뀜 → cmd가 if ( ) 블록을 잘못 읽어
+    'F10은(는) 예상되지 않았습니다'로 실행 불가. bat 파일은 CRLF·ASCII여야 한다."""
+    from pathlib import Path
+    root = Path(__file__).parent.parent
+    bats = [p for p in root.rglob("*.bat") if not {".git", ".venv-build", "build", "dist"} & set(p.parts)]
+    assert len(bats) >= 7
+    for p in bats:
+        b = p.read_bytes()
+        assert b.count(b"\n") == b.count(b"\r\n"), f"{p.name}: 줄 끝이 LF"
+        assert b.isascii(), f"{p.name}: ASCII 아님"
+
+
+def test_bat_echo_inside_blocks_has_no_bare_parentheses():
+    """실제 사고(11/7): 고장.bat 사용법 안내 'echo ... (manual) F10 normal'이 if ( ) 블록 안에 있어
+    cmd가 ')'에서 블록을 끝냄 → 'F10은(는) 예상되지 않았습니다'. 블록 안(들여쓴) echo에는 괄호를 쓰지 않는다 (^( ^)는 허용)."""
+    import re
+    from pathlib import Path
+    root = Path(__file__).parent.parent
+    for p in root.rglob("*.bat"):
+        if {".git", ".venv-build", "build", "dist"} & set(p.parts):
+            continue
+        for n, line in enumerate(p.read_bytes().decode("ascii").splitlines(), 1):
+            if re.match(r"\s+echo\b", line, re.I):
+                assert not re.search(r"(?<!\^)[()]", line), f"{p.name}:{n}: {line.strip()}"
+
+
+# ---------------------------------------------------------------- P25 같은 공유기의 5GHz 와이파이(다른 이름)로
+def _home_bss(**over):
+    import json
+    from pathlib import Path
+    d = json.loads((Path(__file__).parent / "fixtures" / "real_bss" / "bssid.json").read_text(encoding="utf-8"))
+    return d | over
+
+
+def test_p25_same_router_rule():
+    from checks.c02_wifi import same_router
+    assert same_router("28:4e:e9:29:1d:0c", "28:4e:e9:29:1d:0d")          # 실제 집 공유기 5G / 2.4G
+    assert same_router("2a:4e:e9:29:1d:0c", "28:4e:e9:29:1d:0d")          # '임의 주소' 비트만 다름
+    assert not same_router("28:4e:e9:29:1d:0c", "28:4e:e9:29:2d:0c")      # 끝 2바이트 차이 4096
+    assert not same_router("28:4e:e9:29:1d:0c", "16:7f:67:a1:d8:c6")      # 다른 기기
+    assert not same_router("28:4e:e9:29:1d:0c", "28:4e:e9:29:1d:0c")
+
+
+def test_p25_real_home_router_layout():
+    """실제 집 공유기(11/7): 2.4G·5G를 다른 이름으로 내보냄. 2.4G에 붙어 있으면 저장된 5G가 후보"""
+    from checks.c02_wifi import band_peer
+    on24 = {"ssid": "HOME_2.4G", "bssid": "28:4e:e9:00:00:0d", "profile": "HOME_2.4G", "quality": 80, "state": 1}
+    raw = _home_bss(current=on24, profiles=["HOME_2.4G", "HOME_5G"])
+    p = band_peer(raw, "HOME_2.4G", "28:4e:e9:00:00:0d", 80, "2.4GHz")
+    assert p == {"ssid": "HOME_5G", "profile": "HOME_5G", "bssid": "28:4e:e9:00:00:0c", "quality": 81,
+                 "band": "5GHz", "channel": 44}
+    assert band_peer(_home_bss(current=on24, profiles=["HOME_2.4G"]), "HOME_2.4G", None, 80, "2.4GHz") is None  # 저장 안 됨
+    assert band_peer(_home_bss(profiles=["HOME_2.4G", "HOME_5G"]), "HOME_5G", None, 81, "5GHz") is None          # 이미 5GHz
+
+
+def test_p25_diagnosis_and_sim_fix():
+    run = run_all(sim="F26", save=False)
+    d = rule_diagnosis(run.findings)
+    assert d["root_cause_check"] == "C04" and d["prescriptions"] == ["P25", "P09", "P10"]
+    c2 = next(f for f in run.findings if f.id == "C02")
+    assert c2.metrics["band_peer"]["ssid"] == "AY_WiFi_5G" and "같은 공유기의 5GHz 와이파이 있음" in c2.summary
+    ctx, _ = scenario("F26")
+    fs = {f.id: f for f in run.findings}
+    assert apply_args("P25", ctx, fs)["WifiProfile"] == "AY_WiFi_5G" and applicable("P25", fs) == (True, "")
+    out, _ = go("F26", ["P25"])
+    assert status(out) == [("P25", "fixed")] and "와이파이 AY_WiFi_2.4G → AY_WiFi" in out["steps"][0]["message"]
+    assert not applicable("P25", {f.id: f for f in run_all(sim="F10", save=False).findings})[0]
+
+
+def test_p25_gateway_uses_same_script_as_p24():
+    from gateway.write import WRITE_CATALOG
+    assert WRITE_CATALOG["rx_P25"].script == WRITE_CATALOG["rx_P24"].script
+    gw = Gateway(runner=lambda argv, t: (0, b'{"ok":true}', b""))
+    argv, _ = gw.build("rx_P25", Action="apply", Bssid="28:4e:e9:29:1d:0c", WifiProfile="SK_1D0A_5G")
+    assert argv[-4:] == ["-Bssid", "28:4e:e9:29:1d:0c", "-WifiProfile", "SK_1D0A_5G"]

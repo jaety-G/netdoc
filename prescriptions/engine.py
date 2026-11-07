@@ -49,6 +49,7 @@ VERIFY: dict[str, tuple[list[str], list[float]]] = {
     "P21": (["C03"], [1]),
     "P23": (["C04", "C08"], [2, 4]),
     "P24": (["C02", "C04"], [3, 5]),     # 옮긴 직후 주소를 다시 받는 몇 초
+    "P25": (["C02", "C04"], [3, 5]),
 }
 
 # 상태 등급만으로 판단하기 어려운 처방의 '나아졌다' 기준 (켜기 처방은 켜졌는지만 본다)
@@ -123,9 +124,13 @@ def apply_args(rx: str, ctx: dict, f: dict[str, Finding]) -> dict:
         if prof:
             a["WifiProfile"] = prof
         return a
-    if rx == "P24":
+    if rx in ("P24", "P25"):
         c2 = m("C02")
-        a = {"Bssid": (c2.get("better_bss") or {}).get("bssid"), "WifiProfile": c2.get("profile") or c2.get("ssid")}
+        if rx == "P24":
+            a = {"Bssid": (c2.get("better_bss") or {}).get("bssid"), "WifiProfile": c2.get("profile") or c2.get("ssid")}
+        else:
+            peer = c2.get("band_peer") or {}
+            a = {"Bssid": peer.get("bssid"), "WifiProfile": peer.get("profile")}
         guid = (ctx.get("adapter") or {}).get("guid")
         return a | ({"Guid": guid} if guid else {})
     if rx == "P09":
@@ -168,7 +173,7 @@ def restore_args(rx: str, ctx: dict, b: dict) -> dict:
         return apply_args(rx, ctx, {}) | {"Value": b.get("value")}
     if rx == "P11":
         return {"BackupFile": b.get("backup_file")}
-    if rx == "P24":
+    if rx in ("P24", "P25"):
         return {"Bssid": b.get("bssid"), "WifiProfile": b.get("profile")} | ({"Guid": b["guid"]} if b.get("guid") else {})
     return {}
 
@@ -184,7 +189,7 @@ def judge_verify(rx: str, before: dict[str, Finding], after: dict[str, Finding])
         must = ["C01"]                                  # 꺼진 어댑터를 켜는 것이 목적
     else:
         must = [c for c in checks if c in before and before[c].status in (Status.PROBLEM, Status.WARNING)]
-    if rx == "P24":
+    if rx in ("P24", "P25"):
         return _verify_p24(before, after)
     if rx == "P09" and after.get("C02") and after["C02"].metrics.get("band") not in ("2.4GHz", None):
         return True, f"대역 {before['C02'].metrics.get('band')} → {after['C02'].metrics.get('band')}"
@@ -210,6 +215,8 @@ def _verify_p24(before: dict[str, Finding], after: dict[str, Finding]) -> tuple[
     band_up = b2.get("band") == "2.4GHz" and a2.get("band") in ("5GHz", "6GHz")
     msg = (f"공유기 {b2.get('bssid')} → {a2.get('bssid')}, 신호 {sb}% → {sa}%, "
            f"{b2.get('band')} → {a2.get('band')}")
+    if b2.get("ssid") != a2.get("ssid"):
+        msg = f"와이파이 {b2.get('ssid')} → {a2.get('ssid')}, " + msg
     worse = "C04" in before and "C04" in after and after["C04"].status.rank > before["C04"].status.rank
     if worse:
         msg += f", C04 {before['C04'].status.ko}→{after['C04'].status.ko} 나빠짐"
@@ -226,7 +233,7 @@ class LiveBackend:
         self.is_admin = bool(ctx.get("is_admin"))
 
     def call(self, rx: str, action: str, args: dict, chosen_by: str) -> dict:
-        cmd = "rx_adv" if rx in ("P09", "P10") else f"rx_{rx}"
+        cmd = "rx_adv" if rx in ("P09", "P10") else f"rx_{rx}"   # P25는 rx_P25 (스크립트는 P24와 같음)
         res = self.gw.run(cmd, requester="user", approved=True, chosen_by=chosen_by, Action=action, **args)
         return res.data or {"ok": False, "error": "출력 없음"}
 

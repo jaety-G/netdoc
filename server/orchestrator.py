@@ -18,11 +18,14 @@ from checks.models import Status
 from checks.runner import CHECKS, run_all
 from checks.simulate import SCENARIOS
 from checks.summary import llm_text, overall
+from modes.repair import run_repair
+from modes import speed as speed_mode
 from prescriptions import engine
 from storage import Store
 
 SIM_DELAY_SEC = 0.25          # 시뮬레이션에서도 검사가 하나씩 끝나는 모습이 보이게
 DEFAULT_LLM_SEC = 45          # 기록이 없을 때 AI 답변 예상 시간 (사전 테스트 40~50초)
+CONFIRM_WAIT_SEC = 120        # 자동 모드에서 P22·P23 허락을 기다리는 시간. 답이 없으면 '안 함'
 
 
 class Busy(Exception):
@@ -39,6 +42,24 @@ class Job:
         self.final: dict | None = None
         self._t0 = time.perf_counter()
         self._lock = threading.Lock()
+        self._asks: dict[str, dict] = {}
+
+    def ask(self, key: str, payload: dict, timeout: float = CONFIRM_WAIT_SEC) -> bool:
+        """화면에 확인을 요청하고 답을 기다린다. 답이 없으면 False (사람이 없으면 위험한 일은 하지 않음)."""
+        ev = threading.Event()
+        self._asks[key] = {"event": ev, "answer": None}
+        self.emit("confirm_request", payload | {"key": key, "timeout_sec": timeout})
+        ev.wait(timeout)
+        a = self._asks.pop(key, {}).get("answer")
+        return a is True
+
+    def answer(self, key: str, yes: bool) -> bool:
+        a = self._asks.get(key)
+        if not a:
+            return False
+        a["answer"] = bool(yes)
+        a["event"].set()
+        return True
 
     def emit(self, kind: str, data) -> None:
         with self._lock:
@@ -151,6 +172,124 @@ class Orchestrator:
         threading.Thread(target=self._work, args=(job,), name=f"job-{job.id}", daemon=True).start()
         return job
 
+    # ---------------------------------------------------------- 자동 모드 (버튼 하나 = 승인)
+    def start_auto(self, mode: str = "A", run_mode: str = "live", sim: str | None = None, use_llm: bool = True,
+                   *, backend=None) -> Job:
+        if mode not in ("A", "B"):
+            raise ValueError(f"없는 자동 모드: {mode} (A 연결 복구, B 속도 개선)")
+        if run_mode == "sim" and (not sim or sim.upper() not in SCENARIOS):
+            raise ValueError(f"시나리오를 골라야 함: {', '.join(SCENARIOS)}")
+        if run_mode not in ("live", "sim"):
+            raise ValueError(f"모드 오류: {run_mode}")
+        with self._lock:
+            if self.current and not self.current.done:
+                raise Busy(self.current.id)
+            job = Job({"kind": "auto", "auto": mode, "mode": run_mode, "sim": sim.upper() if sim else None,
+                       "use_llm": use_llm})
+            self.jobs[job.id] = job
+            self.current = job
+        threading.Thread(target=self._auto_work, args=(job, backend), name=f"auto-{job.id}", daemon=True).start()
+        return job
+
+    def answer(self, job_id: str, key: str, yes: bool) -> bool:
+        job = self.jobs.get(job_id)
+        return bool(job and job.answer(key, yes))
+
+    def _ai_fn(self, job: Job):
+        """자동 모드에 넘길 AI 함수. AI를 끄거나 Ollama가 없으면 None (규칙만)."""
+        if not job.params["use_llm"] or self.ai_status()["state"] in ("off", "no_model"):
+            return None
+
+        def fn(findings, history):
+            try:
+                ai = diagnose(findings, self.llm, history=history)
+            except LLMUnavailable as e:
+                ai = {"ok": False, "error": str(e), "attempts": 1, "duration_ms": 0}
+            self.store.save_diagnosis(job.run_id or "", "llm", ok=ai["ok"], result=ai.get("result"),
+                                      warnings=ai.get("warnings"), errors=ai.get("errors"), raw_text=ai.get("raw", ""),
+                                      attempts=ai.get("attempts", 0), duration_ms=ai.get("duration_ms", 0),
+                                      model=self.llm.model, stats=ai.get("stats"))
+            if ai["ok"]:
+                self._ai.update(state="ready", detail="준비됨")
+            return ai
+        return fn
+
+    def _plan_fn(self, job: Job):
+        from ai.netdoc import plan_speed
+        if not job.params["use_llm"] or self.ai_status()["state"] in ("off", "no_model") \
+                or not hasattr(self.llm, "chat_custom"):
+            return None
+
+        def fn(facts, cands):
+            return plan_speed(speed_mode.facts_text(facts["base"], facts["bottlenecks"], facts["findings"]),
+                              cands, self.llm)
+        return fn
+
+    def _auto_work(self, job: Job, backend=None) -> None:
+        p = job.params
+        try:
+            job.emit("start", {"mode": p["mode"], "sim": p["sim"], "use_llm": p["use_llm"], "auto": p["auto"],
+                               "checks": [{"id": c.ID, "name": c.NAME} for c in CHECKS]})
+            run = self._checks(job)
+            if backend is None:
+                if p["auto"] == "B":
+                    backend = (speed_mode.SimSpeedBackend(p["sim"], delay=engine.SIM_DELAY) if p["mode"] == "sim"
+                               else speed_mode.LiveSpeedBackend(run.context))
+                else:
+                    backend = engine.SimBackend(p["sim"]) if p["mode"] == "sim" else engine.LiveBackend(run.context)
+            n = {"i": 0}
+
+            def confirm(rx, why):
+                n["i"] += 1
+                return job.ask(f"{rx}-{n['i']}", {"rx": rx, "name": engine.CATALOG[rx].name, "why": why})
+
+            first_rule = rule_diagnosis(run.findings)
+            rep = None
+            last = run
+            # B를 눌렀어도 고장이 있으면 A(연결 복구)부터: 고장 난 채로 잰 속도는 의미가 없음
+            if p["auto"] == "A" or first_rule["status"] == "문제":
+                rep = run_repair(run, backend=backend, emit=job.emit, ai_fn=self._ai_fn(job), confirm=confirm,
+                                 store=self.store, version=self.version)
+                last = rep.pop("last_run")
+            speed_rep = None
+            if p["auto"] == "B":
+                internet = all(f.status.value not in ("problem", "error") for f in last.findings
+                               if f.id in ("C05", "C07"))
+                if internet:
+                    speed_rep = speed_mode.run_speed(last.findings, backend=backend, emit=job.emit,
+                                                     plan_fn=self._plan_fn(job), store=self.store,
+                                                     run_id=last.run_id)
+                else:
+                    job.emit("speed_skip", {"reason": "인터넷이 연결되지 않아 속도를 잴 수 없어요"})
+            rep = {"repair": rep, "speed": speed_rep, "mode": p["auto"]}
+            if last.run_id != run.run_id:
+                d = rule_diagnosis(last.findings)
+                self.sessions[last.run_id] = {"run": last, "final": d | {"rule": d, "ai": None,
+                                                                          "prescriptions_source": "rule"},
+                                              "mode": p["mode"], "sim": p["sim"], "applied": False}
+            job.final = rep
+            job.emit("done", {"kind": "auto", "report": rep, "run_id": last.run_id, "total_ms": job.elapsed_ms()})
+        except Exception as e:
+            job.emit("failed", {"message": f"{type(e).__name__}: {e}"})
+        finally:
+            job.done = True
+
+    def _checks(self, job: Job):
+        p = job.params
+
+        def progress(f):
+            if p["mode"] == "sim":
+                time.sleep(SIM_DELAY_SEC)
+            job.emit("check", f.to_dict())
+
+        run = run_all(sim=p["sim"] if p["mode"] == "sim" else None, progress=progress, runs_dir=self.runs_dir)
+        job.run_id = run.run_id
+        ov = overall(run.findings)
+        self.store.save_run(run, ov.value)
+        job.emit("checks_done", {"run_id": run.run_id, "duration_ms": run.duration_ms, "overall": ov.value,
+                                 "notes": run.notes, "llm_input": llm_text(run.findings)})
+        return run
+
     # ---------------------------------------------------------- 처방
     def start_apply(self, run_id: str, rx_ids: list[str], *, backend=None) -> Job:
         sess = self.sessions.get(run_id)
@@ -205,18 +344,8 @@ class Orchestrator:
         try:
             job.emit("start", {"mode": p["mode"], "sim": p["sim"], "use_llm": p["use_llm"],
                                "checks": [{"id": c.ID, "name": c.NAME} for c in CHECKS]})
-
-            def progress(f):
-                if p["mode"] == "sim":
-                    time.sleep(SIM_DELAY_SEC)
-                job.emit("check", f.to_dict())
-
-            run = run_all(sim=p["sim"] if p["mode"] == "sim" else None, progress=progress, runs_dir=self.runs_dir)
-            job.run_id = run.run_id
+            run = self._checks(job)
             ov = overall(run.findings)
-            self.store.save_run(run, ov.value)
-            job.emit("checks_done", {"run_id": run.run_id, "duration_ms": run.duration_ms, "overall": ov.value,
-                                     "notes": run.notes, "llm_input": llm_text(run.findings)})
 
             rule = rule_diagnosis(run.findings)
             self.store.save_diagnosis(run.run_id, "rule", result=rule)

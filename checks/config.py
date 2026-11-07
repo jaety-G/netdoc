@@ -19,6 +19,10 @@ SIGNAL_WARN_MIN = 40          # 40~69% 주의, 40% 미만 문제
 BSS_MIN_QUALITY = 60          # 옮겨 갈 공유기 신호가 60% 이상이어야 후보
 BSS_MIN_GAIN = 15             # 점수가 15 이상 높아야 옮긴다 (조금 나은 정도로는 끊김만 생김)
 BSS_BAND_BONUS = 10           # 5·6GHz는 같은 신호라도 빠르므로 10점 가산 (신호 50% 이상일 때만)
+# 같은 공유기가 이름을 나눠 내보내는 5GHz 와이파이 (P25, 예: SK_xxxx_2.4G → SK_xxxx_5G)
+PEER_MIN_QUALITY = 55         # 5GHz 쪽 신호가 이 이상이고
+PEER_MAX_DROP = 20            # 지금(2.4GHz)보다 20 넘게 약하지 않을 때만 후보 (5GHz는 벽에 약함)
+PEER_MAC_GAP = 16             # 공유기 주소 끝자리 차이가 이 안이면 같은 공유기로 봄
 
 # --- C06 DNS ---
 DNS_NAMES = ["naver.com", "google.com", "anyang.ac.kr"]

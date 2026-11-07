@@ -15,6 +15,7 @@ datas = [
     ("web/index.html", "web"),
     ("web/app.js", "web"),
     ("web/style.css", "web"),
+    ("web/fonts/*", "web/fonts"),
     ("ai/schema.json", "ai"),
     ("ai/Modelfile", "ai"),
 ]

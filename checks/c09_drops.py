@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from . import config
 from .models import Finding, Status, error_finding
@@ -24,11 +24,26 @@ def collect(env, ctx: dict) -> dict:
     return env.cmd("wlanlog", Days=config.LOG_DAYS).data
 
 
+def _now(raw: dict) -> datetime | None:
+    """기록을 읽은 시각 = since + days (PC 시계 기준)"""
+    since = parse_time(raw.get("since") or "")
+    return since + timedelta(days=raw.get("days", config.LOG_DAYS)) if since else None
+
+
 def classify(raw: dict) -> dict:
-    wlan = sorted((e | {"_t": parse_time(e.get("t"))} for e in as_list(raw.get("wlan"))),
-                  key=lambda e: e["_t"] or datetime.min)
+    wlan = [e | {"_t": parse_time(e.get("t"))} for e in as_list(raw.get("wlan"))]
     power = [(parse_time(p.get("t")), p.get("kind")) for p in as_list(raw.get("power"))]
     power = [(t, k) for t, k in power if t]
+    # 미래 날짜 기록은 버린다: PC 시계를 앞당겼던 동안 남은 기록 (실제 검증 F16: 2027-12-11 학교 연결 기록이
+    # '가장 최근 연결'로 잡혀 집에서 학교 와이파이 기준으로 판정됨)
+    now = _now(raw)
+    future = 0
+    if now:
+        cut = now + timedelta(minutes=10)
+        future = sum(1 for e in wlan if e["_t"] and e["_t"] > cut)
+        wlan = [e for e in wlan if not (e["_t"] and e["_t"] > cut)]
+        power = [(t, k) for t, k in power if t <= cut]
+    wlan.sort(key=lambda e: e["_t"] or datetime.min.replace(tzinfo=(now.tzinfo if now else None)))
     sleeps = [t for t, k in power if k in ("sleep", "shutdown")]
     resumes = [t for t, k in power if k in ("resume", "boot")]
 
@@ -75,7 +90,7 @@ def classify(raw: dict) -> dict:
     drops = [d for d in drops if _is_current(d)]
     fails = [f for f in fails if _is_current(f)]
     return {"drops": drops, "fails": fails, "normal": normal, "current_ssid": current,
-            "other_drops": other_drops, "other_fails": other_fails}
+            "other_drops": other_drops, "other_fails": other_fails, "future_ignored": future}
 
 
 def judge(raw: dict) -> Finding:
@@ -95,7 +110,7 @@ def judge(raw: dict) -> Finding:
     m = {"abnormal": total, "drops": len(drops), "fails": len(fails), "after_resume": after,
          "normal_excluded": len(c["normal"]), "days": raw.get("days", config.LOG_DAYS),
          "top_reasons": [{"reason": r, "count": n} for r, n in top],
-         "current_ssid": c["current_ssid"], "other_abnormal": other}
+         "current_ssid": c["current_ssid"], "other_abnormal": other, "future_ignored": c["future_ignored"]}
     days = m["days"]
     where = f" ('{c['current_ssid']}' 기준)" if c["current_ssid"] else ""
     summary = f"최근 {days}일 비정상 끊김 {len(drops)}회, 연결 실패 {len(fails)}회{where}"
@@ -104,7 +119,10 @@ def judge(raw: dict) -> Finding:
     ev = (f"정상 끊김 {len(c['normal'])}회는 제외(사용자·절전·이동). "
           + (f"주요 사유: {'; '.join(f'{r} {n}회' for r, n in top)}. " if top else ""))
     if other:
-        ev += f"다른 와이파이 기록 {other}회는 참고만 하고 판정에서는 뺌."
+        ev += f"다른 와이파이 기록 {other}회는 참고만 하고 판정에서는 뺌. "
+    if c["future_ignored"]:
+        ev += f"PC 시계가 틀렸던 동안 남은 미래 날짜 기록 {c['future_ignored']}개는 뺌."
+    ev = ev.strip()
     if total >= config.DROPS_PROBLEM:
         status = Status.PROBLEM
     elif total >= config.DROPS_WARN:

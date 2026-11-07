@@ -192,3 +192,15 @@ def test_c09_only_judges_current_wifi():
     assert f.metrics["drops"] == 1 and f.metrics["other_abnormal"] == 3
     assert f.metrics["current_ssid"] == "Home"
     assert f.status.name == "NORMAL"  # 1회는 정상 범위
+
+
+def test_c09_ignores_future_dated_events_real_pc():
+    """실제 PC(11/7): F16(시계 +400일) 검증 때 남은 2027-12-11 학교 연결 기록이 '가장 최근 연결'로 잡혀
+    집에서 학교 기준 끊김 24회 → '잦은 끊김'. 미래 기록을 버리면 집 기준 3회(정상)."""
+    import json
+    from pathlib import Path
+    from checks import c09_drops
+    raw = json.loads((Path(__file__).parent / "fixtures" / "real_future_clock" / "C09.json").read_text(encoding="utf-8"))
+    f = c09_drops.judge(raw)
+    assert f.metrics["current_ssid"] == "HOME_5G" and f.metrics["future_ignored"] == 1
+    assert f.status.name == "NORMAL" and f.metrics["abnormal"] == 3 and f.metrics["other_abnormal"] == 29

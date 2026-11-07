@@ -7,6 +7,7 @@
 #   [NetDoc.Wlan]::Scan(h, guid)          ask the driver for a fresh scan (results arrive in about 4 s)
 #   [NetDoc.Wlan]::BssList(h, guid)       every access point seen: Ssid, Bssid, Rssi, Quality, FreqKhz, Phy, BssType
 #   [NetDoc.Wlan]::Connect(h, guid, profile, bssid)   connect with a saved profile; bssid '' = let Windows choose
+#   [NetDoc.Wlan]::Profiles(h, guid)      names of the saved Wi-Fi profiles (any Windows language)
 #   Select-WlanInterface h want           the interface with that GUID, else the connected one, else the first
 # Struct offsets follow wlanapi.h (x64 and x86 are the same for these structs).
 if (-not ('NetDoc.Wlan' -as [type])) {
@@ -37,6 +38,7 @@ public static class Wlan {
     [DllImport("wlanapi.dll")] static extern int WlanQueryInterface(IntPtr h, ref Guid g, int op, IntPtr res,
         out int size, out IntPtr data, out int valueType);
     [DllImport("wlanapi.dll")] static extern int WlanConnect(IntPtr h, ref Guid g, ref ConnParams p, IntPtr res);
+    [DllImport("wlanapi.dll")] static extern int WlanGetProfileList(IntPtr h, ref Guid g, IntPtr res, out IntPtr list);
 
     [StructLayout(LayoutKind.Sequential)]
     struct ConnParams {
@@ -106,6 +108,18 @@ public static class Wlan {
                 b.Phy = Marshal.ReadInt32(e, 52); b.Rssi = Marshal.ReadInt32(e, 56); b.Quality = Marshal.ReadInt32(e, 60);
                 b.FreqKhz = Marshal.ReadInt32(e, 92);
                 r.Add(b);
+            }
+        } finally { WlanFreeMemory(list); }
+        return r;
+    }
+
+    public static List<string> Profiles(IntPtr h, Guid g) {
+        IntPtr list; Check(WlanGetProfileList(h, ref g, IntPtr.Zero, out list), "WlanGetProfileList");
+        List<string> r = new List<string>();
+        try {
+            int n = Marshal.ReadInt32(list);
+            for (int i = 0; i < n; i++) {                    // WLAN_PROFILE_INFO: WCHAR[256] + flags = 516
+                r.Add(Marshal.PtrToStringUni(IntPtr.Add(list, 8 + i * 516)));
             }
         } finally { WlanFreeMemory(list); }
         return r;

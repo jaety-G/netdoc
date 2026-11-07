@@ -97,6 +97,8 @@ WRITE_CATALOG.update({
     "rx_P23": _rx("P23_firewall_default.ps1", {"BackupFile": v_backup_file}),
     # 스캔 4초 + 연결 대기 최대 20초 (되돌릴 때는 원래 공유기 20초 + 아무 공유기 20초)
     "rx_P24": _rx("P24_bssid_switch.ps1", {"Bssid": v_mac, "WifiProfile": v_name(64), "Guid": v_guid}, timeout=75),
+    # P25: 같은 공유기의 다른 이름(5GHz) 와이파이로. 저장된 프로필 + 공유기 주소 지정 연결이라 P24 스크립트와 같음
+    "rx_P25": _rx("P24_bssid_switch.ps1", {"Bssid": v_mac, "WifiProfile": v_name(64), "Guid": v_guid}, timeout=75),
 })
 
 CATALOG.update(WRITE_CATALOG)

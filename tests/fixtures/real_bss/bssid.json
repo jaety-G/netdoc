@@ -1,0 +1,41 @@
+{
+ "ok": true,
+ "scanned": true,
+ "bss": [
+  {
+   "ssid": "NEIGHBOR",
+   "bssid": "d6:8d:26:00:00:01",
+   "rssi": -71,
+   "quality": 65,
+   "freq_khz": 2462000,
+   "phy": 7,
+   "type": 1
+  },
+  {
+   "ssid": "HOME_2.4G",
+   "bssid": "28:4e:e9:00:00:0d",
+   "rssi": -64,
+   "quality": 80,
+   "freq_khz": 2422000,
+   "phy": 10,
+   "type": 1
+  },
+  {
+   "ssid": "HOME_5G",
+   "bssid": "28:4e:e9:00:00:0c",
+   "rssi": -62,
+   "quality": 81,
+   "freq_khz": 5220000,
+   "phy": 10,
+   "type": 1
+  }
+ ],
+ "errors": [],
+ "current": {
+  "ssid": "HOME_5G",
+  "bssid": "28:4e:e9:00:00:0c",
+  "profile": "HOME_5G",
+  "quality": 81,
+  "state": 1
+ }
+}

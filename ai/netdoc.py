@@ -114,6 +114,15 @@ class OllamaClient:
                 return self._request("/api/chat", body)
             raise
 
+    def chat_custom(self, system: str, content: str, schema: dict) -> dict:
+        """Modelfile 지시문 대신 다른 지시문으로 (B 모드 시도 순서 등)"""
+        body = {"model": self.model, "messages": [{"role": "system", "content": system},
+                                                  {"role": "user", "content": content}],
+                "stream": False, "format": schema, "keep_alive": KEEP_ALIVE}
+        if self.think_supported:
+            body["think"] = THINK
+        return self._request("/api/chat", body)
+
     def model_up_to_date(self) -> bool | None:
         """설치된 netdoc 모델의 지시문이 ai/Modelfile과 같은가. 알 수 없으면 None."""
         try:
@@ -173,8 +182,46 @@ def extract_json(text: str) -> dict:
         return json.loads(m.group(0))
 
 
-def validate(obj, findings: list[Finding]) -> tuple[dict, list[str]]:
-    """형식 오류는 ValueError(재시도 대상), 내용 문제는 고쳐서 경고로 돌려준다."""
+STEP_KO = {"fixed": "해결됨", "no_effect": "효과 없음", "rolled_back": "효과 없어 되돌림", "failed": "실패",
+           "skipped": "적용 안 함", "enabled": "켜짐", "guide": "안내", "report": "신고서", "reboot": "재부팅 필요"}
+
+
+SPEED_SYSTEM = (
+    "너는 노트북 와이파이 속도를 올리는 순서를 정하는 도우미다. 측정값과 병목을 보고, 후보 처방 중 효과가 클 것부터 "
+    "순서를 정한다. 후보에 없는 ID는 쓰지 않는다. 신호가 약하거나 더 센 공유기가 있으면 공유기 옮기기, 2.4GHz면 5GHz 우선, "
+    "절전이 켜져 있으면 절전 끄기가 보통 효과가 크다. JSON 하나만 출력한다: {\"order\": [ID...], \"reason\": \"한 문장\"}"
+)
+
+
+def plan_speed(facts: str, cands: list[str], client: "OllamaClient") -> dict | None:
+    """B 모드: 시도 순서. 실패하면 None (규칙 순서로)."""
+    schema = {"type": "object", "properties": {"order": {"type": "array", "items": {"type": "string", "enum": cands}},
+                                                "reason": {"type": "string"}}, "required": ["order", "reason"]}
+    lines = [facts, "", "[후보]"] + [f"{c} {RX[c].name}" for c in cands]
+    try:
+        resp = client.chat_custom(SPEED_SYSTEM, "\n".join(lines), schema)
+        obj = extract_json((resp.get("message") or {}).get("content", ""))
+    except Exception:
+        return None
+    order = [str(x).strip().upper() for x in obj.get("order") or [] if str(x).strip().upper() in cands]
+    return {"order": list(dict.fromkeys(order)), "reason": str(obj.get("reason") or "").strip()} if order else None
+
+
+def history_text(history: list[dict]) -> str:
+    """자동 모드(A)에서 앞 라운드에 시도한 처방과 결과. AI가 같은 처방을 다시 고르지 않고 다른 원인을 찾게 한다."""
+    if not history:
+        return ""
+    lines = ["", "[이미 시도한 처방]"]
+    for h in history:
+        name = RX[h["rx"]].name if h["rx"] in RX else h["rx"]
+        msg = (h.get("message") or "").replace("\n", " ")[:90]
+        lines.append(f"- {h['rx']} {name}: {STEP_KO.get(h.get('status'), h.get('status'))}" + (f" ({msg})" if msg else ""))
+    return "\n".join(lines)
+
+
+def validate(obj, findings: list[Finding], exclude=()) -> tuple[dict, list[str]]:
+    """형식 오류는 ValueError(재시도 대상), 내용 문제는 고쳐서 경고로 돌려준다.
+    exclude: 이미 시도한 처방 (자동 모드 다음 라운드) → 다시 고르면 뺀다."""
     if not isinstance(obj, dict):
         raise ValueError("JSON 객체가 아님")
     missing = [k for k in REQUIRED if k not in obj]
@@ -206,6 +253,9 @@ def validate(obj, findings: list[Finding]) -> tuple[dict, list[str]]:
             warnings.append(f"카탈로그에 없는 처방 {p} 제거")
             continue
         if p in rx:
+            continue
+        if p in exclude:
+            warnings.append(f"{p} {RX[p].name}: 이미 시도한 처방이라 제거")
             continue
         if not set(RX[p].targets) & bad:
             warnings.append(f"{p} {RX[p].name}: 고칠 대상({', '.join(RX[p].targets)})이 모두 정상이라 제거")
@@ -245,10 +295,13 @@ def _stats(resp: dict) -> dict:
     }
 
 
-def diagnose(findings: list[Finding], client: OllamaClient | None = None, retries: int = RETRIES) -> dict:
-    """반환: {ok, result, warnings, attempts, errors, duration_ms, raw, stats, input}"""
+def diagnose(findings: list[Finding], client: OllamaClient | None = None, retries: int = RETRIES,
+             history: list[dict] | None = None) -> dict:
+    """반환: {ok, result, warnings, attempts, errors, duration_ms, raw, stats, input}
+    history: 자동 모드에서 이미 시도한 처방 [{rx, status, message}] → 입력에 붙이고, 같은 처방은 결과에서 뺀다."""
     client = client or OllamaClient()
-    text = llm_text(findings)
+    text = llm_text(findings) + history_text(history or [])
+    tried = {h["rx"] for h in history or []}
     t0 = time.perf_counter()
     errors: list[str] = []
     raw = ""
@@ -263,7 +316,7 @@ def diagnose(findings: list[Finding], client: OllamaClient | None = None, retrie
             continue
         raw = (resp.get("message") or {}).get("content", "")
         try:
-            result, warnings = validate(extract_json(raw), findings)
+            result, warnings = validate(extract_json(raw), findings, exclude=tried)
         except (ValueError, json.JSONDecodeError) as e:
             errors.append(f"{attempt}회차 형식 오류: {e}")
             continue

@@ -20,3 +20,5 @@ data/
 # copies of files Claude sent in chat (saved by the desktop app)
 Claude outputs/
 eval/tools/*.json
+# results of the automatic modes (python -m modes)
+auto/

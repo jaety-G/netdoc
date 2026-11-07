@@ -151,6 +151,10 @@ CATALOG: dict[str, PsCommand | ExeCommand] = {
     "wlanlog": PsCommand("wlanlog.ps1", {"Days": v_int(1, 7)}, timeout=60),
     # C02 주변 공유기(BSSID) 목록 (P24 후보 찾기)
     "bssids": PsCommand("bssid.ps1", {"Scan": v_int(0, 1), "Guid": v_guid}, timeout=30),
+    # B 모드 속도 측정 (다운로드 주소는 스크립트 안에 고정: speed.cloudflare.com)
+    "speed": PsCommand("speed.ps1", {"MaxMB": v_int(0, 60), "Seconds": v_int(2, 20), "Streams": v_int(1, 8),
+                                     "Gateway": v_ipv4, "External": v_ipv4, "Index": v_int(0, 1_000_000)},
+                       timeout=60),
     # C10
     "power": PsCommand("power.ps1", {"Index": v_int(0, 1_000_000)}, required=("Index",), timeout=40),
 }

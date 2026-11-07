@@ -60,10 +60,11 @@ def bss_entry(bssid, quality, freq_mhz, ssid="AY_WiFi") -> dict:
             "phy": 10, "type": 1}
 
 
-def bss_state(current: dict | None, entries: list[dict]) -> dict:
+def bss_state(current: dict | None, entries: list[dict], profiles: list[str] | None = None) -> dict:
     return {"ok": True, "scanned": False, "iface": {"guid": "5a1c2e7b-0c3d-4f1e-9a52-3b7c8d9e0f11",
                                                     "desc": "Intel(R) Wi-Fi 6E AX211 160MHz", "state": 1},
-            "current": current, "bss": entries, "errors": [], "ms": 1400}
+            "current": current, "bss": entries, "profiles": profiles if profiles is not None else ["AY_WiFi"],
+            "errors": [], "ms": 1400}
 
 
 def ping(target, sent=50, lost=0, avg=4, jitter=2) -> dict:
@@ -451,6 +452,18 @@ def _f25(s):  # 거실 공유기(약함)에 붙은 채 방 안의 같은 이름 
     s["gw_ping"] = ping("192.168.0.1", avg=9, jitter=6)
 
 
+def _f26(s):  # 공유기가 2.4GHz·5GHz를 다른 이름으로 내보내는데 2.4GHz 쪽에 붙음 (한국 통신사 공유기에 흔함)
+    s["netsh"] = netsh_ko(ssid="AY_WiFi_2.4G", signal=74, band="2.4 GHz", channel=3, radio="802.11n", rx=144, tx=144,
+                          bssid="70:5d:cc:aa:bb:cd")
+    s["bss"] = bss_state({"ssid": "AY_WiFi_2.4G", "bssid": "70:5d:cc:aa:bb:cd", "profile": "AY_WiFi_2.4G", "quality": 74,
+                          "phy": 7, "rx_kbps": 144000, "tx_kbps": 144000, "state": 1},
+                         [bss_entry("70:5d:cc:aa:bb:cd", 74, 2422, ssid="AY_WiFi_2.4G"),
+                          bss_entry("70:5d:cc:aa:bb:ce", 72, 5180, ssid="AY_WiFi_5G"),
+                          bss_entry("88:36:6c:01:02:03", 64, 5180, ssid="KT_GiGA_5G")],
+                         profiles=["AY_WiFi_2.4G", "AY_WiFi_5G"])
+    s["gw_ping"] = ping("192.168.0.1", lost=1, avg=14, jitter=9)
+
+
 def _x03(s):  # 카페·학교 와이파이 로그인 필요 (캡티브 포털)
     s["probe"] = {"status": 302, "body": "", "location": "http://login.wifi-portal.example/auth?mac=xx", "date": "",
                   "skew_sec": None, "error": ""}
@@ -495,6 +508,7 @@ SCENARIOS = {
     "F23": ("환경 변수 프록시 (없는 서버)", _f23, {"root": "C08", "rx": ["P05"]}),
     "F24": ("설정 앱의 와이파이별 DNS 수동 (192.193.194.195)", _f24, {"root": "C06", "rx": ["P01"]}),
     "F25": ("같은 이름의 더 센 공유기를 두고 먼 공유기에 붙음", _f25, {"root": "C02", "rx": ["P24"]}),
+    "F26": ("같은 공유기의 5GHz 와이파이(다른 이름)를 두고 2.4GHz에 붙음", _f26, {"root": "C04", "rx": ["P25", "P09", "P10"]}),
     "X03": ("와이파이 로그인 필요 (캡티브 포털)", _x03, {"root": "C07", "rx": ["P17"]}),
     "X04": ("받은 DNS 서버만 고장 (학교 사례)", _x04, {"root": "C06", "rx": ["P19", "P13"]}),
 }
@@ -503,7 +517,7 @@ SCENARIOS = {
 # 시뮬레이션에서 '실제로 고치는' 처방 (처방 엔진 개발용). F06(안내), F09(신고서), F10은 설정으로 못 고침
 FIX = {"F01": "P01", "F02": "P04", "F03": "P05", "F04": "P11", "F05": "P07", "F07": "P09", "F08": "P08",
        "X01": "P08", "X02": "P03", "F11": "P14", "F12": "P15", "F13": "P15", "F14": "P16", "F15": "P07", "F16": "P18",
-       "F18": "P05", "F19": "P20", "F20": "P21", "F21": "P06", "F22": "P23", "F23": "P05", "F24": "P01", "F25": "P24", "X04": "P19"}
+       "F18": "P05", "F19": "P20", "F20": "P21", "F21": "P06", "F22": "P23", "F23": "P05", "F24": "P01", "F25": "P24", "F26": "P25", "X04": "P19"}
 
 
 def scenario(name: str) -> tuple[dict, dict]:
