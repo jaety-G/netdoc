@@ -2,7 +2,7 @@
 
 버튼 하나로 AI가 내 PC 네트워크를 진단하고, 원인에 맞는 처방까지 직접 적용해주는 오프라인 네트워크 닥터.
 
-> 현재(2026-11-06): 검사 실행기, 화면 + AI 진단, 처방 엔진(P01~P23), 실행 파일(NetDoc.exe), 실제 고장 검증 도구(F01~F24) 완료. 다음: 정밀 진단(4단계), 본 실험.
+> 현재(2026-11-07): 검사 실행기, 화면 + AI 진단, 처방 엔진(P01~P24), 실행 파일(NetDoc.exe), 실제 고장 검증 도구(F01~F25) 완료. 다음: 정밀 진단(4단계), 본 실험.
 
 ## 팀원이라면
 
@@ -64,10 +64,13 @@ Python 3.12가 있는 Windows PC에서 `build.bat` 더블클릭 → 패키지 �
 | P21 MTU 기본값으로 | 파일 | 1500 | C03 |
 | P22 네트워크 설정 초기화 | - | netsh 초기화 (재부팅 필요) | - |
 | P23 방화벽 기본 차단 풀기 | 파일 | 나가는 연결 기본값을 허용으로 | C04, C08 |
+| P24 더 좋은 공유기로 옮기기 | 지금 공유기(BSSID) | 같은 이름의 더 센 공유기에 BSSID를 지정해 연결 (WLAN API, 몇 초 끊김) | C02, C04 |
 
 공통 함수(결과 출력·백업 파일 읽고 쓰기)는 `prescriptions/ps/_common.ps1` 하나에 있다.
 
-## 검증용 고장 (F01~F24)
+P24 판단 기준(`checks/config.py`): 같은 이름(SSID) 공유기 중 점수(신호% + 5·6GHz면 10점, 신호 50% 이상일 때만)가 지금보다 15점 이상 높고 신호 60% 이상인 곳. 신호가 약하거나(C02 주의·문제) 무선 손실(C04)이 있을 때만 처방한다. 기본 검사는 저장된 목록만 읽고(연결 중 스캔은 ping 검사를 흔듦), 옮기기 직전에 새로 스캔해 후보가 아직 보이는지 확인한다. netsh는 BSSID를 골라 연결할 수 없어 `checks/ps/wlan_api.ps1`(WlanConnect)을 쓴다.
+
+## 검증용 고장 (F01~F25)
 
 관리자 권한 cmd에서 (원래 상태를 `eval\faults\state`에 저장하고, undo로 그대로 되돌림):
 
@@ -90,7 +93,7 @@ Python 3.12가 있는 Windows PC에서 `build.bat` 더블클릭 → 패키지 �
 | F09 핫스팟 데이터 끄기 (직접) | C05 P13 | F22 방화벽 기본 차단 | C08 P23 |
 | F10 정상 | - | F23 환경 변수 프록시 | C08 P05 |
 | F11 비행기 모드 | C02 P14 | F24 설정 앱 방식 DNS 수동 | C06 P01 |
-| F12 WLAN 서비스 꺼짐 | C02 P15 | | |
+| F12 WLAN 서비스 꺼짐 | C02 P15 | F25 같은 이름의 약한 공유기에 붙음 | C02 P24 (공유기 2대 필요) |
 
 ### 자동 검증 (고장 → 진단 → 처방 → 되돌리기)
 
@@ -148,12 +151,12 @@ checks/
 gateway/readonly.py               도구 게이트웨이: 화이트리스트·인자 검사·감사 기록
 ai/netdoc.py                      Ollama 호출, 출력 검증, 재시도, 예열
 ai/Modelfile, ai/schema.json      netdoc 모델 정의, 출력 형식
-prescriptions/catalog.py          처방 카탈로그 P01~P23, 적용 조건
+prescriptions/catalog.py          처방 카탈로그 P01~P24, 적용 조건
 prescriptions/engine.py           백업→적용→확인→되돌림→재진단→전후 비교
 prescriptions/report.py           P13 신고서, P12 방화벽 안내, P17 로그인 페이지 안내
 prescriptions/ps/*.ps1            처방 스크립트 (backup / apply / restore), 공통 함수 _common.ps1
 gateway/write.py                  설정 변경 명령 카탈로그 (사용자 승인 필수)
-eval/faults/fault.ps1             검증용 고장 만들기·되돌리기 (F01~F24, heal)
+eval/faults/fault.ps1             검증용 고장 만들기·되돌리기 (F01~F25, heal)
 eval/run_eval.py                  실제 고장 자동 검증
 docs/고장_목록.md                  네트워크가 고장 나는 경우 45가지와 탐지·처방
 storage/db.py                     SQLite 기록 저장소

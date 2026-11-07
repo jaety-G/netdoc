@@ -171,3 +171,24 @@ def test_live_run_prefetches_slow_commands_alongside_context():
     run_all(gateway=FakeGW(), save=False)
     assert calls.count("wlanlog") == 1 and calls.count("settings") == 1
     assert started["wlanlog"] - t0 < 0.2 and started["settings"] - t0 < 0.2   # context(0.3초)가 끝나기 전에 시작
+
+
+def test_c09_only_judges_current_wifi():
+    """학교 와이파이 기록은 참고만, 지금 연결된 와이파이(마지막 연결 SSID)의 끊김만 판정."""
+    from checks import c09_drops as c09
+    base = "2026-11-06T10:00:00"
+    def ev(sec, eid, ssid, reason=""):
+        from datetime import datetime, timedelta
+        t = (datetime.fromisoformat(base) + timedelta(seconds=sec)).isoformat()
+        return {"t": t, "id": eid, "ssid": ssid, "reason": reason}
+    raw = {"days": 3, "power": [], "wlan": [
+        ev(0, 8001, "School"), ev(100, 8003, "School", "network lost"),
+        ev(200, 8001, "School"), ev(300, 8003, "School", "network lost"),
+        ev(400, 8001, "School"), ev(500, 8003, "School", "network lost"),
+        ev(600, 8001, "Home"),
+        ev(1000, 8003, "Home", "network lost"),
+    ]}
+    f = c09.judge(raw)
+    assert f.metrics["drops"] == 1 and f.metrics["other_abnormal"] == 3
+    assert f.metrics["current_ssid"] == "Home"
+    assert f.status.name == "NORMAL"  # 1회는 정상 범위

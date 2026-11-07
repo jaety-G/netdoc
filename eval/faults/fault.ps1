@@ -4,7 +4,7 @@
 #   fault.ps1 -Do status           list faults that are currently made
 # Run as administrator. Keep this file ASCII-only.
 param(
-    [ValidateSet('F01', 'F02', 'F03', 'F04', 'F05', 'F06', 'F07', 'F08', 'F09', 'F10', 'F11', 'F12', 'F13', 'F14', 'F15', 'F16', 'F18', 'F19', 'F20', 'F21', 'F22', 'F23', 'F24')][string]$Id = 'F10',
+    [ValidateSet('F01', 'F02', 'F03', 'F04', 'F05', 'F06', 'F07', 'F08', 'F09', 'F10', 'F11', 'F12', 'F13', 'F14', 'F15', 'F16', 'F18', 'F19', 'F20', 'F21', 'F22', 'F23', 'F24', 'F25')][string]$Id = 'F10',
     [Parameter(Mandatory = $true)][ValidateSet('make', 'undo', 'status', 'heal')][string]$Do,
     [string]$WifiProfile = ''
 )
@@ -479,6 +479,57 @@ switch ($Id) {
             Clear-DnsClientCache
             Done-State
         }
+    }
+    'F25' {  # stuck on a weak access point of the Wi-Fi while a much better one with the same name is in range
+             # (school, office, mesh). Needs two access points with the same name, else SKIP (exit 3).
+             # Same scoring as checks/c02_wifi.py: quality + 10 for 5/6 GHz when quality >= 50.
+        . (Join-Path $PSScriptRoot '..\..\checks\ps\wlan_api.ps1')
+        $h = [NetDoc.Wlan]::Open()
+        $ig = (Select-WlanInterface $h '').Guid
+        if ($Do -eq 'make') {
+            $cur = [NetDoc.Wlan]::Current($h, $ig)
+            if (-not $cur) { throw 'Connect to Wi-Fi first' }
+            [NetDoc.Wlan]::Scan($h, $ig); Start-Sleep -Seconds 4
+            $scored = @([NetDoc.Wlan]::BssList($h, $ig) | Where-Object { $_.Ssid -eq $cur.Ssid -and $_.BssType -eq 1 } | ForEach-Object {
+                $bonus = 0
+                if ($_.FreqKhz -ge 3000000 -and $_.Quality -ge 50) { $bonus = 10 }
+                [pscustomobject]@{ bssid = $_.Bssid; quality = $_.Quality; score = $_.Quality + $bonus; mhz = [int]($_.FreqKhz / 1000) }
+            } | Sort-Object score)
+            $heard = ($scored | ForEach-Object { "$($_.bssid) $($_.quality)% $($_.mhz)MHz" }) -join ', '
+            $weak = @($scored | Where-Object { $_.quality -ge 15 -and $_.quality -lt 70 }) | Select-Object -First 1
+            $best = $scored | Select-Object -Last 1
+            if ($scored.Count -lt 2 -or -not $weak -or $best.quality -lt 60 -or ($best.score - $weak.score) -lt 15) {
+                [NetDoc.Wlan]::Close($h)
+                Write-Output "SKIP: needs a weak (<70%) and a strong (>=60%, score +15) access point named $($cur.Ssid). Heard: $heard"
+                exit 3
+            }
+            Save-State @{ profile = $cur.Profile; ssid = $cur.Ssid; bssid = $cur.Bssid; weak = $weak.bssid; best = $best.bssid; heard = $heard }
+            [NetDoc.Wlan]::Connect($h, $ig, $cur.Profile, $weak.bssid)
+            $now = $null
+            for ($i = 0; $i -lt 40; $i++) {
+                Start-Sleep -Milliseconds 500
+                $now = [NetDoc.Wlan]::Current($h, $ig)
+                if ($now -and $now.State -eq 1 -and $now.Bssid -eq $weak.bssid) { break }
+            }
+            if (-not ($now -and $now.Bssid -eq $weak.bssid)) {
+                [NetDoc.Wlan]::Connect($h, $ig, $cur.Profile, $cur.Bssid)
+                Done-State
+                throw "F25 did not take effect: the driver did not stay on $($weak.bssid). Heard: $heard"
+            }
+            Write-Output "Moved to weak access point $($weak.bssid) ($($weak.quality)%). Best: $($best.bssid) ($($best.quality)%). Heard: $heard"
+        } else {
+            $s = Load-State
+            [NetDoc.Wlan]::Connect($h, $ig, $s.profile, $s.bssid)
+            $now = $null
+            for ($i = 0; $i -lt 40; $i++) {
+                Start-Sleep -Milliseconds 500
+                $now = [NetDoc.Wlan]::Current($h, $ig)
+                if ($now -and $now.State -eq 1 -and $now.Bssid -eq $s.bssid) { break }
+            }
+            if (-not ($now -and $now.State -eq 1)) { [NetDoc.Wlan]::Connect($h, $ig, $s.profile, '') }
+            Done-State
+        }
+        [NetDoc.Wlan]::Close($h)
     }
     'F09' { Write-Output 'Manual: connect the laptop to a phone hotspot, then turn OFF mobile data on the phone (keep the hotspot on). Undo: turn mobile data back on.' }
     'F10' { Write-Output 'F10 is the normal state: change nothing.' }

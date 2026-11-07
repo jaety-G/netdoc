@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 
-from .readonly import CATALOG, GatewayError, PsCommand, v_host, v_int, v_ipv4, v_list
+from .readonly import CATALOG, GatewayError, PsCommand, v_guid, v_host, v_int, v_ipv4, v_list, v_mac
 
 ACTIONS = ("backup", "apply", "restore")
 
@@ -95,6 +95,8 @@ WRITE_CATALOG.update({
     "rx_P21": _rx("P21_mtu_default.ps1", {"Index": IDX, "Mtu": v_int(576, 9000)}, ("Action", "Index")),
     "rx_P22": _rx("P22_network_reset.ps1", {}, timeout=120),
     "rx_P23": _rx("P23_firewall_default.ps1", {"BackupFile": v_backup_file}),
+    # 스캔 4초 + 연결 대기 최대 20초 (되돌릴 때는 원래 공유기 20초 + 아무 공유기 20초)
+    "rx_P24": _rx("P24_bssid_switch.ps1", {"Bssid": v_mac, "WifiProfile": v_name(64), "Guid": v_guid}, timeout=75),
 })
 
 CATALOG.update(WRITE_CATALOG)

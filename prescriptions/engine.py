@@ -48,6 +48,7 @@ VERIFY: dict[str, tuple[list[str], list[float]]] = {
     "P20": (["C05", "C08"], [1, 3]),
     "P21": (["C03"], [1]),
     "P23": (["C04", "C08"], [2, 4]),
+    "P24": (["C02", "C04"], [3, 5]),     # 옮긴 직후 주소를 다시 받는 몇 초
 }
 
 # 상태 등급만으로 판단하기 어려운 처방의 '나아졌다' 기준 (켜기 처방은 켜졌는지만 본다)
@@ -122,6 +123,11 @@ def apply_args(rx: str, ctx: dict, f: dict[str, Finding]) -> dict:
         if prof:
             a["WifiProfile"] = prof
         return a
+    if rx == "P24":
+        c2 = m("C02")
+        a = {"Bssid": (c2.get("better_bss") or {}).get("bssid"), "WifiProfile": c2.get("profile") or c2.get("ssid")}
+        guid = (ctx.get("adapter") or {}).get("guid")
+        return a | ({"Guid": guid} if guid else {})
     if rx == "P09":
         return {"Index": idx, "Keyword": "RoamingPreferredBandType"}
     if rx == "P10":
@@ -162,6 +168,8 @@ def restore_args(rx: str, ctx: dict, b: dict) -> dict:
         return apply_args(rx, ctx, {}) | {"Value": b.get("value")}
     if rx == "P11":
         return {"BackupFile": b.get("backup_file")}
+    if rx == "P24":
+        return {"Bssid": b.get("bssid"), "WifiProfile": b.get("profile")} | ({"Guid": b["guid"]} if b.get("guid") else {})
     return {}
 
 
@@ -176,6 +184,8 @@ def judge_verify(rx: str, before: dict[str, Finding], after: dict[str, Finding])
         must = ["C01"]                                  # 꺼진 어댑터를 켜는 것이 목적
     else:
         must = [c for c in checks if c in before and before[c].status in (Status.PROBLEM, Status.WARNING)]
+    if rx == "P24":
+        return _verify_p24(before, after)
     if rx == "P09" and after.get("C02") and after["C02"].metrics.get("band") not in ("2.4GHz", None):
         return True, f"대역 {before['C02'].metrics.get('band')} → {after['C02'].metrics.get('band')}"
     if not must:
@@ -187,6 +197,23 @@ def judge_verify(rx: str, before: dict[str, Finding], after: dict[str, Finding])
     if worse:
         parts.append(f"{', '.join(worse)} 나빠짐")
     return improved and not worse, ", ".join(parts)
+
+
+def _verify_p24(before: dict[str, Finding], after: dict[str, Finding]) -> tuple[bool, str]:
+    """다른 공유기로 옮겨졌고, 신호가 10 이상 오르거나 2.4GHz → 5·6GHz가 됐고, 공유기 ping이 나빠지지 않았는가."""
+    b2, a2 = before["C02"].metrics, after["C02"].metrics if "C02" in after else {}
+    if not a2.get("connected"):
+        return False, "옮긴 뒤 와이파이 연결 안 됨"
+    sb, sa = b2.get("signal"), a2.get("signal")
+    moved = (a2.get("bssid") or "").lower() != (b2.get("bssid") or "").lower()
+    up = sb is not None and sa is not None and sa - sb >= 10
+    band_up = b2.get("band") == "2.4GHz" and a2.get("band") in ("5GHz", "6GHz")
+    msg = (f"공유기 {b2.get('bssid')} → {a2.get('bssid')}, 신호 {sb}% → {sa}%, "
+           f"{b2.get('band')} → {a2.get('band')}")
+    worse = "C04" in before and "C04" in after and after["C04"].status.rank > before["C04"].status.rank
+    if worse:
+        msg += f", C04 {before['C04'].status.ko}→{after['C04'].status.ko} 나빠짐"
+    return moved and (up or band_up) and not worse, msg
 
 
 # ---------------------------------------------------------------- 백엔드

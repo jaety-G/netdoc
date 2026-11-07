@@ -63,7 +63,19 @@ def classify(raw: dict) -> dict:
             if prev and (t - prev).total_seconds() <= config.FAIL_DEDUPE_SEC:
                 continue
             fails.append({"t": e.get("t"), "ssid": ssid, "reason": (e.get("reason") or "")[:120]})
-    return {"drops": drops, "fails": fails, "normal": normal}
+    # 현재 와이파이 = 가장 최근에 연결에 성공한 SSID. 그 SSID의 기록만 판정하고 나머지는 참고용.
+    connected = [e for e in wlan if e.get("id") == 8001 and e.get("ssid")]
+    current = connected[-1]["ssid"] if connected else None
+
+    def _is_current(item: dict) -> bool:
+        return current is None or not item.get("ssid") or item.get("ssid") == current
+
+    other_drops = [d for d in drops if not _is_current(d)]
+    other_fails = [f for f in fails if not _is_current(f)]
+    drops = [d for d in drops if _is_current(d)]
+    fails = [f for f in fails if _is_current(f)]
+    return {"drops": drops, "fails": fails, "normal": normal, "current_ssid": current,
+            "other_drops": other_drops, "other_fails": other_fails}
 
 
 def judge(raw: dict) -> Finding:
@@ -79,15 +91,20 @@ def judge(raw: dict) -> Finding:
         key = d["reason"] or "사유 없음"
         reasons[key] = reasons.get(key, 0) + 1
     top = sorted(reasons.items(), key=lambda kv: -kv[1])[:3]
+    other = len(c["other_drops"]) + len(c["other_fails"])
     m = {"abnormal": total, "drops": len(drops), "fails": len(fails), "after_resume": after,
          "normal_excluded": len(c["normal"]), "days": raw.get("days", config.LOG_DAYS),
-         "top_reasons": [{"reason": r, "count": n} for r, n in top]}
+         "top_reasons": [{"reason": r, "count": n} for r, n in top],
+         "current_ssid": c["current_ssid"], "other_abnormal": other}
     days = m["days"]
-    summary = f"최근 {days}일 비정상 끊김 {len(drops)}회, 연결 실패 {len(fails)}회"
+    where = f" ('{c['current_ssid']}' 기준)" if c["current_ssid"] else ""
+    summary = f"최근 {days}일 비정상 끊김 {len(drops)}회, 연결 실패 {len(fails)}회{where}"
     if drops and after * 2 >= len(drops):
         summary += ", 대부분 절전 해제 직후"
     ev = (f"정상 끊김 {len(c['normal'])}회는 제외(사용자·절전·이동). "
-          + (f"주요 사유: {'; '.join(f'{r} {n}회' for r, n in top)}" if top else ""))
+          + (f"주요 사유: {'; '.join(f'{r} {n}회' for r, n in top)}. " if top else ""))
+    if other:
+        ev += f"다른 와이파이 기록 {other}회는 참고만 하고 판정에서는 뺌."
     if total >= config.DROPS_PROBLEM:
         status = Status.PROBLEM
     elif total >= config.DROPS_WARN:

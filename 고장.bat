@@ -16,6 +16,7 @@ if "%~2"=="" (
     echo   F11 Wi-Fi radio off   F12 WLAN service off   F13 DHCP client off   F14 IPv4 unchecked
     echo   F15 device disabled   F16 clock +400 days   F18 WinHTTP proxy   F19 hijacking routes
     echo   F20 MTU 1280   F21 auto-connect off + disconnect   F22 firewall blocks all out   F23 env proxy   F24 per-network DNS (Settings app)
+    echo   F25 weak access point of the same Wi-Fi (needs two access points with one name)
     exit /b 1
 )
 powershell -NoProfile -ExecutionPolicy Bypass -File "eval\faults\fault.ps1" -Id %~1 -Do %~2

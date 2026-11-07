@@ -15,6 +15,10 @@ FALLBACK_COUNT = 10
 # --- C02 와이파이 신호 ---
 SIGNAL_NORMAL_MIN = 70        # 70% 이상 정상
 SIGNAL_WARN_MIN = 40          # 40~69% 주의, 40% 미만 문제
+# 같은 이름 와이파이의 더 좋은 공유기(BSSID) 찾기 (P24)
+BSS_MIN_QUALITY = 60          # 옮겨 갈 공유기 신호가 60% 이상이어야 후보
+BSS_MIN_GAIN = 15             # 점수가 15 이상 높아야 옮긴다 (조금 나은 정도로는 끊김만 생김)
+BSS_BAND_BONUS = 10           # 5·6GHz는 같은 신호라도 빠르므로 10점 가산 (신호 50% 이상일 때만)
 
 # --- C06 DNS ---
 DNS_NAMES = ["naver.com", "google.com", "anyang.ac.kr"]

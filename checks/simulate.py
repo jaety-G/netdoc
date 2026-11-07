@@ -23,7 +23,7 @@ def _t(dt: datetime) -> str:
 
 # ------------------------------------------------------------------ 조각 만들기
 def netsh_ko(connected=True, ssid="AY_WiFi", signal=88, band="5 GHz", channel=149, radio="802.11ax",
-             rx=1201, tx=1201) -> str:
+             rx=1201, tx=1201, bssid="70:5d:cc:aa:bb:cc") -> str:
     head = ("\r\n시스템에 1 인터페이스가 있습니다.\r\n\r\n"
             "    이름                   : Wi-Fi\r\n"
             "    설명                   : Intel(R) Wi-Fi 6E AX211 160MHz\r\n"
@@ -37,7 +37,7 @@ def netsh_ko(connected=True, ssid="AY_WiFi", signal=88, band="5 GHz", channel=14
     return head + (
         "    상태                   : 연결됨\r\n"
         f"    SSID                   : {ssid}\r\n"
-        "    AP BSSID               : 70:5d:cc:aa:bb:cc\r\n"
+        f"    AP BSSID               : {bssid}\r\n"
         "    대역                   : " + band + "\r\n"
         "    채널                   : " + str(channel) + "\r\n"
         "    연결 상태              : 연결됨\r\n"
@@ -52,6 +52,18 @@ def netsh_ko(connected=True, ssid="AY_WiFi", signal=88, band="5 GHz", channel=14
         f"    프로필                 : {ssid}\r\n"
         "    QoS MSCS 구성됨        : 0\r\n\r\n"
         "    호스트된 네트워크 상태 : 사용할 수 없음\r\n")
+
+
+def bss_entry(bssid, quality, freq_mhz, ssid="AY_WiFi") -> dict:
+    """bssid.ps1 한 줄 (WLAN API 값 그대로: 신호 %, 중심 주파수 kHz)"""
+    return {"ssid": ssid, "bssid": bssid, "rssi": quality // 2 - 100, "quality": quality, "freq_khz": freq_mhz * 1000,
+            "phy": 10, "type": 1}
+
+
+def bss_state(current: dict | None, entries: list[dict]) -> dict:
+    return {"ok": True, "scanned": False, "iface": {"guid": "5a1c2e7b-0c3d-4f1e-9a52-3b7c8d9e0f11",
+                                                    "desc": "Intel(R) Wi-Fi 6E AX211 160MHz", "state": 1},
+            "current": current, "bss": entries, "errors": [], "ms": 1400}
 
 
 def ping(target, sent=50, lost=0, avg=4, jitter=2) -> dict:
@@ -123,6 +135,11 @@ def base_state() -> dict:
         "radios": [{"kind": "WiFi", "state": "On", "name": "Wi-Fi"},
                    {"kind": "Bluetooth", "state": "Off", "name": "Bluetooth"}],
         "netsh": netsh_ko(),
+        # 공유기 한 대가 2.4GHz·5GHz를 같은 이름으로 내보냄 + 이웃집 와이파이. 지금 5GHz 88%가 가장 좋음
+        "bss": bss_state({"ssid": "AY_WiFi", "bssid": "70:5d:cc:aa:bb:cc", "profile": "AY_WiFi", "quality": 88,
+                          "phy": 10, "rx_kbps": 1201000, "tx_kbps": 1201000, "state": 1},
+                         [bss_entry("70:5d:cc:aa:bb:cc", 88, 5745), bss_entry("70:5d:cc:aa:bb:cb", 92, 2437),
+                          bss_entry("88:36:6c:01:02:03", 64, 5180, ssid="KT_GiGA_5G")]),
         "gw_ping": ping("192.168.0.1", avg=4),
         "ext_ping": ping(config.EXTERNAL_TARGET, avg=38, jitter=4),
         "ext_fallback": None,
@@ -172,7 +189,8 @@ def assemble(s: dict) -> tuple[dict, dict]:
     raws = {
         "C01": {"adapter": s["adapter"], "pnp": s["pnp"], "ctx_error": ""},
         "C02": {"netsh": {"rc": 0, "text": s["netsh"]}, "adapter_name": a.get("name"),
-                "adapter_status": a.get("status"), "radios": s["radios"], "services": s["services"]},
+                "adapter_status": a.get("status"), "radios": s["radios"], "services": s["services"],
+                "bss": s["bss"]},
         "C03": {"ip": s["ip"], "adapter": s["adapter"], "services": s["services"], "ctx_error": ""},
         "C04": {"gateway": gws[0] if gws else None, "ping": s["gw_ping"] if gws else None},
         "C05": {"target": config.EXTERNAL_TARGET, "ping": s["ext_ping"],
@@ -261,7 +279,11 @@ def _f06(s):  # 브라우저 나가는 연결 차단 규칙
 
 
 def _f07(s):  # 2.4GHz + 블루투스, 공유기에서 멀어짐
-    s["netsh"] = netsh_ko(signal=58, band="2.4 GHz", channel=6, radio="802.11n", rx=72, tx=65)
+    s["netsh"] = netsh_ko(signal=58, band="2.4 GHz", channel=6, radio="802.11n", rx=72, tx=65, bssid="70:5d:cc:aa:bb:cb")
+    # 멀어지면 5GHz가 먼저 약해진다: 같은 공유기의 5GHz는 40%라 옮겨 갈 후보가 아님 (P24 아님)
+    s["bss"] = bss_state({"ssid": "AY_WiFi", "bssid": "70:5d:cc:aa:bb:cb", "profile": "AY_WiFi", "quality": 58,
+                          "phy": 7, "rx_kbps": 72000, "tx_kbps": 65000, "state": 1},
+                         [bss_entry("70:5d:cc:aa:bb:cb", 58, 2437), bss_entry("70:5d:cc:aa:bb:cc", 40, 5745)])
     s["radios"] = [{"kind": "WiFi", "state": "On", "name": "Wi-Fi"},
                    {"kind": "Bluetooth", "state": "On", "name": "Bluetooth"}]
     s["gw_ping"] = ping("192.168.0.1", lost=3, avg=41, jitter=25)
@@ -420,6 +442,15 @@ def _f23(s):  # 환경 변수 HTTPS_PROXY (없는 서버)
                                    "reachable": False}]
 
 
+def _f25(s):  # 거실 공유기(약함)에 붙은 채 방 안의 같은 이름 메시 공유기를 두고 있음
+    s["netsh"] = netsh_ko(signal=42, channel=36, rx=144, tx=130, bssid="70:5d:cc:11:22:33")
+    s["bss"] = bss_state({"ssid": "AY_WiFi", "bssid": "70:5d:cc:11:22:33", "profile": "AY_WiFi", "quality": 42,
+                          "phy": 10, "rx_kbps": 144000, "tx_kbps": 130000, "state": 1},
+                         [bss_entry("70:5d:cc:11:22:33", 42, 5180), bss_entry("70:5d:cc:11:22:32", 51, 2437),
+                          bss_entry("70:5d:cc:aa:bb:cc", 86, 5745), bss_entry("88:36:6c:01:02:03", 64, 5180, ssid="KT_GiGA_5G")])
+    s["gw_ping"] = ping("192.168.0.1", avg=9, jitter=6)
+
+
 def _x03(s):  # 카페·학교 와이파이 로그인 필요 (캡티브 포털)
     s["probe"] = {"status": 302, "body": "", "location": "http://login.wifi-portal.example/auth?mac=xx", "date": "",
                   "skew_sec": None, "error": ""}
@@ -463,6 +494,7 @@ SCENARIOS = {
     "F22": ("방화벽 나가는 연결 기본 차단", _f22, {"root": "C08", "rx": ["P23"]}),
     "F23": ("환경 변수 프록시 (없는 서버)", _f23, {"root": "C08", "rx": ["P05"]}),
     "F24": ("설정 앱의 와이파이별 DNS 수동 (192.193.194.195)", _f24, {"root": "C06", "rx": ["P01"]}),
+    "F25": ("같은 이름의 더 센 공유기를 두고 먼 공유기에 붙음", _f25, {"root": "C02", "rx": ["P24"]}),
     "X03": ("와이파이 로그인 필요 (캡티브 포털)", _x03, {"root": "C07", "rx": ["P17"]}),
     "X04": ("받은 DNS 서버만 고장 (학교 사례)", _x04, {"root": "C06", "rx": ["P19", "P13"]}),
 }
@@ -471,7 +503,7 @@ SCENARIOS = {
 # 시뮬레이션에서 '실제로 고치는' 처방 (처방 엔진 개발용). F06(안내), F09(신고서), F10은 설정으로 못 고침
 FIX = {"F01": "P01", "F02": "P04", "F03": "P05", "F04": "P11", "F05": "P07", "F07": "P09", "F08": "P08",
        "X01": "P08", "X02": "P03", "F11": "P14", "F12": "P15", "F13": "P15", "F14": "P16", "F15": "P07", "F16": "P18",
-       "F18": "P05", "F19": "P20", "F20": "P21", "F21": "P06", "F22": "P23", "F23": "P05", "F24": "P01", "X04": "P19"}
+       "F18": "P05", "F19": "P20", "F20": "P21", "F21": "P06", "F22": "P23", "F23": "P05", "F24": "P01", "F25": "P24", "X04": "P19"}
 
 
 def scenario(name: str) -> tuple[dict, dict]:

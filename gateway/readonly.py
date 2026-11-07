@@ -79,6 +79,24 @@ def v_int(lo: int, hi: int) -> Callable:
     return check
 
 
+_MAC_RE = re.compile(r"^[0-9a-f]{2}([:-][0-9a-f]{2}){5}$")
+_GUID_RE = re.compile(r"^\{?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\}?$")
+
+
+def v_mac(x) -> str:
+    s = str(x).strip().lower()
+    if not _MAC_RE.match(s):
+        raise GatewayError(f"BSSID(MAC 주소) 형식이 아님: {x!r}")
+    return s.replace("-", ":")
+
+
+def v_guid(x) -> str:
+    s = str(x).strip().lower()
+    if not _GUID_RE.match(s):
+        raise GatewayError(f"GUID 형식이 아님: {x!r}")
+    return s.strip("{}")
+
+
 def v_list(item: Callable, max_items: int) -> Callable:
     """목록은 쉼표로 이어 한 값으로 넘기고 스크립트 안에서 나눈다 (-File은 배열을 받지 못함).
     각 원소가 검사를 통과해야 하므로 쉼표·공백이 섞여 들어갈 수 없다."""
@@ -131,6 +149,8 @@ CATALOG: dict[str, PsCommand | ExeCommand] = {
     "settings": PsCommand("settings.ps1", timeout=60),
     # C09
     "wlanlog": PsCommand("wlanlog.ps1", {"Days": v_int(1, 7)}, timeout=60),
+    # C02 주변 공유기(BSSID) 목록 (P24 후보 찾기)
+    "bssids": PsCommand("bssid.ps1", {"Scan": v_int(0, 1), "Guid": v_guid}, timeout=30),
     # C10
     "power": PsCommand("power.ps1", {"Index": v_int(0, 1_000_000)}, required=("Index",), timeout=40),
 }

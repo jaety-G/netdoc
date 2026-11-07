@@ -434,3 +434,100 @@ def test_real_eval3_f10_ai_other_root_is_not_auto_applied():
     ai = {"ok": True, "result": rule | {"root_cause_check": other, "prescriptions": ["P22"], "explain": "x"}}
     m = merge(rule, ai)
     assert m["prescriptions"] == rule["prescriptions"] and m["ai_prescriptions"] == ["P22"]
+
+
+# ---------------------------------------------------------------- P24 더 좋은 공유기(BSSID)로 옮기기
+def _bss(cur_bssid, cur_q, entries, ssid="AY_WiFi"):
+    from checks.simulate import bss_entry, bss_state
+    return bss_state({"ssid": ssid, "bssid": cur_bssid, "profile": ssid, "quality": cur_q, "state": 1},
+                     [bss_entry(b, q, f, ssid=s or ssid) for b, q, f, s in entries])
+
+
+def test_p24_candidate_rules():
+    from checks.c02_wifi import analyze_bss
+    cur = "aa:aa:aa:aa:aa:01"
+    # 같은 5GHz에서 신호 45 → 80: 옮긴다 (45%는 50% 미만이라 5GHz 가산점 없음 → 90 - 45)
+    r = analyze_bss(_bss(cur, 45, [(cur, 45, 5180, None), ("aa:aa:aa:aa:aa:02", 80, 5745, None)]), "AY_WiFi", cur, 45, "5GHz")
+    assert r["better_bss"]["bssid"] == "aa:aa:aa:aa:aa:02" and r["better_bss"]["gain"] == 45 and r["bss_same"] == 2
+    # 10 차이(65 → 55+10)는 끊김만 생겨서 안 옮긴다
+    r = analyze_bss(_bss(cur, 55, [(cur, 55, 5180, None), ("aa:aa:aa:aa:aa:02", 65, 5745, None)]), "AY_WiFi", cur, 55, "5GHz")
+    assert "better_bss" not in r
+    # 2.4GHz 55% → 같은 공유기의 5GHz 65%: 대역 가산점(+10)으로 20 차이 → 옮긴다
+    r = analyze_bss(_bss(cur, 55, [(cur, 55, 2437, None), ("aa:aa:aa:aa:aa:02", 65, 5745, None)]), "AY_WiFi", cur, 55, "2.4GHz")
+    assert r["better_bss"]["band"] == "5GHz" and r["better_bss"]["channel"] == 149
+    # 이름이 다른 와이파이는 아무리 세도 후보가 아님 (비밀번호·망이 다름)
+    r = analyze_bss(_bss(cur, 30, [(cur, 30, 5180, None), ("bb:bb:bb:bb:bb:01", 99, 5745, "Neighbor")]), "AY_WiFi", cur, 30, "5GHz")
+    assert "better_bss" not in r and r["bss_same"] == 1
+    # 후보 신호가 60% 미만이면 옮기지 않음
+    r = analyze_bss(_bss(cur, 20, [(cur, 20, 2437, None), ("aa:aa:aa:aa:aa:02", 55, 2462, None)]), "AY_WiFi", cur, 20, "2.4GHz")
+    assert "better_bss" not in r
+
+
+def test_p24_location_permission_error_is_not_fatal():
+    """Windows 11 24H2 위치 권한 꺼짐 → 공유기 목록 API 액세스 거부. 와이파이 판정은 그대로."""
+    from checks.c02_wifi import analyze_bss
+    r = analyze_bss({"ok": False, "errors": ["bss: Access is denied. WlanGetNetworkBssList failed (5)"]}, "x", "a", 50, "5GHz")
+    assert r["bss_location"] is True and "better_bss" not in r
+
+
+def test_p24_diagnosis_puts_move_first_on_wireless_loss():
+    import dataclasses
+    run = run_all(sim="F25", save=False)
+    d = rule_diagnosis(run.findings)
+    assert d["root_cause_check"] == "C02" and d["prescriptions"] == ["P24"] and d["fixable"]
+    # 무선 손실(C04 주의)과 겹치면 P24가 MIMO 절전보다 먼저
+    fs = run_all(sim="F07", save=False).findings
+    c2 = next(f for f in run.findings if f.id == "C02")
+    fs = [dataclasses.replace(f, metrics=f.metrics | {"better_bss": c2.metrics["better_bss"]}) if f.id == "C02" else f
+          for f in fs]
+    d = rule_diagnosis(fs)
+    assert d["root_cause_check"] == "C04" and d["prescriptions"][0] == "P24" and len(d["prescriptions"]) <= 3
+
+
+def test_p24_not_applicable_without_better_ap():
+    fs = {f.id: f for f in run_all(sim="F10", save=False).findings}
+    ok, why = applicable("P24", fs)
+    assert not ok and "나은 공유기" in why
+    fs = {f.id: f for f in run_all(sim="F25", save=False).findings}
+    assert applicable("P24", fs) == (True, "")
+
+
+def test_p24_sim_moves_and_args():
+    ctx, _ = scenario("F25")
+    fs = {f.id: f for f in run_all(sim="F25", save=False).findings}
+    a = apply_args("P24", ctx, fs)
+    assert a == {"Bssid": "70:5d:cc:aa:bb:cc", "WifiProfile": "AY_WiFi", "Guid": "{5A1C2E7B-0C3D-4F1E-9A52-3B7C8D9E0F11}"}
+    b = {"guid": "5a1c2e7b-0c3d-4f1e-9a52-3b7c8d9e0f11", "profile": "AY_WiFi", "bssid": "70:5d:cc:11:22:33"}
+    assert restore_args("P24", ctx, b) == {"Bssid": "70:5d:cc:11:22:33", "WifiProfile": "AY_WiFi",
+                                            "Guid": "5a1c2e7b-0c3d-4f1e-9a52-3b7c8d9e0f11"}
+    out, _ = go("F25", ["P24"])
+    assert status(out) == [("P24", "fixed")]
+    assert "70:5d:cc:11:22:33 → 70:5d:cc:aa:bb:cc" in out["steps"][0]["message"]
+
+
+def test_p24_verify_rejects_same_or_weaker_ap():
+    """같은 공유기에 다시 붙었거나 신호가 안 오르면 실패 → 원래 공유기로 되돌린다."""
+    import dataclasses
+    from prescriptions.engine import judge_verify
+    before = {f.id: f for f in run_all(sim="F25", save=False).findings}
+    same = {k: v for k, v in before.items() if k in ("C02", "C04")}
+    assert judge_verify("P24", before, same)[0] is False
+    after = {f.id: f for f in run_all(sim="F10", save=False, only=["C02", "C04"]).findings}
+    assert judge_verify("P24", before, after)[0] is True
+    weak = dict(after, C02=dataclasses.replace(after["C02"], metrics=after["C02"].metrics | {"signal": 47}))
+    assert judge_verify("P24", before, weak)[0] is False
+
+
+def test_p24_gateway_checks_bssid_and_guid():
+    gw = Gateway(runner=lambda argv, t: (0, b'{"ok":true}', b""))
+    argv, _ = gw.build("rx_P24", Action="apply", Bssid="70-5D-CC-AA-BB-CC", WifiProfile="AY WiFi",
+                       Guid="{5A1C2E7B-0C3D-4F1E-9A52-3B7C8D9E0F11}")
+    assert argv[-6:] == ["-Bssid", "70:5d:cc:aa:bb:cc", "-WifiProfile", "AY WiFi",
+                         "-Guid", "5a1c2e7b-0c3d-4f1e-9a52-3b7c8d9e0f11"]
+    for bad in ("70:5d:cc:aa:bb", "70:5d:cc:aa:bb:cc;calc", "zz:5d:cc:aa:bb:cc"):
+        with pytest.raises(GatewayError):
+            gw.build("rx_P24", Action="apply", Bssid=bad, WifiProfile="x")
+    with pytest.raises(GatewayError):
+        gw.build("bssids", Scan=0, Guid="not-a-guid")
+    with pytest.raises(GatewayError):
+        gw.run("rx_P24", Action="apply", Bssid="70:5d:cc:aa:bb:cc", WifiProfile="x")   # 승인 없음

@@ -1,4 +1,4 @@
-"""C02 와이파이: 연결 상태, 신호 세기, 대역·채널, 블루투스.
+"""C02 와이파이: 연결 상태, 신호 세기, 대역·채널, 블루투스, 같은 이름의 더 좋은 공유기(BSSID).
 
 netsh 출력은 Windows 언어에 따라 항목 이름이 달라서(한국어/영어) 별칭으로 읽는다.
 """
@@ -78,11 +78,87 @@ def _band(b: dict) -> str | None:
     return None
 
 
+# 주변 공유기 목록: 기준 정보가 필요 없고 Add-Type 컴파일에 1~2초 걸려 미리 시작.
+# 스캔(Scan=1)은 하지 않는다: 연결 중 스캔은 잠깐 채널을 비워 동시에 도는 ping 검사(C04·C05)를 흔든다.
+# 새로 스캔한 목록은 P24가 옮기기 직전에 다시 확인한다.
+BSS_ARGS = {"Scan": 0}
+PREFETCH = (("bssids", BSS_ARGS),)
+
+
 def collect(env, ctx: dict) -> dict:
     a = ctx.get("adapter") or {}
     r = env.cmd("wlan_interfaces")
+    try:
+        bss = env.cmd("bssids", **BSS_ARGS).data or {}
+    except Exception as e:  # 공유기 목록은 덤: 실패해도 와이파이 판정은 한다
+        bss = {"ok": False, "errors": [f"bss: {e}"]}
     return {"netsh": {"rc": r.rc, "text": r.text}, "adapter_name": a.get("name"),
-            "adapter_status": a.get("status"), "radios": ctx.get("radios", []), "services": ctx.get("services", [])}
+            "adapter_status": a.get("status"), "radios": ctx.get("radios", []), "services": ctx.get("services", []),
+            "bss": bss}
+
+
+# ---------------------------------------------------------------- 같은 이름의 다른 공유기 (P24)
+def band_of(freq_khz) -> str | None:
+    f = (freq_khz or 0) / 1000
+    if not f:
+        return None
+    return "2.4GHz" if f < 3000 else "5GHz" if f < 5925 else "6GHz"
+
+
+def channel_of(freq_khz) -> int | None:
+    f = int((freq_khz or 0) / 1000)
+    if 2412 <= f <= 2472:
+        return (f - 2407) // 5
+    if f == 2484:
+        return 14
+    if 5000 < f < 5925:
+        return (f - 5000) // 5
+    if 5925 <= f <= 7125:
+        return (f - 5950) // 5
+    return None
+
+
+def bss_score(quality: int, band: str | None) -> int:
+    """신호(%) + 5·6GHz 가산점. 약한 5GHz는 2.4GHz보다 못하므로 신호 50% 이상일 때만 더한다."""
+    return quality + (config.BSS_BAND_BONUS if band in ("5GHz", "6GHz") and quality >= 50 else 0)
+
+
+def analyze_bss(bss_raw: dict | None, ssid: str | None, cur_bssid: str | None, cur_quality: int | None,
+                cur_band: str | None) -> dict:
+    """같은 SSID의 공유기 중 지금보다 확실히 나은 것이 있으면 better_bss로 돌려준다."""
+    if not bss_raw:
+        return {}
+    if not bss_raw.get("ok"):
+        e = "; ".join(map(str, as_list(bss_raw.get("errors"))))[:200]
+        # Windows 11 24H2: 위치 권한이 꺼져 있으면 공유기 목록 API가 '액세스 거부(5)'
+        return {"bss_error": e, "bss_location": bool(re.search(r"\(5\)|access is denied|액세스가 거부", e, re.I))}
+    cur = bss_raw.get("current") or {}
+    ssid = cur.get("ssid") or ssid
+    cur_bssid = (cur.get("bssid") or cur_bssid or "").lower()
+    if not ssid:
+        return {}
+    seen: dict[str, dict] = {}
+    for b in as_list(bss_raw.get("bss")):
+        k = str(b.get("bssid") or "").lower()
+        if b.get("ssid") != ssid or b.get("type", 1) != 1 or not k:
+            continue
+        e = {"bssid": k, "quality": int(b.get("quality") or 0), "rssi": b.get("rssi"),
+             "band": band_of(b.get("freq_khz")), "channel": channel_of(b.get("freq_khz"))}
+        if k not in seen or e["quality"] > seen[k]["quality"]:
+            seen[k] = e
+    same = sorted(seen.values(), key=lambda e: -bss_score(e["quality"], e["band"]))
+    me = seen.get(cur_bssid) or {}
+    q_now = cur_quality if cur_quality is not None else (cur.get("quality") if cur else me.get("quality"))
+    band_now = cur_band or me.get("band")
+    out = {"bss_same": len(same), "bss_list": same[:5]}
+    others = [e for e in same if e["bssid"] != cur_bssid]
+    if q_now is None or not others:
+        return out
+    best = others[0]
+    gain = bss_score(best["quality"], best["band"]) - bss_score(int(q_now), band_now)
+    if best["quality"] >= config.BSS_MIN_QUALITY and gain >= config.BSS_MIN_GAIN:
+        out["better_bss"] = best | {"gain": gain}
+    return out
 
 
 def _radio_state(radios, kind: str) -> str | None:
@@ -142,6 +218,8 @@ def judge(raw: dict) -> Finding:
         "band": iface.get("band_norm"), "channel": iface.get("channel_num"), "radio": iface.get("radio"),
         "rx_mbps": iface.get("rx_mbps"), "tx_mbps": iface.get("tx_mbps"), "state": iface.get("state"),
     }
+    m |= analyze_bss(raw.get("bss"), iface.get("ssid"), iface.get("bssid"), iface.get("signal_pct"),
+                     iface.get("band_norm"))
     if not iface["connected"]:
         return Finding(ID, NAME, Status.PROBLEM, f"미연결 ({iface.get('state', '상태 모름')})",
                        evidence=f"인터페이스 {iface.get('name')} 상태: {iface.get('state')}", metrics=m)
@@ -166,4 +244,10 @@ def judge(raw: dict) -> Finding:
     else:
         status = Status.PROBLEM
         summary += " (약함)"
+    better = m.get("better_bss")
+    if m.get("bss_same"):
+        ev += f". 같은 이름 공유기 {m['bss_same']}개"
+    if better:
+        ev += f", 더 좋은 공유기 {better['bssid']} (신호 {better['quality']}%, {better['band']} 채널 {better['channel']})"
+        summary += f", 같은 이름의 더 좋은 공유기 있음 (신호 {better['quality']}%, {better['band']})"
     return Finding(ID, NAME, status, summary, evidence=ev, metrics=m)

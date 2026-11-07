@@ -9,6 +9,7 @@ from __future__ import annotations
 from .models import Finding, Status
 
 MAIN = ["C01", "C02", "C03", "C04", "C05", "C06", "C07"]
+_P24_SAY = "같은 이름의 와이파이 중 신호가 더 센 공유기로 옮겨 붙을게요. 몇 초 동안 끊겼다가 다시 연결돼요."
 STATUS_KO = {Status.NORMAL: "정상", Status.WARNING: "주의", Status.PROBLEM: "문제"}
 
 
@@ -84,6 +85,11 @@ def rule_diagnosis(findings: list[Finding]) -> dict:
         if not mm.get("connected"):
             return result(PB, "와이파이 연결 안 됨", "C02", "어댑터는 켜져 있지만 와이파이에 연결되어 있지 않습니다.",
                           ["C02"], ["P06"], "저장된 와이파이에 다시 연결해 볼게요.")
+        b = mm.get("better_bss")
+        if b:
+            return result(PB, "와이파이 신호 약함", "C02",
+                          f"와이파이 신호가 {mm.get('signal')}%로 매우 약한데, 같은 이름의 더 센 공유기"
+                          f"(신호 {b['quality']}%, {b['band']})가 근처에 있습니다.", ["C02"], ["P24"], _P24_SAY)
         return result(PB, "와이파이 신호 약함", "C02", f"와이파이 신호가 {mm.get('signal')}%로 매우 약합니다.",
                       ["C02"], [], "공유기와 가까운 곳으로 옮기거나 벽·장애물을 줄여 주세요.", fixable=False)
 
@@ -146,19 +152,27 @@ def rule_diagnosis(findings: list[Finding]) -> dict:
                           "와이파이를 다시 연결하고, 그래도 안 되면 어댑터를 재시작해볼게요.")
         loss = g.get("loss_pct")
         band = m("C02").get("band")
+        # 같은 이름의 더 센 공유기가 있으면 그쪽으로 옮기는 것이 가장 먼저 (몇 초 재연결, 설정은 안 바뀜)
+        b = m("C02").get("better_bss")
+        pre, near = (["P24"], f" 같은 이름의 더 센 공유기(신호 {b['quality']}%, {b['band']})도 근처에 있습니다.") if b else ([], "")
+        ev2 = ["C02", "C04"] if b else ["C04"]
         if band == "2.4GHz":
             rx = ["P09", "P10"]
             bt = str(m("C02").get("bluetooth") or "").lower() == "on"
             why = (f"노트북과 공유기 사이에서 {loss:g}%의 손실이 생기고 있고, 혼잡한 2.4GHz 대역을 "
-                   + ("블루투스와 함께 쓰고 있습니다." if bt else "쓰고 있습니다."))
-            return result(status, "무선 구간 패킷 손실", "C04", why, ["C02", "C04"], rx,
+                   + ("블루투스와 함께 쓰고 있습니다." if bt else "쓰고 있습니다.")) + near
+            return result(status, "무선 구간 패킷 손실", "C04", why, ["C02", "C04"], (pre + rx)[:3],
+                          _P24_SAY if b else
                           "공유기까지 가는 무선 구간에서 데이터가 새고 있어요. 덜 붐비는 5GHz로 바꾸면 줄어들 가능성이 커요.")
         if W("C10"):
             return result(status, "무선 구간 패킷 손실", "C04",
-                          f"공유기까지 {loss:g}% 손실이 있고 와이파이 절전이 켜져 있습니다.", ["C04", "C10"], ["P08", "P10"],
+                          f"공유기까지 {loss:g}% 손실이 있고 와이파이 절전이 켜져 있습니다." + near,
+                          ev2 + ["C10"], (pre + ["P08", "P10"])[:3],
+                          _P24_SAY if b else
                           "절전 기능이 무선 신호를 자주 쉬게 해서 손실이 생길 수 있어요. 절전을 끄면 나아질 거예요.")
-        return result(status, "무선 구간 패킷 손실", "C04", f"노트북과 공유기 사이에서 {loss:g}% 손실이 생기고 있습니다.",
-                      ["C04"], ["P10"], "무선 어댑터의 절전 동작(MIMO 절전)을 끄면 손실이 줄어들 수 있어요.")
+        return result(status, "무선 구간 패킷 손실", "C04", f"노트북과 공유기 사이에서 {loss:g}% 손실이 생기고 있습니다." + near,
+                      ev2, pre + ["P10"],
+                      _P24_SAY if b else "무선 어댑터의 절전 동작(MIMO 절전)을 끄면 손실이 줄어들 수 있어요.")
 
     # ---------- 로그인이 필요한 와이파이 / 시계: 바깥 연결 실패를 설명하므로 C05보다 먼저
     c7 = m("C07")
@@ -260,9 +274,13 @@ def rule_diagnosis(findings: list[Finding]) -> dict:
     # ---------- 그 밖의 주의
     if W("C02"):
         mm = m("C02")
-        rx = ["P09"] if mm.get("band") == "2.4GHz" else []
-        return result(Status.WARNING, "와이파이 신호 보통", "C02", f"와이파이 신호가 {mm.get('signal')}%로 다소 약합니다.",
-                      ["C02"], rx, "지금은 쓸 수 있지만 공유기에서 멀어지면 끊길 수 있어요.")
+        b = mm.get("better_bss")
+        rx = (["P24"] if b else []) + (["P09"] if mm.get("band") == "2.4GHz" else [])
+        cause = f"와이파이 신호가 {mm.get('signal')}%로 다소 약합니다."
+        if b:
+            cause += f" 같은 이름의 더 센 공유기(신호 {b['quality']}%, {b['band']})가 근처에 있습니다."
+        return result(Status.WARNING, "와이파이 신호 보통", "C02", cause, ["C02"], rx,
+                      _P24_SAY if b else "지금은 쓸 수 있지만 공유기에서 멀어지면 끊길 수 있어요.")
     if W("C05"):
         return result(Status.WARNING, "일부 외부 주소만 응답 없음", "C05", f["C05"].summary, ["C05"], [],
                       "인터넷은 되지만 이 망에서 일부 주소를 막고 있는 것 같아요.", fixable=False)
