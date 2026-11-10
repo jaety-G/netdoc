@@ -55,7 +55,8 @@ main { max-width: 820px; margin: 0 auto; padding: 28px 24px 48px; }
 .choice-title { font-size: 21px; font-weight: 700; line-height: 1.35; letter-spacing: -0.015em; }
 .choice-note { color: var(--mute); }
 .choice-time { margin-top: 10px; font-size: 13px; color: var(--pine); font-weight: 600; }
-.quiet { margin-top: 20px; background: none; border: 0; padding: 4px 0; color: var(--mute); text-decoration: underline; text-underline-offset: 3px; }
+.quiet-row { margin-top: 20px; display: flex; gap: 22px; flex-wrap: wrap; }
+.quiet { background: none; border: 0; padding: 4px 0; color: var(--mute); text-decoration: underline; text-underline-offset: 3px; }
 .quiet:hover { color: var(--ink); }
 
 /* ---------------------------------------------------------------- 맥박 띠 (진행 중 → 결과) */
@@ -80,6 +81,13 @@ main { max-width: 820px; margin: 0 auto; padding: 28px 24px 48px; }
 .speed .from { color: rgba(255, 255, 255, 0.55); }
 .speed .to-arrow { font-size: 40px; color: rgba(255, 255, 255, 0.55); margin: 0 10px; }
 .speed .unit { font-size: 22px; font-weight: 500; margin-left: 8px; color: rgba(255, 255, 255, 0.75); }
+.grade { margin-top: 14px; font: 500 15px/1.4 var(--kr); color: rgba(255, 255, 255, 0.8); }
+.grade strong { display: inline-block; margin-left: 6px; padding: 2px 12px; border-radius: 999px; font-size: 20px; font-weight: 700; color: var(--ink); background: var(--mint); }
+.grade strong[data-level="normal"] { background: #f0c46e; }
+.grade strong[data-level="slow"] { background: #f2a196; }
+.grade .was { opacity: 0.6; background: rgba(255, 255, 255, 0.35); color: var(--ink); }
+.grade .arrow { margin: 0 6px; color: rgba(255, 255, 255, 0.55); }
+.grade small { display: block; margin-top: 4px; font-size: 13px; color: rgba(255, 255, 255, 0.6); }
 .speed .label { display: block; margin-top: 8px; font: 500 14px/1.4 var(--kr); color: rgba(255, 255, 255, 0.75); }
 
 /* ---------------------------------------------------------------- 단계 (실제 순서라 번호를 붙임) */

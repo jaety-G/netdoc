@@ -90,6 +90,15 @@ def check_firewall(fw: dict | None) -> list[tuple[str, str, str]]:
         port = str(r.get("remote_port") or "Any")
         ports = set(re.split(r"[\s,]+", port.strip()))
         addr = str(r.get("remote_addr") or "Any")
+        proto = str(r.get("protocol") or "Any").upper()
+        if proto in ("ICMPV4", "ICMPV6", "1", "58"):
+            # ping만 막는 규칙: 웹은 되고 ping 검사(C04·C05)만 실패로 보인다. 웹 차단으로 적으면 AI가 그대로 믿음
+            # (실제 PC 11/8 F27: 'ping 차단'을 '모든 프로그램의 웹 연결 차단'으로 적어 AI 설명이 틀렸음)
+            if prog in ("", "Any") and addr == "Any":
+                out.append(("warning", "firewall_ping",
+                            f"방화벽 규칙 '{r.get('name')}'이 나가는 ping(ICMP)만 막음: 웹 연결에는 영향 없고, "
+                            "공유기·외부 ping 검사는 실패로 나옴", r.get("name")))
+            continue
         if exe in config.BROWSER_EXES:
             out.append(("problem", "firewall", f"방화벽 규칙 '{r.get('name')}'이 {exe} 나가는 연결 차단",
                         r.get("name")))
@@ -155,6 +164,12 @@ def judge(raw: dict) -> Finding:
              + [("warning", "route", f"수동 경로 {r['dest']} → {r['next_hop']} ({r['alias']})") for r in routes_bad]
              + [("warning", "route_other", t) for t in route_notes])
     rules = as_list((raw.get("firewall") or {}).get("outbound_block_rules"))
+    flagged = set(fw_rules)
+    # 판정에 걸리지 않은 나가는 차단 규칙 (특정 주소·포트·프로그램만): AI 정밀 진단이 실패한 사이트 주소와 맞춰 본다
+    other_rules = [{"name": r.get("name"), "program": ntpath.basename(str(r.get("program") or "")) or "Any",
+                    "protocol": r.get("protocol") or "Any", "remote_port": r.get("remote_port") or "Any",
+                    "remote_addr": r.get("remote_addr") or "Any"}
+                   for r in rules if r.get("name") not in flagged][:40]
     m = {
         "proxy_enabled": bool((raw.get("proxy") or {}).get("enabled")),
         "proxy_server": (raw.get("proxy") or {}).get("server") or "",
@@ -164,6 +179,7 @@ def judge(raw: dict) -> Finding:
         "problem_kinds": sorted({k for lv, k, _ in items if lv == "problem"}),
         "hosts_blocked": hosts_hits(raw.get("hosts"), watch),
         "firewall_blocks": fw_rules,
+        "other_block_rules": other_rules,
         "proxy_reachable": (raw.get("proxy") or {}).get("reachable"),
         "bad_routes": routes_bad,
         "kinds": sorted({k for _, k, _ in items}),

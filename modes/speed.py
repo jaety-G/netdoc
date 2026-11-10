@@ -16,6 +16,8 @@ from typing import Callable
 from checks.runner import run_all
 from checks.speed import median_of
 from prescriptions import engine
+
+from . import grade
 from prescriptions.catalog import CATALOG
 
 MEASURE_MB = 25                 # 첫 측정에 받는 양 (MB)
@@ -24,6 +26,7 @@ MIN_GAIN = 0.12                 # 이만큼(12%) 이상 빨라져야 남긴다 (
 MIN_GAIN_MBPS = 2.0
 SETTLE_SEC = {"P24": 4, "P25": 6, "P09": 15, "P10": 15, "P08": 2}   # 적용 뒤 연결이 자리 잡는 시간
 TIME_LIMIT_SEC = 360
+AP_TRIES = 2                    # 다른 공유기는 2곳까지 실제로 붙어 재 본다 (학교 실제 PC 11/9: 신호 81%인데 8.7Mbps, 옆 공유기 66Mbps)
 
 # 시도 후보 (규칙 순서 = 효과가 클 가능성 순)
 CANDIDATES = ["P24", "P25", "P09", "P08", "P10"]
@@ -129,22 +132,33 @@ class LiveSpeedBackend(engine.LiveBackend):
         from checks.speed import measure
         gw_ip = ((self.ctx.get("ip") or {}).get("gateways") or [None])[0]
         idx = (self.ctx.get("adapter") or {}).get("index")
+        t = time.monotonic()
         r = measure(self.gw, max_mb=0 if metered else self.size_mb, gateway_ip=gw_ip, index=idx)
+        r["wall_ms"] = int((time.monotonic() - t) * 1000)
         load = (r.pop("raw", None) or {}).get("load") or {}
         self.used_mb += (load.get("bytes") or 0) / 1048576
         self.size_mb = min(self.max_size_mb, next_size_mb(r.get("down_mbps"), load.get("ms"), self.size_mb))
         return r
 
-    def wifi(self) -> dict:
-        return {f.id: f for f in run_all(only=["C02", "C10"], save=False, gateway=self.gw).findings}
+    def wifi(self, only: tuple = ("C02", "C10")) -> dict:
+        # 기준 정보는 처음 것을 다시 씀 (어댑터는 그대로, 실제 PC 11/9: 측정마다 기준 정보를 다시 모아 약 9초씩 더 걸림)
+        return {f.id: f for f in run_all(only=list(only), save=False, gateway=self.gw, context=self.ctx).findings}
+
+    def scan(self) -> dict:
+        """주변 공유기 새로 스캔 (약 5초). 측정 중이 아닐 때만 부른다"""
+        return self.gw.run("bssids", Scan=1).data or {}
 
 
 class SimSpeedBackend(engine.SimBackend):
     """시뮬레이션: 기본 속도에 '효과 있는 처방'을 적용하면 몇 배 빨라진다 (화면·테스트용)."""
 
     def __init__(self, sim: str, base: float = 40.0, effects: dict | None = None, metered: bool = False,
-                 delay: float = 0.0, noise: float = 0.0):
+                 delay: float = 0.0, noise: float = 0.0, ap: dict | None = None):
         super().__init__(sim, delay=delay)
+        from checks.simulate import scenario
+        self.bss = scenario(sim)[1]["C02"].get("bss") or {}
+        self.home_ap = self.ap = ((self.bss.get("current") or {}).get("bssid") or "").lower()
+        self.ap_override = ap or {}
         self.base, self.metered_net, self.noise = base, metered, noise
         self.effects = effects if effects is not None else {"P24": 2.6, "P25": 3.2, "P09": 1.9, "P08": 1.05, "P10": 1.0}
         self.on: set[str] = set()
@@ -153,11 +167,38 @@ class SimSpeedBackend(engine.SimBackend):
 
     def call(self, rx, action, args, chosen_by):
         r = super().call(rx, action, args, chosen_by)
+        if rx == "P24":                      # 공유기 옮기기: 처방이 아니라 '지금 붙은 공유기'가 바뀜
+            if action == "backup":
+                return {"ok": True, "data": {"bssid": self.ap, "profile": args.get("WifiProfile")}}
+            if action == "release":          # 묶음 풀기: 시뮬레이션에서는 Windows가 지금 공유기를 그대로 고름
+                self.released = True
+                return {"ok": True, "data": {"bssid": self.ap}}
+            self.ap = str(args.get("Bssid") or "").lower()
+            return r
         if action == "apply":
             self.on.add(rx)
         elif action == "restore":
             self.on.discard(rx)
         return r
+
+    def ap_mult(self, bssid: str) -> float:
+        """시뮬레이션 속도 배율: 신호 비율 × 대역(2.4GHz → 5GHz면 3배)"""
+        if bssid in self.ap_override:
+            return self.ap_override[bssid]
+        from checks.c02_wifi import band_of
+        by = {str(b.get("bssid")).lower(): b for b in self.bss.get("bss") or []}
+        cur, e = by.get(self.home_ap), by.get(bssid)
+        if not cur or not e or bssid == self.home_ap:
+            return 1.0
+        f = int(e.get("quality") or 0) / max(1, int(cur.get("quality") or 1))
+        b0, b1 = band_of(cur.get("freq_khz")), band_of(e.get("freq_khz"))
+        if b0 != b1:
+            f *= 3.0 if b1 in ("5GHz", "6GHz") else 1 / 3
+        return round(f, 2)
+
+    def scan(self) -> dict:
+        cur = dict(self.bss.get("current") or {}, bssid=self.ap)
+        return dict(self.bss, current=cur)
 
     fail_at: set = set()          # 이 번째 측정은 다운로드 실패로 (테스트용)
     size_mb = MEASURE_MB
@@ -167,7 +208,7 @@ class SimSpeedBackend(engine.SimBackend):
         if self.n in self.fail_at and not metered:
             return {"ok": True, "down_mbps": None, "errors": ["stream 0: (429) Too Many Requests"], "idle_gw": {},
                     "metered": self.metered_net, "load_ext": {}, "bloat_ms": None}
-        mult = 1.0
+        mult = self.ap_mult(self.ap)
         for rx in self.on:
             mult *= self.effects.get(rx, 1.0)
         wobble = 1 + (self.noise if self.n % 2 else -self.noise)
@@ -179,9 +220,10 @@ class SimSpeedBackend(engine.SimBackend):
                 "cost_type": "Fixed" if self.metered_net else "Unrestricted", "errors": [], "bytes": 0,
                 "link_mbps": round(144 * mult)}
 
-    def wifi(self) -> dict:
-        sim = "F10" if self.on & {r for r, e in self.effects.items() if e > 1.2} else self.sim
-        return {f.id: f for f in run_all(sim=sim, only=["C02", "C10"], save=False).findings}
+    def wifi(self, only: tuple = ("C02", "C10")) -> dict:
+        sim = ("F10" if self.on & {r for r, e in self.effects.items() if e > 1.2} or self.ap_mult(self.ap) > 1.2
+               else self.sim)
+        return {f.id: f for f in run_all(sim=sim, only=list(only), save=False).findings}
 
 
 def facts_text(base: dict, necks: list[dict], findings: dict) -> str:
@@ -204,11 +246,18 @@ def _link(findings: dict) -> float | None:
 
 
 def run_speed(findings: list, *, backend, emit: Callable[[str, dict], None], plan_fn: PlanFn | None = None,
-              time_limit: float = TIME_LIMIT_SEC, store=None, run_id: str = "") -> dict:
+              time_limit: float = TIME_LIMIT_SEC, store=None, run_id: str = "",
+              skip_aps: set[str] | None = None) -> dict:
+    """skip_aps: 이미 붙어 재 본 공유기 (A의 우회에서 시도한 것은 다시 시도하지 않음)"""
     t0 = time.monotonic()
     fs = {f.id: f for f in findings}
 
     measurements: list[dict] = []
+    samples: list[dict] = []          # 속도 등급용: 어느 와이파이·공유기에서 몇 Mbps (modes/grade.py)
+    c2 = fs.get("C02").metrics if fs.get("C02") else {}
+    here = {"ssid": c2.get("ssid"), "bssid": c2.get("bssid")}
+    names = grade.places(c2.get("ssid"), c2)
+    where = dict(here)
 
     def take(label: str) -> dict:
         m = backend.measure(metered)
@@ -220,10 +269,13 @@ def run_speed(findings: list, *, backend, emit: Callable[[str, dict], None], pla
             backend.max_size_mb = MEASURE_MB          # 이 망에서는 더 늘리지 않음
             m = backend.measure(metered)
         measurements.append({"label": label, "down_mbps": m.get("down_mbps"), "errors": m.get("errors", [])[:3]})
+        if m.get("down_mbps"):
+            samples.append(where | {"down_mbps": m["down_mbps"]})
         if m.get("link_mbps") is None:
-            m["link_mbps"] = _link(backend.wifi()) if hasattr(backend, "wifi") else None
+            m["link_mbps"] = _link(backend.wifi(("C02",))) if hasattr(backend, "wifi") else None
         emit("speed_measure", {"label": label, **{k: m.get(k) for k in ("down_mbps", "idle_gw", "idle_ext",
-                                                                         "load_ext", "bloat_ms", "link_mbps")},
+                                                                         "load_ext", "bloat_ms", "link_mbps",
+                                                                         "wall_ms", "script_ms", "idle_ms", "load_ms")},
                                "errors": m.get("errors", [])[:3]})
         return m
 
@@ -240,7 +292,22 @@ def run_speed(findings: list, *, backend, emit: Callable[[str, dict], None], pla
     necks = bottleneck(fs, base)
     emit("speed_bottleneck", {"bottlenecks": necks, "noise_pct": round(noise * 100, 1)})
 
+    # 다른 공유기: 신호 점수로 하나를 고르던 P24·P25 대신, 후보 공유기에 실제로 붙어 재 본다 (modes/roam.py)
+    ap_items = []
+    if hasattr(backend, "scan"):
+        from . import roam
+        try:
+            skip = {b.lower() for b in (skip_aps or set())}
+            aps = [c for c in roam.candidates(backend.scan(), AP_TRIES + len(skip))
+                   if str(c["bssid"]).lower() not in skip][:AP_TRIES]
+        except Exception as e:  # 스캔 실패는 공유기 후보만 건너뜀
+            aps = []
+            emit("speed_scan_fail", {"error": str(e)})
+        ap_items = [{"rx": "P24", "key": f"AP-{c['bssid']}", "ap": c, "name": f"다른 공유기로: {c['kind']}",
+                     "why": roam.ap_text(c), "args": {"Bssid": c["bssid"], "WifiProfile": c["profile"]}} for c in aps]
     cands = candidates(fs)
+    if ap_items:
+        cands = [r for r in cands if r not in ("P24", "P25")]
     order, reason, source = list(cands), "효과가 클 가능성 순서 (규칙)", "rule"
     if plan_fn and len(cands) > 1:
         p = plan_fn({"base": base, "bottlenecks": necks, "findings": fs}, cands)
@@ -248,50 +315,78 @@ def run_speed(findings: list, *, backend, emit: Callable[[str, dict], None], pla
             picked = [r for r in p["order"] if r in cands]
             order = picked + [r for r in cands if r not in picked]
             reason, source = p.get("reason") or reason, "ai"
-    emit("speed_plan", {"order": order, "reason": reason, "source": source})
+    items = ap_items + [{"rx": r, "key": r, "name": CATALOG[r].name, "why": WHY.get(r, "")} for r in order]
+    emit("speed_plan", {"order": order, "reason": reason, "source": source, "names": [i["name"] for i in items],
+                        "aps": len(ap_items)})
 
     best = base
     trials = []
-    for rx in order:
+    for it in items:
+        rx, key, name = it["rx"], it["key"], it["name"]
+        ts = time.monotonic()
+
+        def rec(result, message, **more):
+            trials.append({"rx": rx, "key": key, "name": name, "result": result, "message": message,
+                           "sec": round(time.monotonic() - ts, 1), **more})
         if time.monotonic() - t0 > time_limit:
-            trials.append({"rx": rx, "name": CATALOG[rx].name, "result": "skipped", "message": "시간 제한"})
+            rec("skipped", "시간 제한")
             continue
-        if rx not in candidates(fs):     # 앞에서 남긴 처방으로 필요 없어짐 (예: P25로 5GHz가 됐으면 P09는 안 함)
-            trials.append({"rx": rx, "name": CATALOG[rx].name, "result": "skipped", "message": "앞 처방으로 필요 없어짐"})
+        if "ap" not in it and rx not in candidates(fs):   # 앞에서 남긴 것으로 필요 없어짐 (예: 5GHz가 됐으면 P09는 안 함)
+            rec("skipped", "앞 처방으로 필요 없어짐")
             emit("speed_result", trials[-1])
             continue
         ctx = getattr(backend, "ctx", {})
-        args = engine.apply_args(rx, ctx, fs)
-        emit("speed_try", {"rx": rx, "name": CATALOG[rx].name, "why": WHY.get(rx, "")})
+        args = dict(it["args"]) if "args" in it else engine.apply_args(rx, ctx, fs)
+        if "ap" in it and (ctx.get("adapter") or {}).get("guid"):
+            args["Guid"] = ctx["adapter"]["guid"]
+        emit("speed_try", {"rx": rx, "key": key, "name": name, "why": it["why"]})
+        peer = (fs["C02"].metrics.get("band_peer") or {}) if fs.get("C02") else {}
+        where.clear()
+        where.update({"ssid": it["ap"]["ssid"], "bssid": it["ap"]["bssid"]} if "ap" in it
+                     else {"ssid": peer.get("ssid"), "bssid": peer.get("bssid")} if rx == "P25" else here)
         b = backend.call(rx, "backup", args, source)
         if not b.get("ok"):
-            trials.append({"rx": rx, "name": CATALOG[rx].name, "result": "failed", "message": f"백업 실패: {b.get('error')}"})
+            rec("failed", f"백업 실패: {b.get('error')}")
             continue
         bk = b.get("data") or {}
         r = backend.call(rx, "apply", args, source)
         if not r.get("ok"):
             backend.call(rx, "restore", engine.restore_args(rx, ctx, bk), source)
-            trials.append({"rx": rx, "name": CATALOG[rx].name, "result": "failed", "message": f"적용 실패: {r.get('error')}"})
+            rec("failed", f"적용 실패: {r.get('error')}")
             emit("speed_result", trials[-1])
             continue
         time.sleep(SETTLE_SEC.get(rx, 3) * getattr(backend, "wait_scale", 1.0))
-        new = take(f"{rx} 적용 후")
+        new = take(f"{name} 후")
         broken = not new.get("ok") or (not metered and new.get("down_mbps") is None)
         ok, msg = (False, "적용 후 측정 실패 (연결이 끊겼을 수 있음)") if broken else better(new, best, noise, metered)
         if ok:
             best = new
+            here = dict(where)
             if hasattr(backend, "wifi"):          # 남긴 처방으로 와이파이 상태가 바뀜 → 다음 후보 판단에 반영
                 fs = fs | backend.wifi()
-            trials.append({"rx": rx, "name": CATALOG[rx].name, "result": "kept", "message": msg})
+            rec("kept", msg)
         else:
             backend.call(rx, "restore", engine.restore_args(rx, ctx, bk), source)
-            trials.append({"rx": rx, "name": CATALOG[rx].name, "result": "reverted", "message": msg})
+            rec("reverted", msg)
         if store:
             store.save_action(run_id, rx, approved=True, backup=bk, result=trials[-1],
                               rolled_back=trials[-1]["result"] == "reverted")
         emit("speed_result", trials[-1])
 
-    final = take("마지막 측정") if any(t["result"] == "kept" for t in trials) else best
+    # 다른 공유기에 붙어 봤으면 '이 공유기에만' 묶인 연결을 풀어 Windows가 다시 옮겨 다닐 수 있게 (modes/roam.release)
+    release, moved_by_windows = None, False
+    ap_tried = [t for t in trials if t["key"].startswith("AP-") and t["result"] in ("kept", "reverted")
+                or t["key"].startswith("AP-") and "적용 실패" in t.get("message", "")]
+    if ap_tried:
+        from . import roam
+        worse = ({t["key"][3:] for t in ap_tried} | {str(c2.get("bssid") or "")}) - {str(here.get("bssid") or "")}
+        release = roam.release(backend, c2.get("profile") or c2.get("ssid"), here.get("bssid"), worse, emit)
+        if release.get("bssid") and release["bssid"] != str(here.get("bssid") or "").lower():
+            here["bssid"] = release["bssid"]          # Windows가 다른(재 보지 않은) 공유기를 골랐으면 마지막 측정이 그곳
+            moved_by_windows = True
+    where.clear()
+    where.update(here)
+    final = take("마지막 측정") if any(t["result"] == "kept" for t in trials) or moved_by_windows else best
     rep = {
         "mode": "B", "metered": metered,
         "before": {k: base.get(k) for k in ("down_mbps", "idle_gw", "idle_ext", "load_ext", "bloat_ms", "link_mbps")},
@@ -302,8 +397,16 @@ def run_speed(findings: list, *, backend, emit: Callable[[str, dict], None], pla
         "trials": trials, "noise_pct": round(noise * 100, 1),
         "duration_sec": round(time.monotonic() - t0, 1),
         "data_mb": round(getattr(backend, "used_mb", 0.0), 1),
-        "measurements": measurements,
+        "measurements": measurements, "release": release,
     }
+    rep["grade"] = None
+    if samples:                                  # 데이터 요금 망이라 다운로드를 안 했으면 등급 없음
+        ns = names if here.get("ssid") in names else grade.places(here.get("ssid")) + names
+        history = store.speeds_for(ns, grade.DAYS) if store else []
+        rep["grade"] = grade.assess(here.get("ssid"), base.get("down_mbps"), final.get("down_mbps"), samples,
+                                    history, ns)
+    if store:
+        store.save_speeds(samples, "B")
     rep["summary"] = speed_summary(rep)
     emit("speed_done", rep)
     return rep

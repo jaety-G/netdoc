@@ -2,7 +2,7 @@
 rem NetDoc fault injector for the validation experiment.
 rem   fault.bat F01 make    break it        fault.bat F01 undo    restore it        fault.bat status
 setlocal
-cd /d "%~dp0"
+cd /d "%~dp0.."
 net session >nul 2>&1 || (echo Run this as administrator. & pause & exit /b 1)
 if /i "%~1"=="status" (
     powershell -NoProfile -ExecutionPolicy Bypass -File "eval\faults\fault.ps1" -Do status
@@ -18,6 +18,8 @@ if "%~2"=="" (
     echo   F20 MTU 1280   F21 auto-connect off + disconnect   F22 firewall blocks all out   F23 env proxy   F24 per-network DNS, Settings app
     echo   F25 weak access point of the same Wi-Fi, needs two access points with one name
     echo   F26 2.4 GHz network of the same router under another name, start on the 5 GHz one
+    echo   F27 firewall blocks outgoing ping only, web still works
+    echo   F28 firewall blocks Google addresses only, needs the AI deep check
     exit /b 1
 )
 powershell -NoProfile -ExecutionPolicy Bypass -File "eval\faults\fault.ps1" -Id %~1 -Do %~2

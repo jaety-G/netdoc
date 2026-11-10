@@ -1,0 +1,155 @@
+{
+ "adapter": "Wi-Fi",
+ "allow_turn_off": "Unsupported",
+ "advanced": [
+  {
+   "name": "WoWLAN 연결 해제 시 절전 상태",
+   "value": "비활성화함",
+   "keyword": "*DeviceSleepOnDisconnect",
+   "raw": "0"
+  },
+  {
+   "name": "패킷 통합",
+   "value": "활성화함",
+   "keyword": "*PacketCoalescing",
+   "raw": "1"
+  },
+  {
+   "name": "WoWLAN에 대한 ARP 오프로드",
+   "value": "활성화함",
+   "keyword": "*PMARPOffload",
+   "raw": "1"
+  },
+  {
+   "name": "WoWLAN에 대한 NS 오프로드",
+   "value": "활성화함",
+   "keyword": "*PMNSOffload",
+   "raw": "1"
+  },
+  {
+   "name": "WoWLAN에 대한 GTK 키 재입력",
+   "value": "활성화함",
+   "keyword": "*PMWiFiRekeyOffload",
+   "raw": "1"
+  },
+  {
+   "name": "Wake on 매직 패킷",
+   "value": "활성화함",
+   "keyword": "*WakeOnMagicPacket",
+   "raw": "1"
+  },
+  {
+   "name": "Wake on 패턴 일치",
+   "value": "활성화함",
+   "keyword": "*WakeOnPattern",
+   "raw": "1"
+  },
+  {
+   "name": "2.4GHz 채널 폭",
+   "value": "자동",
+   "keyword": "ChannelWidth24",
+   "raw": "1"
+  },
+  {
+   "name": "5GHz 채널 폭",
+   "value": "자동",
+   "keyword": "ChannelWidth52",
+   "raw": "1"
+  },
+  {
+   "name": "6GHz 채널 폭",
+   "value": "자동",
+   "keyword": "ChannelWidth6",
+   "raw": "1"
+  },
+  {
+   "name": "혼합 모드 보호",
+   "value": "RTS/CTS 활성화함",
+   "keyword": "CtsToItself",
+   "raw": "0"
+  },
+  {
+   "name": "AP 선택을 위한 채널 부하의 활용",
+   "value": "비활성화함",
+   "keyword": "EnableChLoad4ApSelection",
+   "raw": "0"
+  },
+  {
+   "name": "과부하 채널 비지원",
+   "value": "비활성화함",
+   "keyword": "FatChannelIntolerant",
+   "raw": "0"
+  },
+  {
+   "name": "인체 감지",
+   "value": "자동",
+   "keyword": "HumanProximityDetection",
+   "raw": "0"
+  },
+  {
+   "name": "전송 전원",
+   "value": "5. 최고",
+   "keyword": "IbssTxPower",
+   "raw": "100"
+  },
+  {
+   "name": "802.11n/ac/ax 무선 모드",
+   "value": "4. 802.11ax",
+   "keyword": "IEEE11nMode",
+   "raw": "3"
+  },
+  {
+   "name": "초고대역 (6GHz)",
+   "value": "활성화함",
+   "keyword": "Is6GhzBandSupported",
+   "raw": "1"
+  },
+  {
+   "name": "MIMO 절전 모드",
+   "value": "SMPS 안 함",
+   "keyword": "MIMOPowerSaveMode",
+   "raw": "3"
+  },
+  {
+   "name": "로밍의 주동성",
+   "value": "3. 보통",
+   "keyword": "RoamAggressiveness",
+   "raw": "2"
+  },
+  {
+   "name": "기본 설정 밴드",
+   "value": "1. 기본 설정 없음",
+   "keyword": "RoamingPreferredBandType",
+   "raw": "0"
+  },
+  {
+   "name": "처리량 부스터",
+   "value": "비활성화함",
+   "keyword": "ThroughputBoosterEnabled",
+   "raw": "0"
+  },
+  {
+   "name": "U-APSD 지원",
+   "value": "비활성화함",
+   "keyword": "uAPSDSupport",
+   "raw": "0"
+  },
+  {
+   "name": "802.11a/b/g 무선 모드",
+   "value": "6. 듀얼 밴드 802.11a/b/g",
+   "keyword": "WirelessMode",
+   "raw": "34"
+  }
+ ],
+ "plan": {
+  "ac": 0,
+  "dc": 2
+ },
+ "on_ac": false,
+ "errors": [],
+ "driver": {
+  "desc": "Intel(R) Wi-Fi 6E AX211 160MHz",
+  "version": "24.70.0.3",
+  "date": "2026-07-29"
+ }
+}

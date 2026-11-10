@@ -49,7 +49,10 @@ def rule_diagnosis(findings: list[Finding]) -> dict:
             "evidence": evidence, "consequences": consequences, "fixable": fixable,
             "prescriptions": prescriptions[:3], "explain": explain, "source": "rule",
             # 같은 이름의 더 센 공유기가 보이는 신호 문제는 원인이 분명함 (P24)
-            "sure": title not in UNSURE or (root == "C02" and "P24" in prescriptions),
+            "sure": (title not in UNSURE or (root == "C02" and "P24" in prescriptions)
+                     # 공유기가 ping에 전혀 응답하지 않고 웹도 안 됨: 진짜로 끊긴 것 (ping만 막힌 경우는 웹이 됨, 위에서 따로 판정)
+                     # → AI 없이 재연결부터 (실제 PC 11/9 학교: AI가 '공유기까지 정상'이라고 잘못 보고 3분 넘게 씀)
+                     or (title == "공유기와 통신 안 됨" and st("C07") == Status.PROBLEM)),
         }
 
     PB = Status.PROBLEM
@@ -60,6 +63,16 @@ def rule_diagnosis(findings: list[Finding]) -> dict:
         return result(PB, "방화벽이 모든 나가는 연결을 막음", "C08",
                       f"Windows 방화벽이 나가는 연결을 기본으로 차단하고 있습니다: {f['C08'].summary}", ["C08"], ["P23"],
                       "방화벽의 기본 설정을 원래대로 되돌리면 인터넷이 다시 될 거예요.")
+
+    # ---------- 방화벽이 ping만 막음: 웹·DNS는 되는데 ping 검사(C04·C05)만 실패. 인터넷은 정상
+    # (실제 PC 11/8 F27: 규칙은 '공유기와 통신 안 됨'으로 보고 재연결·어댑터 재시작을 골랐고, AI가 방화벽을 짚었음)
+    ping_dead = m("C04").get("received") == 0 or (P("C05") and not m("C05").get("received"))
+    if "firewall_ping" in c08_all and ping_dead and st("C06") == Status.NORMAL and st("C07") == Status.NORMAL:
+        names = ", ".join(f"'{n}'" for n in m("C08").get("firewall_blocks") or []) or "차단 규칙"
+        return result(Status.WARNING, "방화벽이 ping만 막음 (인터넷은 정상)", "C08",
+                      f"방화벽 규칙 {names}이 나가는 ping을 막아 공유기·외부 ping 검사(C04·C05)가 실패로 나왔습니다. "
+                      "주소 찾기와 웹 접속은 정상입니다.", ["C08", "C04", "C05"], ["P12"],
+                      "인터넷은 정상이에요. ping이 필요한 프로그램(게임 지연 표시, 원격 지원 등)이 안 될 때만 이 규칙을 끄세요.")
 
     # ---------- C01 어댑터
     if P("C01"):
@@ -200,11 +213,19 @@ def rule_diagnosis(findings: list[Finding]) -> dict:
     if P("C05") and not skip_c05:
         e = m("C05")
         partial = e.get("received", 0) > 0
+        if partial and st("C07") == Status.NORMAL and st("C06") != Status.PROBLEM:
+            # 웹·주소 찾기는 정상인데 외부 ping만 일부 손실: 학교망 실제 PC 11/9에 6%·30%·38% (웹은 매번 정상).
+            # 망이 ping을 덜 챙기는 경우가 흔해 '문제'로 보면 고칠 수 없는 문제로 오판하고 속도 재기도 건너뛰었음
+            return result(Status.WARNING, "외부 ping 일부 손실 (웹은 정상)", "C05",
+                          f"공유기 너머 8.8.8.8로 보낸 ping의 {e.get('loss_pct'):g}%가 응답이 없지만 웹 접속과 주소 찾기는 정상입니다.",
+                          ["C05"], [],
+                          "인터넷은 쓸 수 있어요. 학교·회사망은 ping을 덜 챙기는 경우가 많아 이 정도 손실은 흔해요. "
+                          "영상 통화나 게임이 끊기면 '인터넷이 느려요'로 확인해 보세요.", fixable=False)
         return result(PB, "공유기 너머 구간 문제" if not partial else "공유기 너머 구간 패킷 손실", "C05",
                       "공유기까지는 정상인데 그 너머 인터넷으로 나가는 구간에서 "
                       + ("응답이 전혀 없습니다." if not partial else f"{e.get('loss_pct'):g}% 손실이 생깁니다."),
                       ["C05"], ["P13"],
-                      "내 노트북이 아니라 공유기나 학교·통신사 쪽 문제예요. 위치를 짚은 신고서를 만들어 드릴게요.",
+                      "내 노트북이 아니라 공유기나 학교·통신사 쪽 문제라 PC 설정으로는 고칠 수 없어요.",
                       fixable=False)
 
     # ---------- C06 DNS
@@ -246,6 +267,15 @@ def rule_diagnosis(findings: list[Finding]) -> dict:
                           {"P05": "잘못된 프록시를 끄면 사이트가 다시 열릴 거예요.",
                            "P11": "hosts 파일의 문제 줄을 꺼 두면(삭제 아님) 사이트가 열릴 거예요.",
                            "P12": "방화벽 규칙이 브라우저를 막고 있어요. 보안 프로그램 규칙일 수 있어 직접 확인하도록 안내할게요."}[rx[0]])
+        hit = m("C08").get("addr_block_hit")
+        if hit and (P("C07") or W("C07")):
+            # AI 정밀 진단의 추가 검사(사이트별 연결 + 방화벽 규칙 대조)로 확인된 사실 (실제 PC 11/8 F28)
+            names = ", ".join(f"'{n}'" for n in hit)
+            sites = ", ".join(m("C08").get("addr_block_sites") or []) or "일부 사이트"
+            return result(PB, "방화벽이 일부 사이트 주소를 막음", "C08",
+                          f"방화벽 규칙 {names}이 {sites}의 주소를 막고 있습니다. 다른 사이트는 정상입니다.",
+                          ["C07", "C08"], ["P12"],
+                          "보안 프로그램이나 자녀 보호 기능이 만든 규칙일 수 있어요. 어떤 규칙인지 안내할게요.")
         return result(PB, "웹 접속 실패 (원인 미확인)", "C07",
                       "인터넷과 DNS는 정상인데 웹 사이트 접속만 실패합니다.", ["C07"], ["P02", "P22"],
                       "주소 기억을 지워 보고, 그래도 안 되면 네트워크 설정 초기화(재부팅 필요)를 할 수 있어요.")

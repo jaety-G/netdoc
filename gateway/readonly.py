@@ -139,6 +139,13 @@ CATALOG: dict[str, PsCommand | ExeCommand] = {
          "TimeoutMs": v_int(100, 3000), "EarlyStopAfter": v_int(1, 100)},
         required=("Target",), timeout=150,
     ),
+    # C04: 기본 게이트웨이를 스크립트가 직접 찾아 ping (기준 정보 수집을 기다리지 않고 바로 시작)
+    "ping_gw": PsCommand(
+        "ping.ps1",
+        {"AutoGateway": v_int(1, 1), "Count": v_int(1, 100), "IntervalMs": v_int(0, 1000),
+         "TimeoutMs": v_int(100, 3000), "EarlyStopAfter": v_int(1, 100)},
+        required=("AutoGateway",), timeout=150,
+    ),
     # C06
     "dns": PsCommand("dns.ps1", {"Servers": v_list(v_ipv4, 3), "Names": v_list(v_host, 5), "Control": v_ipv4},
                      required=("Servers", "Names"), timeout=90),
@@ -155,6 +162,11 @@ CATALOG: dict[str, PsCommand | ExeCommand] = {
     "speed": PsCommand("speed.ps1", {"MaxMB": v_int(0, 60), "Seconds": v_int(2, 20), "Streams": v_int(1, 8),
                                      "Gateway": v_ipv4, "External": v_ipv4, "Index": v_int(0, 1_000_000)},
                        timeout=60),
+    # AI 정밀 진단 추가 검사 (읽기 전용, AI는 modes/probe.py의 ID만 고른다)
+    "probe_sites": PsCommand("probe_sites.ps1", {"Hosts": v_list(v_host, 8)}, required=("Hosts",), timeout=40),
+    "probe_path": PsCommand("probe_path.ps1", {"Target": v_ipv4, "MaxHops": v_int(1, 10)}, required=("Target",),
+                            timeout=40),
+    "probe_mtu": PsCommand("probe_mtu.ps1", {"Target": v_ipv4}, required=("Target",), timeout=40),
     # C10
     "power": PsCommand("power.ps1", {"Index": v_int(0, 1_000_000)}, required=("Index",), timeout=40),
 }

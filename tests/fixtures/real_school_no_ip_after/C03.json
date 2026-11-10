@@ -1,0 +1,81 @@
+{
+ "ip": {
+  "mtu": 1500,
+  "addresses": [
+   {
+    "address": "172.16.41.69",
+    "prefix": 22,
+    "origin": "Dhcp",
+    "state": "Preferred"
+   }
+  ],
+  "dhcp": "Enabled",
+  "connection_state": "Connected",
+  "gateways": [
+   "172.16.40.254"
+  ],
+  "dns_servers": [
+   "168.126.63.1",
+   "8.8.8.8"
+  ],
+  "dns_static": "",
+  "dns_dhcp": "168.126.63.1 8.8.8.8",
+  "dns_profile": "",
+  "dns_profile_ssid": "",
+  "dhcp_server": "172.16.40.254"
+ },
+ "adapter": {
+  "name": "Wi-Fi",
+  "desc": "Intel(R) Wi-Fi 6E AX211 160MHz",
+  "index": 11,
+  "guid": "{6A3A2492-13E9-4B7D-81DF-01810AB052FC}",
+  "status": "Up",
+  "admin_status": "Up",
+  "media_state": "Connected",
+  "link_speed": "65 Mbps",
+  "mac": "EA-B1-71-60-08-83",
+  "driver_version": "24.70.0.3",
+  "driver_date": "2026-07-29",
+  "driver_provider": "Intel",
+  "ipv4_binding": true,
+  "ipv6_binding": true
+ },
+ "services": [
+  {
+   "name": "BFE",
+   "status": "Running",
+   "start": "Automatic"
+  },
+  {
+   "name": "Dhcp",
+   "status": "Running",
+   "start": "Automatic"
+  },
+  {
+   "name": "Dnscache",
+   "status": "Running",
+   "start": "Automatic"
+  },
+  {
+   "name": "mpssvc",
+   "status": "Running",
+   "start": "Automatic"
+  },
+  {
+   "name": "NlaSvc",
+   "status": "Stopped",
+   "start": "Manual"
+  },
+  {
+   "name": "W32Time",
+   "status": "Stopped",
+   "start": "Manual"
+  },
+  {
+   "name": "WlanSvc",
+   "status": "Running",
+   "start": "Automatic"
+  }
+ ],
+ "ctx_error": ""
+}

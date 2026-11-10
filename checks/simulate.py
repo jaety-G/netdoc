@@ -180,6 +180,39 @@ def base_state() -> dict:
     }
 
 
+def base_probes() -> dict:
+    """AI 정밀 진단 추가 검사의 정상 원자료 (modes/probe.py가 부르는 명령별)"""
+    ips = {"www.youtube.com": "142.250.207.14", "www.google.com": "142.250.196.100", "www.naver.com": "223.130.200.236",
+           "www.daum.net": "121.53.105.193", "www.kakao.com": "211.249.220.24", "www.microsoft.com": "23.40.100.36",
+           "www.cloudflare.com": "104.16.124.96"}
+    return {
+        "probe_sites": {"sites": [{"host": h, "ips": [ip], "ip": ip, "dns_ok": True, "tcp_ok": True, "ms": 18 + 3 * i,
+                                   "error": ""} for i, (h, ip) in enumerate(ips.items())], "ms": 900},
+        "probe_path": {"target": config.EXTERNAL_TARGET, "reached": True, "ms": 400, "hops": [
+            {"ttl": 1, "addr": "192.168.0.1", "status": "TtlExpired", "ms": 3},
+            {"ttl": 2, "addr": "10.40.0.1", "status": "TtlExpired", "ms": 9},
+            {"ttl": 3, "addr": "112.188.3.1", "status": "TtlExpired", "ms": 12},
+            {"ttl": 4, "addr": config.EXTERNAL_TARGET, "status": "Success", "ms": 37}]},
+        "probe_mtu": {"target": config.EXTERNAL_TARGET, "largest_ok": 1472,
+                      "sizes": [{"size": n, "ok": True, "status": "Success"} for n in (1472, 1452, 1400, 1300, 1200, 1000, 548)]},
+    }
+
+
+def probe_runner(name: str):
+    """시뮬레이션 고장에서 추가 검사 명령을 흉내 내는 함수 (cmd, **args) → 원자료"""
+    key = name.upper()
+    s = copy.deepcopy(base_state())
+    s["probes"] = base_probes()
+    SCENARIOS[key][1](s)
+
+    def run(cmd: str, **args) -> dict:
+        if cmd == "dns":
+            return {"results": [{"name": n, "server": sv, "ok": True, "ms": 20 + 5 * i, "answers": ["1.2.3.4"], "error": ""}
+                                for i, sv in enumerate(args.get("Servers") or []) for n in args.get("Names") or []]}
+        return copy.deepcopy(s["probes"][cmd])
+    return run
+
+
 def assemble(s: dict) -> tuple[dict, dict]:
     ctx = {"adapter": s["adapter"], "ip": s["ip"], "radios": s["radios"], "is_admin": True,
            "os": "10.0.26100", "errors": [], "services": s["services"], "pnp": s["pnp"]}
@@ -311,6 +344,10 @@ def _f09(s):  # 핫스팟 데이터 끄기 (연결은 유지)
 
 def _f10(s):  # 정상
     pass
+
+
+def _x05(s):  # 학교망: 8.8.8.8 ping만 일부 손실(6%), 웹·다운로드는 정상 (학교 실제 PC 11/9)
+    s["ext_ping"] = ping(config.EXTERNAL_TARGET, lost=3, avg=38, jitter=6)
 
 
 def _x01(s):  # 절전 해제 직후 반복 끊김 + 절전 켜짐 (Modelfile 예시 3과 같은 상황)
@@ -464,6 +501,30 @@ def _f26(s):  # 공유기가 2.4GHz·5GHz를 다른 이름으로 내보내는데
     s["gw_ping"] = ping("192.168.0.1", lost=1, avg=14, jitter=9)
 
 
+def _f27(s):  # 방화벽이 나가는 ping(ICMPv4)만 막음: 웹·DNS는 정상 (보안 프로그램·회사 PC에서 흔함)
+    s["settings"]["firewall"]["outbound_block_rules"].append({
+        "name": "NetDoc F27 block outgoing ping", "group": "", "profile": "Any", "program": "Any", "package": "",
+        "protocol": "ICMPv4", "remote_port": "Any", "remote_addr": "Any"})
+    s["gw_ping"] = ping("192.168.0.1", lost=50)
+    s["ext_ping"] = ping(config.EXTERNAL_TARGET, lost=50)
+    s["ext_fallback"] = ping(config.EXTERNAL_FALLBACK, sent=10, lost=10)
+
+
+GOOGLE_RANGES = "142.250.0.0/15,172.217.0.0/16,216.58.192.0/19,74.125.0.0/16"
+
+
+def _f28(s):  # 방화벽이 특정 사이트(구글·유튜브) 주소 대역만 막음. 규칙만으로는 원인 미확인 → AI 정밀 진단이 필요한 사례
+    s["settings"]["firewall"]["outbound_block_rules"].append({
+        "name": "NetDoc F28 block Google addresses", "group": "", "profile": "Any", "program": "Any", "package": "",
+        "protocol": "Any", "remote_port": "Any", "remote_addr": GOOGLE_RANGES})
+    s["web"][1] = web_result(config.WEB_URLS[1], ok=False, ms=21000, status="ConnectFailure",
+                             error="연결된 구성원으로부터 응답이 없어 연결하지 못했습니다.", tcp_direct=False)
+    if "probes" in s:
+        for site in s["probes"]["probe_sites"]["sites"]:
+            if site["host"] in ("www.google.com", "www.youtube.com"):
+                site.update(tcp_ok=False, ms=None, error="tcp: no answer in 3 s")
+
+
 def _x03(s):  # 카페·학교 와이파이 로그인 필요 (캡티브 포털)
     s["probe"] = {"status": 302, "body": "", "location": "http://login.wifi-portal.example/auth?mac=xx", "date": "",
                   "skew_sec": None, "error": ""}
@@ -509,8 +570,12 @@ SCENARIOS = {
     "F24": ("설정 앱의 와이파이별 DNS 수동 (192.193.194.195)", _f24, {"root": "C06", "rx": ["P01"]}),
     "F25": ("같은 이름의 더 센 공유기를 두고 먼 공유기에 붙음", _f25, {"root": "C02", "rx": ["P24"]}),
     "F26": ("같은 공유기의 5GHz 와이파이(다른 이름)를 두고 2.4GHz에 붙음", _f26, {"root": "C04", "rx": ["P25", "P09", "P10"]}),
+    "F27": ("방화벽이 나가는 ping만 막음 (웹은 됨)", _f27, {"root": "C08", "rx": ["P12"]}),
+    # 규칙만으로는 원인 미확인(P02·P22). 정답은 C08 P12: AI 정밀 진단(사이트별 연결 + 방화벽 규칙 자세히)으로 찾음
+    "F28": ("방화벽이 구글 주소 대역만 막음", _f28, {"root": "C07", "rx": ["P02", "P22"]}),
     "X03": ("와이파이 로그인 필요 (캡티브 포털)", _x03, {"root": "C07", "rx": ["P17"]}),
     "X04": ("받은 DNS 서버만 고장 (학교 사례)", _x04, {"root": "C06", "rx": ["P19", "P13"]}),
+    "X05": ("외부 ping만 일부 손실 (웹은 정상, 학교 사례)", _x05, {"root": "C05", "rx": []}),
 }
 
 

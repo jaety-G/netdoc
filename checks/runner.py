@@ -66,6 +66,16 @@ class LiveEnv:
         if self.pool is not None:
             self._pre[self._key(cmd_id, args)] = self.pool.submit(self.gw.run, cmd_id, "rule", **args)
 
+    def take(self, cmd_id: str, **args):
+        """미리 시작해 둔 명령의 결과만 받는다 (시작 안 했으면 None, 새로 실행하지 않음)"""
+        fut = self._pre.pop(self._key(cmd_id, args), None)
+        if fut is None:
+            return None
+        try:
+            return fut.result()
+        except Exception:
+            return None
+
     def cmd(self, cmd_id: str, **args):
         fut = self._pre.pop(self._key(cmd_id, args), None)
         if fut is not None:
@@ -102,7 +112,7 @@ def _save(run: Run, raws: dict[str, dict], runs_dir: Path) -> None:
 def run_all(*, replay: str | Path | None = None, sim: str | None = None, save: bool = True,
             runs_dir: str | Path | None = None, gateway: Gateway | None = None,
             only: list[str] | None = None,
-            progress: Callable[[Finding], None] | None = None) -> Run:
+            progress: Callable[[Finding], None] | None = None, context: dict | None = None) -> Run:
     """검사 10개 실행. progress(finding)는 검사 하나가 끝날 때마다 불린다 (화면 실시간 표시용)."""
     t0 = time.perf_counter()
     runs_dir = Path(runs_dir) if runs_dir else netdoc_paths.RUNS_DIR
@@ -129,13 +139,15 @@ def run_all(*, replay: str | Path | None = None, sim: str | None = None, save: b
                 progress(f)
     else:
         gw = gateway or Gateway()
-        pre_pool = ThreadPoolExecutor(max_workers=4)
+        pre = [p for c in checks for p in getattr(c, "PREFETCH", ())]
+        pre_pool = ThreadPoolExecutor(max_workers=max(1, len(pre)))     # 미리 시작하는 명령은 전부 동시에
         env = LiveEnv(gw, pre_pool)
         for c in checks:  # 기준 정보 없이 돌릴 수 있는 명령은 기준 정보 수집과 동시에 시작
             for cmd_id, args in getattr(c, "PREFETCH", ()):
                 env.prefetch(cmd_id, **args)
         try:
-            ctx = gw.run("context").data or {}
+            # context를 받으면 다시 모으지 않음 (속도 모드가 측정마다 와이파이 상태만 볼 때: 기준 정보 수집 약 10초 절약)
+            ctx = context if context is not None else (gw.run("context").data or {})
         except Exception as e:
             ctx = {"ctx_error": f"기준 정보 수집 실패: {e}"}
         run.context = ctx

@@ -1,9 +1,8 @@
 @echo off
-rem NetDoc A mode: repair the connection automatically (button = approval; asks only before P22 reset / P23 firewall).
+rem NetDoc basic checks C01-C10. Run as administrator to read power/firewall settings.
 setlocal
 chcp 65001 >nul
-cd /d "%~dp0"
-net session >nul 2>&1 || (echo Run this as administrator: right-click, Run as administrator. & pause & exit /b 1)
+cd /d "%~dp0.."
 rem Find a real Python 3.10+ ("python" may be only the Microsoft Store shortcut that prints "Python")
 set "PYEXE="
 py -3.12 -c "import sys" >nul 2>&1 && set "PYEXE=py -3.12"
@@ -18,7 +17,6 @@ if not defined PYEXE (
     pause
     exit /b 1
 )
-%PYEXE% -c "import fastapi" >nul 2>&1 || %PYEXE% -m pip install -r requirements.txt
-%PYEXE% -m modes A %*
+%PYEXE% -m checks %*
 echo.
 pause

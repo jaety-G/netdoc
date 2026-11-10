@@ -1,0 +1,254 @@
+{
+ "netsh": {
+  "rc": 0,
+  "text": "\r\n시스템에 1 인터페이스가 있습니다. \r\n\r\n    이름                   : Wi-Fi\r\n    설명                   : Intel(R) Wi-Fi 6E AX211 160MHz\r\n    GUID                   : 6a3a2492-13e9-4b7d-81df-01810ab052fc\r\n    물리적 주소            : ea:b1:71:60:08:83\r\n    인터페이스 유형         : 기본\r\n    상태                   : 연결됨\r\n    SSID                   : ANYANG_UNIV\r\n    AP BSSID               : 44:1e:98:48:c4:fc\r\n    밴드                   : 5GHz\r\n    채널                : 161\r\n    연결된 Akm-cipher : [ akm = 00-0f-ac:01, 암호 = 00-0f-ac:04 ]\r\n    네트워크 종류          : 인프라\r\n    송수신 장치 종류       : 802.11ac\r\n    인증                   : WPA2-엔터프라이즈\r\n    암호                 : CCMP\r\n    연결 모드        : 자동 연결\r\n    수신 속도(Mbps)        : 216\r\n    전송 속도(Mbps)        : 130\r\n    신호                   : 81% \r\n    Rssi                   : -63\r\n    프로필                : ANYANG_UNIV \r\n\r\n    QoS MSCS 구성됨         : 0\r\n    QoS 맵 구성됨          : 0\r\n    정책에서 허용하는 QoS 맵    : 0\r\n\r\n"
+ },
+ "adapter_name": "Wi-Fi",
+ "adapter_status": "Up",
+ "radios": [
+  {
+   "kind": "Bluetooth",
+   "state": "On",
+   "name": "Bluetooth"
+  },
+  {
+   "kind": "WiFi",
+   "state": "On",
+   "name": "Wi-Fi"
+  }
+ ],
+ "services": [
+  {
+   "name": "BFE",
+   "status": "Running",
+   "start": "Automatic"
+  },
+  {
+   "name": "Dhcp",
+   "status": "Running",
+   "start": "Automatic"
+  },
+  {
+   "name": "Dnscache",
+   "status": "Running",
+   "start": "Automatic"
+  },
+  {
+   "name": "mpssvc",
+   "status": "Running",
+   "start": "Automatic"
+  },
+  {
+   "name": "NlaSvc",
+   "status": "Stopped",
+   "start": "Manual"
+  },
+  {
+   "name": "W32Time",
+   "status": "Stopped",
+   "start": "Manual"
+  },
+  {
+   "name": "WlanSvc",
+   "status": "Running",
+   "start": "Automatic"
+  }
+ ],
+ "bss": {
+  "ok": true,
+  "scanned": false,
+  "iface": {
+   "guid": "6a3a2492-13e9-4b7d-81df-01810ab052fc",
+   "desc": "Intel(R) Wi-Fi 6E AX211 160MHz",
+   "state": 1
+  },
+  "current": {
+   "ssid": "ANYANG_UNIV",
+   "bssid": "44:1e:98:48:c4:fc",
+   "profile": "ANYANG_UNIV",
+   "quality": 81,
+   "phy": 8,
+   "rx_kbps": 216000,
+   "tx_kbps": 130000,
+   "state": 1
+  },
+  "bss": [
+   {
+    "ssid": "ANYANG_UNIV",
+    "bssid": "44:1e:98:48:b5:5c",
+    "rssi": -70,
+    "quality": 67,
+    "freq_khz": 5805000,
+    "phy": 8,
+    "type": 1
+   },
+   {
+    "ssid": "ANYANG_UNIV",
+    "bssid": "44:1e:98:48:c4:fc",
+    "rssi": -63,
+    "quality": 81,
+    "freq_khz": 5805000,
+    "phy": 8,
+    "type": 1
+   },
+   {
+    "ssid": "ANYANG_UNIV",
+    "bssid": "44:1e:98:48:b7:4c",
+    "rssi": -79,
+    "quality": 40,
+    "freq_khz": 5640000,
+    "phy": 8,
+    "type": 1
+   },
+   {
+    "ssid": "KT GiGA WiFi ",
+    "bssid": "1a:09:b4:77:00:54",
+    "rssi": -79,
+    "quality": 40,
+    "freq_khz": 5560000,
+    "phy": 8,
+    "type": 1
+   },
+   {
+    "ssid": "AYU_Guest",
+    "bssid": "44:1e:98:08:b7:7c",
+    "rssi": -77,
+    "quality": 46,
+    "freq_khz": 5280000,
+    "phy": 8,
+    "type": 1
+   },
+   {
+    "ssid": "AYU_Guest",
+    "bssid": "44:1e:98:08:b5:8c",
+    "rssi": -71,
+    "quality": 65,
+    "freq_khz": 5660000,
+    "phy": 8,
+    "type": 1
+   },
+   {
+    "ssid": "[LG_CeilingCassette A/C]e055",
+    "bssid": "ca:dd:6a:09:e0:55",
+    "rssi": -79,
+    "quality": 40,
+    "freq_khz": 2462000,
+    "phy": 7,
+    "type": 1
+   },
+   {
+    "ssid": "ANYANG_UNIV",
+    "bssid": "44:1e:98:48:b7:48",
+    "rssi": -56,
+    "quality": 85,
+    "freq_khz": 2437000,
+    "phy": 7,
+    "type": 1
+   },
+   {
+    "ssid": "Public WiFi Secure",
+    "bssid": "06:30:0d:cf:18:53",
+    "rssi": -69,
+    "quality": 70,
+    "freq_khz": 2412000,
+    "phy": 7,
+    "type": 1
+   },
+   {
+    "ssid": "KT WiFi ",
+    "bssid": "12:09:b4:77:00:74",
+    "rssi": -83,
+    "quality": 31,
+    "freq_khz": 5320000,
+    "phy": 8,
+    "type": 1
+   },
+   {
+    "ssid": "ANYANG_UNIV",
+    "bssid": "44:1e:98:48:b7:7c",
+    "rssi": -77,
+    "quality": 46,
+    "freq_khz": 5280000,
+    "phy": 8,
+    "type": 1
+   },
+   {
+    "ssid": "[LG_CeilingCassette A/C]f65f",
+    "bssid": "ca:dd:6a:08:f6:5f",
+    "rssi": -68,
+    "quality": 72,
+    "freq_khz": 2462000,
+    "phy": 7,
+    "type": 1
+   },
+   {
+    "ssid": "[LG_CeilingCassette A/C]6ccb",
+    "bssid": "ca:dd:6a:11:6c:cb",
+    "rssi": -76,
+    "quality": 50,
+    "freq_khz": 2462000,
+    "phy": 7,
+    "type": 1
+   },
+   {
+    "ssid": "ANYANG_UNIV",
+    "bssid": "44:1e:98:48:b5:8c",
+    "rssi": -72,
+    "quality": 62,
+    "freq_khz": 5660000,
+    "phy": 8,
+    "type": 1
+   },
+   {
+    "ssid": "KT_Free_WiFi",
+    "bssid": "0a:09:b4:77:00:24",
+    "rssi": -79,
+    "quality": 40,
+    "freq_khz": 5500000,
+    "phy": 8,
+    "type": 1
+   },
+   {
+    "ssid": "ANYANG_UNIV",
+    "bssid": "44:1e:98:48:c4:f8",
+    "rssi": -61,
+    "quality": 82,
+    "freq_khz": 2412000,
+    "phy": 7,
+    "type": 1
+   },
+   {
+    "ssid": "AYU_Guest",
+    "bssid": "44:1e:98:08:b5:5c",
+    "rssi": -66,
+    "quality": 78,
+    "freq_khz": 5805000,
+    "phy": 8,
+    "type": 1
+   },
+   {
+    "ssid": "KT WiFi ",
+    "bssid": "0a:09:b4:77:00:13",
+    "rssi": -62,
+    "quality": 81,
+    "freq_khz": 2472000,
+    "phy": 7,
+    "type": 1
+   }
+  ],
+  "profiles": [
+   "SK_1D0A_5G",
+   "ANYANG_UNIV",
+   "😶‍🌫️",
+   "Public WiFi Free",
+   "SK_1D0A_2.4G",
+   "KT_WiFi_5G_6AD6",
+   "투썸플레이스철산2층5G",
+   "306호5G",
+   "Gongcha_GS5G",
+   "PaulBassett"
+  ],
+  "errors": [],
+  "ms": 701
+ }
+}

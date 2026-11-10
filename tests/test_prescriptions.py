@@ -609,3 +609,26 @@ def test_p25_gateway_uses_same_script_as_p24():
     gw = Gateway(runner=lambda argv, t: (0, b'{"ok":true}', b""))
     argv, _ = gw.build("rx_P25", Action="apply", Bssid="28:4e:e9:29:1d:0c", WifiProfile="SK_1D0A_5G")
     assert argv[-4:] == ["-Bssid", "28:4e:e9:29:1d:0c", "-WifiProfile", "SK_1D0A_5G"]
+
+
+def test_p12_guide_for_ping_only_rule():
+    """F27: ping만 막는 규칙이면 P12가 적용 대상이고, 안내문은 '웹은 정상, 꼭 고칠 필요 없음'"""
+    import dataclasses
+    from prescriptions.report import firewall_guide
+    from checks.models import Status
+    fs = {f.id: f for f in run_all(sim="F10", save=False).findings}
+    c8 = fs["C08"]
+    fs["C08"] = dataclasses.replace(c8, status=Status.WARNING, metrics=c8.metrics | {
+        "issues": [{"level": "warning", "kind": "firewall_ping", "text": "x"}], "firewall_blocks": ["Block ping"]})
+    assert applicable("P12", fs) == (True, "")
+    g = firewall_guide(fs)
+    assert g.startswith("나가는 ping(ICMP)만 막는 방화벽 규칙이 있습니다: 'Block ping'") and "꼭 고칠 필요는 없습니다" in g
+
+
+def test_root_has_only_user_facing_bat_files():
+    """맨 위 폴더에는 사용자용 실행 파일만 (11/9 정리): 개발·검증용은 tools/, 상위 폴더로 옮겨 가서 실행"""
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent
+    assert sorted(p.name for p in root.glob("*.bat")) == sorted(["build.bat", "시작.bat"])
+    for p in (root / "tools").glob("*.bat"):
+        assert 'cd /d "%~dp0.."' in p.read_text(encoding="ascii", errors="replace"), p.name

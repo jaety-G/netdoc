@@ -2,7 +2,7 @@
 rem NetDoc B mode: speed up (measures with downloads from speed.cloudflare.com, keeps only changes that measurably help).
 setlocal
 chcp 65001 >nul
-cd /d "%~dp0"
+cd /d "%~dp0.."
 net session >nul 2>&1 || (echo Run this as administrator: right-click, Run as administrator. & pause & exit /b 1)
 rem Find a real Python 3.10+ ("python" may be only the Microsoft Store shortcut that prints "Python")
 set "PYEXE="

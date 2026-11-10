@@ -22,3 +22,6 @@ Claude outputs/
 eval/tools/*.json
 # results of the automatic modes (python -m modes)
 auto/
+
+# held-out test set: kept off GitHub so rules are not tuned to it (docs/시험_세트.md)
+eval/holdout/

@@ -1,0 +1,15 @@
+{
+ "gateway": "172.16.40.254",
+ "ping": {
+  "target": "172.16.40.254",
+  "sent": 10,
+  "received": 0,
+  "rtts": [],
+  "statuses": {
+   "TimedOut": 10
+  },
+  "stopped_early": true,
+  "error": ""
+ },
+ "early": true
+}

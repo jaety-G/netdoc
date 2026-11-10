@@ -1,0 +1,23 @@
+{
+ "target": "8.8.8.8",
+ "ping": {
+  "target": "8.8.8.8",
+  "sent": 50,
+  "received": 6,
+  "rtts": [
+   94,
+   108,
+   57,
+   318,
+   122,
+   357
+  ],
+  "statuses": {
+   "TimedOut": 44
+  },
+  "stopped_early": false,
+  "error": ""
+ },
+ "fallback_target": "1.1.1.1",
+ "fallback": null
+}

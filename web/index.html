@@ -35,7 +35,9 @@
         <span class="choice-time">2~3분, 데이터 약 150MB</span>
       </button>
     </div>
-    <button type="button" class="quiet" id="check-only">바꾸지 않고 검사만 하기</button>
+    <p class="quiet-row">
+      <button type="button" class="quiet" id="check-only">바꾸지 않고 검사만 하기</button>
+    </p>
   </section>
 
   <!-- 진행 + 결과: 같은 띠가 진행 중엔 맥박, 끝나면 결과를 보여 준다 -->
@@ -51,6 +53,7 @@
       <div class="verdict" id="verdict" hidden>
         <h1 id="v-title"></h1>
         <p class="v-sub" id="v-sub"></p>
+        <p class="grade" id="v-grade" hidden></p>
         <p class="speed" id="v-speed" hidden></p>
       </div>
     </div>

@@ -1,0 +1,35 @@
+{
+ "target": "8.8.8.8",
+ "ping": {
+  "target": "8.8.8.8",
+  "sent": 10,
+  "received": 0,
+  "rtts": [],
+  "statuses": {
+   "Exception": 10
+  },
+  "stopped_early": true,
+  "error": "\"2\"개의 인수가 있는 \"SendPingAsync\"을(를) 호출하는 동안 예외가 발생했습니다. \"Ping 요청 중에 예외가 발생했습니다.\""
+ },
+ "fallback_target": "1.1.1.1",
+ "fallback": {
+  "target": "1.1.1.1",
+  "sent": 10,
+  "received": 8,
+  "rtts": [
+   23,
+   17,
+   18,
+   24,
+   15,
+   15,
+   66,
+   27
+  ],
+  "statuses": {
+   "TimedOut": 2
+  },
+  "stopped_early": false,
+  "error": ""
+ }
+}

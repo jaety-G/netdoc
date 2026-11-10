@@ -15,6 +15,7 @@ H = {"X-NetDoc": "1"}
 @pytest.fixture
 def make(tmp_path, monkeypatch):
     monkeypatch.setattr("server.orchestrator.SIM_DELAY_SEC", 0)
+    monkeypatch.setattr("netdoc_paths.DATA", tmp_path)          # 자동 모드 결과(auto/*.json)를 저장소에 남기지 않게
 
     def _make(llm=None):
         app = create_app(store=Store(tmp_path / "t.db"), llm=llm or FakeLLM(), runs_dir=tmp_path / "runs",
@@ -126,7 +127,8 @@ def test_live_rejected_off_windows(make):
 
 def test_pages_served(make):
     c = make()
-    assert "무엇이 불편하세요" in c.get("/").text
+    home = c.get("/").text
+    assert "무엇이 불편하세요" in home and 'id="roam"' not in home   # D모드 링크는 뺌 (A·B 안에 들어감)
     assert c.get("/static/app.js").status_code == 200
     assert c.get("/api/catalog").json()["P13"]["kind"] == "report"
 
@@ -152,7 +154,7 @@ def test_auto_speed_one_button(make, monkeypatch):
     r = c.post("/api/auto", json={"auto": "B", "mode": "sim", "sim": "F25"}, headers=H)
     ev = events(c, r.json()["job_id"])
     types = [t for t, _ in ev]
-    assert "auto_round" not in types and "speed_plan" in types and types.count("speed_try") == 2
+    assert "auto_round" not in types and "speed_plan" in types and types.count("speed_try") == 3   # 공유기 2 + P10
     rep = ev[-1][1]["report"]
     assert rep["repair"] is None and [t["rx"] for t in rep["speed"]["kept"]] == ["P24"]
 
@@ -167,6 +169,22 @@ def test_auto_speed_repairs_first_when_broken(make, monkeypatch):
     assert types.index("auto_round") < types.index("speed_start")
     rep = ev[-1][1]["report"]
     assert rep["repair"]["outcome"] == "resolved" and rep["speed"] is not None
+
+
+def test_auto_speed_runs_when_only_ping_loses(make, monkeypatch):
+    """B: 외부 ping만 6% 손실이고 웹은 정상(X05, 학교 실제 PC) → '인터넷 연결 안 됨'으로 건너뛰지 않고 속도를 잰다"""
+    monkeypatch.setattr("prescriptions.engine.SIM_DELAY", 0)
+    monkeypatch.setattr("modes.roam.SETTLE_SEC", 0, raising=False)
+    c = make()
+    r = c.post("/api/auto", json={"auto": "B", "mode": "sim", "sim": "X05"}, headers=H)
+    ev = events(c, r.json()["job_id"])
+    types = [t for t, _ in ev]
+    assert ev[-1][0] == "done", ev[-1]
+    assert "speed_skip" not in types and "speed_start" in types
+    assert ev[-1][1]["report"]["speed"] is not None
+    # 웹은 되고 PC로 고칠 것도 없으니 연결 복구·공유기 우회를 건너뛰고 바로 속도로 (11/9: 이것 때문에 5분 33초)
+    assert ev[-1][1]["report"]["repair"] is None
+    assert "auto_round" not in types and "auto_detour_start" not in types
 
 
 def test_auto_rejects_unknown_mode_and_missing_answer(make):
@@ -198,3 +216,65 @@ def test_screen_files_and_number_font_are_served(make):
     r = c.get("/static/fonts/barlow-semi-condensed-latin-600-normal.woff2")
     assert r.status_code == 200 and len(r.content) > 10000
     assert "speed.cloudflare.com" in html          # 밖으로 나가는 통신은 속도 측정뿐이라고 화면에 밝힘
+
+
+def test_auto_repair_ai_deep_check_beats_rule(make, monkeypatch):
+    """F28(방화벽이 구글 주소만 막음): 규칙은 원인 미확인(P02·P22). AI가 추가 검사(사이트별 연결·방화벽 규칙)를 골라
+    실행 → 그 결과로 방화벽 안내(P12)만 고름 → 설정을 바꾸지 않고, 초기화(P22)는 묻지도 않음"""
+    import json as _json
+    monkeypatch.setattr("prescriptions.engine.SIM_DELAY", 0)
+
+    class Deep(FakeLLM):
+        def chat_custom(self, system, content, schema):
+            self.calls.append(content)
+            return {"message": {"content": _json.dumps({"hypotheses": ["방화벽이 일부 주소를 막음", "DNS 이상"],
+                                                         "probes": ["sites", "firewall"], "why": "구글만 실패"})}}
+
+        def chat(self, content, num_predict=None):
+            self.calls.append(content)
+            ok = "규칙 'NetDoc F28 block Google addresses'" in content
+            r = {"status": "문제", "title": "방화벽이 구글 주소를 막음" if ok else "원인 미확인",
+                 "root_cause_check": "C08" if ok else "C07", "cause": "x", "evidence": ["C07", "C08"],
+                 "consequences": [], "fixable": True, "prescriptions": ["P12"] if ok else ["P22"], "explain": "x"}
+            return {"message": {"content": _json.dumps(r, ensure_ascii=False)}}
+    llm = Deep()
+    c = make(llm)
+    r = c.post("/api/auto", json={"auto": "A", "mode": "sim", "sim": "F28"}, headers=H)
+    ev = events(c, r.json()["job_id"])
+    types = [t for t, _ in ev]
+    assert types.index("auto_probe_plan") < types.index("auto_probe") < types.index("auto_round")
+    probes = next(d for t, d in ev if t == "auto_probe")["results"]
+    assert [p["id"] for p in probes] == ["sites", "firewall"]
+    assert "confirm_request" not in types
+    rep = ev[-1][1]["report"]["repair"]
+    assert rep["rounds"][0]["plan"] == ["P12"] and rep["outcome"] == "guide" and rep["kept"] == []
+    assert "NetDoc F28 block Google addresses" in rep["guides"][0]["text"]
+    # 추가 검사가 확실한 사실을 찾아 규칙 진단이 확정 → 두 번째 AI 판단은 건너뜀 (실제 PC에서 AI가 MTU로 오판, 150초)
+    assert "auto_probe_decided" in types and len(llm.calls) == 1
+    assert rep["rounds"][0]["title"] == "방화벽이 일부 사이트 주소를 막음"
+
+
+def test_auto_roam_experimental_mode(make, monkeypatch):
+    monkeypatch.setattr("prescriptions.engine.SIM_DELAY", 0)
+    monkeypatch.setattr("modes.roam.SETTLE_SEC", 0)
+    c = make()
+    r = c.post("/api/auto", json={"auto": "D", "mode": "sim", "sim": "F25"}, headers=H)
+    assert r.status_code == 200, r.text
+    ev = events(c, r.json()["job_id"])
+    types = [t for t, _ in ev]
+    assert "roam_start" in types and types.count("roam_try") == 2 and ev[-1][0] == "done"
+    rep = ev[-1][1]["report"]
+    assert rep["mode"] == "D" and rep["roam"]["trials"] and rep["repair"] is None
+
+
+def test_auto_repair_detours_through_other_ap(make, monkeypatch):
+    """화면 버튼 A: 공유기 너머 문제(F09)를 못 고치면 다른 공유기로 우회. 시뮬레이션 기본값은 지금 공유기도 되므로 그대로 둠"""
+    monkeypatch.setattr("prescriptions.engine.SIM_DELAY", 0)
+    monkeypatch.setattr("modes.roam.SETTLE_SEC", 0)
+    c = make()
+    r = c.post("/api/auto", json={"auto": "A", "mode": "sim", "sim": "F09", "use_llm": False}, headers=H)
+    ev = events(c, r.json()["job_id"])
+    types = [t for t, _ in ev]
+    assert "auto_detour_start" in types and "roam_start" in types
+    rep = ev[-1][1]["report"]["repair"]
+    assert rep["detour"]["moved"] is False and rep["outcome"] != "detour"

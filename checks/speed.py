@@ -60,6 +60,8 @@ def analyze(raw: dict) -> dict:
         "cost_type": cost.get("type"),
         "errors": list(raw.get("errors") or []) + list(load.get("errors") or []),
         "gateway": raw.get("gateway"),
+        # 시간 분석용 (11/9: 측정 한 번이 8초 제한인데 실제로는 약 24초 → 어디서 걸리는지 기록)
+        "script_ms": raw.get("ms"), "idle_ms": (raw.get("idle") or {}).get("ms"), "load_ms": load.get("ms"),
     }
     a, b = m["idle_ext"]["median_ms"], m["load_ext"]["median_ms"]
     m["bloat_ms"] = round(b - a, 1) if a is not None and b is not None else None

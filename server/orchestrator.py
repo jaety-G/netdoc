@@ -13,6 +13,7 @@ import uuid
 from pathlib import Path
 
 from ai.netdoc import LLMUnavailable, OllamaClient, diagnose
+from gateway import Gateway
 from checks.diagnose import rule_diagnosis
 from checks.models import Status
 from checks.runner import CHECKS, run_all
@@ -175,8 +176,8 @@ class Orchestrator:
     # ---------------------------------------------------------- 자동 모드 (버튼 하나 = 승인)
     def start_auto(self, mode: str = "A", run_mode: str = "live", sim: str | None = None, use_llm: bool = True,
                    *, backend=None) -> Job:
-        if mode not in ("A", "B"):
-            raise ValueError(f"없는 자동 모드: {mode} (A 연결 복구, B 속도 개선)")
+        if mode not in ("A", "B", "D"):
+            raise ValueError(f"없는 자동 모드: {mode} (A 연결 복구, B 속도 개선, D 더 좋은 공유기로 (실험))")
         if run_mode == "sim" and (not sim or sim.upper() not in SCENARIOS):
             raise ValueError(f"시나리오를 골라야 함: {', '.join(SCENARIOS)}")
         if run_mode not in ("live", "sim"):
@@ -195,14 +196,53 @@ class Orchestrator:
         job = self.jobs.get(job_id)
         return bool(job and job.answer(key, yes))
 
-    def _ai_fn(self, job: Job):
-        """자동 모드에 넘길 AI 함수. AI를 끄거나 Ollama가 없으면 None (규칙만)."""
+    def _deep(self, job: Job, findings, history, run) -> str:
+        """AI 정밀 진단 1단계: AI가 원인 후보를 세우고 추가 검사(읽기 전용)를 골라 실행. 결과 글을 돌려준다."""
+        from ai.netdoc import history_text, plan_probes
+        from checks.simulate import probe_runner
+        from gateway import Gateway
+        from modes import probe
+        if not hasattr(self.llm, "chat_custom"):
+            return ""
+        job.emit("auto_probe_start", {})
+        plan = plan_probes(llm_text(findings) + history_text(history), probe.catalog_text(), list(probe.PROBES), self.llm)
+        if not plan:
+            job.emit("auto_probe_plan", {"ok": False})
+            return ""
+        job.emit("auto_probe_plan", {"ok": True, **plan, "names": [probe.PROBES[i][0] for i in plan["probes"]]})
+        if job.params["mode"] == "sim":
+            runner = probe_runner(job.params["sim"])
+        else:
+            gw = Gateway()
+            runner = lambda cmd, **a: gw.run(cmd, requester="ai", **a).data   # noqa: E731  감사 기록에 'AI가 요청'
+        res = probe.run_probes(plan["probes"], runner, {f.id: f for f in findings}, getattr(run, "context", {}) or {})
+        job.emit("auto_probe", {"results": [{k: r[k] for k in ("id", "name", "text")} for r in res]})
+        return probe.results_text(res)
+
+    def _ai_fn(self, job: Job, run=None):
+        """자동 모드에 넘길 AI 함수. AI를 끄거나 Ollama가 없으면 None (규칙만).
+        첫 AI 판단 때 한 번만 정밀 진단(추가 검사)을 한다 (AI 한 번에 약 40초)."""
         if not job.params["use_llm"] or self.ai_status()["state"] in ("off", "no_model"):
             return None
+        probed = {"done": False}
 
         def fn(findings, history):
+            extra = ""
+            if not probed["done"]:
+                probed["done"] = True
+                try:
+                    extra = self._deep(job, findings, history, run)
+                except Exception as e:  # 추가 검사가 실패해도 기본 검사만으로 판단
+                    job.emit("auto_probe_plan", {"ok": False, "error": f"{type(e).__name__}: {e}"})
+                # 추가 검사가 확실한 사실을 찾아 규칙 진단이 '확정'이 되면 그것으로 정한다 (판정은 규칙, AI는 무엇을 볼지)
+                # 두 번째 AI 판단(약 40~150초)을 건너뛴다. 실제 PC 11/8 F28: AI가 방화벽 증거를 두고 MTU로 오판했음
+                after = rule_diagnosis(findings)
+                if extra and after.get("sure") and after["status"] != "정상":
+                    job.emit("auto_probe_decided", {"title": after["title"], "cause": after["cause"],
+                                                    "prescriptions": after["prescriptions"]})
+                    return {"ok": True, "result": after | {"source": "probe"}, "warnings": [], "attempts": 0}
             try:
-                ai = diagnose(findings, self.llm, history=history)
+                ai = diagnose(findings, self.llm, history=history, extra=extra)
             except LLMUnavailable as e:
                 ai = {"ok": False, "error": str(e), "attempts": 1, "duration_ms": 0}
             self.store.save_diagnosis(job.run_id or "", "llm", ok=ai["ok"], result=ai.get("result"),
@@ -231,6 +271,17 @@ class Orchestrator:
             job.emit("start", {"mode": p["mode"], "sim": p["sim"], "use_llm": p["use_llm"], "auto": p["auto"],
                                "checks": [{"id": c.ID, "name": c.NAME} for c in CHECKS]})
             run = self._checks(job)
+            if p["auto"] == "D":       # 실험 기능: 더 좋은 공유기로 옮기기 (modes/roam.py)
+                from modes import roam
+                if backend is None:
+                    backend = (roam.SimRoamBackend(p["sim"], delay=engine.SIM_DELAY) if p["mode"] == "sim"
+                               else roam.LiveRoamBackend(run.context))
+                rep = {"repair": None, "speed": None, "mode": "D",
+                       "roam": roam.run_roam(run.findings, backend=backend, emit=job.emit, store=self.store)}
+                job.final = rep
+                self._save_auto(job, rep)
+                job.emit("done", {"kind": "auto", "report": rep, "run_id": run.run_id, "total_ms": job.elapsed_ms()})
+                return
             if backend is None:
                 if p["auto"] == "B":
                     backend = (speed_mode.SimSpeedBackend(p["sim"], delay=engine.SIM_DELAY) if p["mode"] == "sim"
@@ -246,17 +297,40 @@ class Orchestrator:
             first_rule = rule_diagnosis(run.findings)
             rep = None
             last = run
-            # B를 눌렀어도 고장이 있으면 A(연결 복구)부터: 고장 난 채로 잰 속도는 의미가 없음
-            if p["auto"] == "A" or first_rule["status"] == "문제":
-                rep = run_repair(run, backend=backend, emit=job.emit, ai_fn=self._ai_fn(job), confirm=confirm,
+            # B를 눌렀어도 고장이 있으면 A(연결 복구)부터: 고장 난 채로 잰 속도는 의미가 없음.
+            # 단, 웹은 되고 PC에서 고칠 처방도 없는 문제(학교망 외부 ping 손실 등)는 건너뛰고 바로 속도로
+            # (실제 PC 11/9: 연결 복구 → 다른 공유기 3곳 우회 125초 → 속도 모드가 같은 공유기를 또 시도, 총 5분 33초)
+            web_ok = all(f.status.value not in ("problem", "error") for f in run.findings if f.id == "C07")
+            b_needs_repair = first_rule["status"] == "문제" and not (web_ok and first_rule.get("fixable") is False)
+            if p["auto"] == "A" or (p["auto"] == "B" and b_needs_repair):
+                rep = run_repair(run, backend=backend, emit=job.emit, ai_fn=self._ai_fn(job, run), confirm=confirm,
                                  store=self.store, version=self.version)
                 last = rep.pop("last_run")
+                # PC 밖 문제라 못 고쳤으면 다른 공유기로 우회해 본다 (학교 실제 PC 11/9: 공유기만 바꿔 8.7 → 66Mbps)
+                from modes import roam
+                # B는 속도 모드가 다른 공유기를 직접 재 보므로, 인터넷이 아예 안 될 때만 우회
+                last_web_ok = all(f.status.value not in ("problem", "error") for f in last.findings if f.id == "C07")
+                if roam.should_detour(rep, last.findings) and (p["auto"] == "A" or not last_web_ok):
+                    rb = (roam.SimRoamBackend(p["sim"], delay=engine.SIM_DELAY) if p["mode"] == "sim"
+                          else roam.LiveRoamBackend(last.context))
+                    rep["detour"] = roam.detour(last.findings, backend=rb, emit=job.emit, store=self.store)
+                    if rep["detour"].get("moved") and rep["detour"]["after"].get("works"):
+                        rep["outcome"] = "detour"
+                        rep["summary"] = rep["detour"]["summary"]
+                        last = run_all(sim="F10" if p["mode"] == "sim" else None, save=False,
+                                       gateway=None if p["mode"] == "sim" else Gateway())
             speed_rep = None
             if p["auto"] == "B":
-                internet = all(f.status.value not in ("problem", "error") for f in last.findings
-                               if f.id in ("C05", "C07"))
+                # 인터넷이 되는지는 웹 접속(C07)으로 본다. 외부 ping(C05) 손실만으로는 막지 않음
+                # (학교 실제 PC 11/9: 8.8.8.8 ping 6% 손실로 건너뛰었지만 웹 정상, 다운로드 72Mbps)
+                internet = all(f.status.value not in ("problem", "error") for f in last.findings if f.id == "C07")
                 if internet:
-                    speed_rep = speed_mode.run_speed(last.findings, backend=backend, emit=job.emit,
+                    tried_aps = set()
+                    if rep and rep.get("detour"):        # 우회에서 이미 재 본 공유기는 속도 모드에서 다시 시도하지 않음
+                        dt = rep["detour"]
+                        tried_aps = {str(t["ap"].get("bssid") or "") for t in dt.get("trials", [])}
+                        tried_aps.add(str(((dt.get("before") or {}).get("ap") or {}).get("bssid") or ""))
+                    speed_rep = speed_mode.run_speed(last.findings, backend=backend, emit=job.emit, skip_aps=tried_aps,
                                                      plan_fn=self._plan_fn(job), store=self.store,
                                                      run_id=last.run_id)
                 else:
@@ -268,11 +342,30 @@ class Orchestrator:
                                                                           "prescriptions_source": "rule"},
                                               "mode": p["mode"], "sim": p["sim"], "applied": False}
             job.final = rep
+            self._save_auto(job, rep)
             job.emit("done", {"kind": "auto", "report": rep, "run_id": last.run_id, "total_ms": job.elapsed_ms()})
         except Exception as e:
             job.emit("failed", {"message": f"{type(e).__name__}: {e}"})
         finally:
             job.done = True
+
+    KEEP = ("auto_ai", "auto_probe_plan", "auto_probe", "auto_round", "auto_confirm", "speed_measure", "speed_plan",
+            "speed_result", "speed_bottleneck", "speed_retry", "roam_start", "roam_measure", "roam_result",
+            "roam_release", "failed")
+
+    def _save_auto(self, job: Job, rep: dict) -> None:
+        """자동 모드 결과를 auto/auto_<시각>.json으로 (화면에서 돌린 것도 나중에 확인할 수 있게)"""
+        import json
+        import netdoc_paths
+        try:
+            d = netdoc_paths.DATA / "auto"
+            d.mkdir(parents=True, exist_ok=True)
+            ev = [{"type": e["type"], "t_ms": e["t_ms"], "data": e["data"]} for e in job.events if e["type"] in self.KEEP]
+            (d / f"auto_{time.strftime('%Y%m%d_%H%M%S')}_{job.params['mode']}.json").write_text(
+                json.dumps(rep | {"events": ev, "total_ms": job.elapsed_ms()}, ensure_ascii=False, indent=1, default=str),
+                encoding="utf-8")
+        except Exception:
+            pass     # 기록 저장 실패가 결과를 막지 않게
 
     def _checks(self, job: Job):
         p = job.params

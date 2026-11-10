@@ -1,0 +1,36 @@
+{
+ "firewall": {
+  "profiles": [
+   {
+    "name": "Domain",
+    "enabled": "True",
+    "default_outbound": "NotConfigured"
+   },
+   {
+    "name": "Private",
+    "enabled": "True",
+    "default_outbound": "NotConfigured"
+   },
+   {
+    "name": "Public",
+    "enabled": "True",
+    "default_outbound": "NotConfigured"
+   }
+  ],
+  "active_categories": [
+   "Private"
+  ],
+  "outbound_block_rules": [
+   {
+    "name": "NetDoc F27 block outgoing ping",
+    "group": "",
+    "profile": "Any",
+    "program": "Any",
+    "package": "",
+    "protocol": "ICMPv4",
+    "remote_port": "Any",
+    "remote_addr": "Any"
+   }
+  ]
+ }
+}

@@ -2,9 +2,14 @@
 #   backup   remember the current access point and profile (returned as data, no file: nothing on disk changes)
 #   apply    fresh scan, check the target is still heard, connect to it, wait until connected (up to 20 s)
 #   restore  connect back to the original access point; nothing to do if already there
+#   release  reconnect with the profile only (no access point list). Connecting with a desired BSSID list keeps the
+#            driver on those access points for the whole connection: it cannot roam, and when that access point
+#            gets worse the driver drops the connection (11/9 school PC: drops 5-20 min after each NetDoc run).
+#            Returns the access point Windows picked; the caller pins the chosen one again only if Windows picked
+#            one that was measured worse.
 # The connection drops for a few seconds while moving.
 param(
-    [Parameter(Mandatory = $true)][ValidateSet('backup', 'apply', 'restore')][string]$Action,
+    [Parameter(Mandatory = $true)][ValidateSet('backup', 'apply', 'restore', 'release')][string]$Action,
     [string]$Bssid = '',
     [string]$WifiProfile = '',
     [string]$Guid = ''
@@ -34,6 +39,23 @@ try {
         if (-not $cur) { throw 'not connected to Wi-Fi' }
         Done $true ([ordered]@{ guid = $ig.ToString(); profile = $cur.Profile; ssid = $cur.Ssid; bssid = $cur.Bssid;
                                 quality = $cur.Quality }) ''
+    }
+    if ($Action -eq 'release') {
+        if (-not $WifiProfile) { throw 'WifiProfile is required' }
+        $from = ''; if ($cur) { $from = $cur.Bssid }
+        [NetDoc.Wlan]::Connect($h, $ig, $WifiProfile, '')
+        # wait for the old connection to go down first (up to 3 s), else the old access point looks 'connected'
+        $spent = 0
+        while ($spent -lt 3000) {
+            Start-Sleep -Milliseconds 250; $spent += 250
+            $st = [NetDoc.Wlan]::Current($h, $ig)
+            if (-not $st -or $st.State -ne 1 -or $st.Bssid -ne $from) { break }
+        }
+        $w = Wait-Bssid $h $ig '' 20000
+        $now = $w[0]
+        $nb = ''; $q = $null; if ($now) { $nb = $now.Bssid; $q = $now.Quality }
+        Done ([bool]($now -and $now.State -eq 1)) ([ordered]@{ from = $from; bssid = $nb; quality = $q;
+                                                             waited_ms = $spent + $w[1] }) ''
     }
     if (-not $target -or -not $WifiProfile) { throw 'Bssid and WifiProfile are required' }
     $from = ''

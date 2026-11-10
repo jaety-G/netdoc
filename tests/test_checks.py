@@ -204,3 +204,45 @@ def test_c09_ignores_future_dated_events_real_pc():
     f = c09_drops.judge(raw)
     assert f.metrics["current_ssid"] == "HOME_5G" and f.metrics["future_ignored"] == 1
     assert f.status.name == "NORMAL" and f.metrics["abnormal"] == 3 and f.metrics["other_abnormal"] == 29
+
+
+def test_c08_ping_only_firewall_rule_is_not_web_block():
+    """실제 PC(11/8) F27: 나가는 ping(ICMPv4)만 막는 규칙을 '모든 프로그램의 웹 연결 차단'(문제)으로 적어
+    AI가 '웹이 막혔다'고 잘못 설명함 → 'ping만 막음, 웹은 영향 없음'(주의)으로"""
+    import json
+    from pathlib import Path
+    from checks.c08_settings import check_firewall
+    fw = json.loads((Path(__file__).parent / "fixtures" / "real_ping_block" / "C08_firewall.json")
+                    .read_text(encoding="utf-8"))["firewall"]
+    items = check_firewall(fw)
+    assert [(lv, k) for lv, k, *_ in items] == [("warning", "firewall_ping")]
+    assert "ping(ICMP)만" in items[0][2] and "웹 연결에는 영향 없고" in items[0][2]
+    web = dict(fw, outbound_block_rules=[fw["outbound_block_rules"][0] | {"protocol": "TCP", "remote_port": "443"}])
+    assert [k for _, k, *_ in check_firewall(web)] == ["firewall"]
+
+
+def test_c04_uses_gateway_ping_started_early():
+    """게이트웨이 ping은 기준 정보를 기다리지 않고 미리 시작 (ping_gw). 주소가 기준 정보와 같으면 그대로 쓰고,
+    다르면(VPN 등) 기준 정보의 게이트웨이로 다시 잰다"""
+    from checks import c04_gateway as c04
+    from gateway.readonly import CmdResult
+
+    class Env:
+        def __init__(self, early):
+            self.early, self.calls = early, []
+
+        def take(self, cmd_id, **args):
+            assert cmd_id == "ping_gw" and args["AutoGateway"] == 1
+            return CmdResult(cmd_id, 0, "", "", 1, self.early)
+
+        def cmd(self, cmd_id, **args):
+            self.calls.append((cmd_id, args.get("Target")))
+            return CmdResult(cmd_id, 0, "", "", 1, {"target": args["Target"], "sent": 50, "received": 50, "rtts": [1] * 50})
+
+    ctx = {"ip": {"gateways": ["192.168.0.1"]}}
+    e = Env({"target": "192.168.0.1", "sent": 50, "received": 49, "rtts": [2] * 49})
+    raw = c04.collect(e, ctx)
+    assert raw["early"] and raw["ping"]["received"] == 49 and e.calls == []
+    e = Env({"target": "10.8.0.1", "sent": 50, "received": 50, "rtts": [2] * 50})
+    raw = c04.collect(e, ctx)
+    assert e.calls == [("ping", "192.168.0.1")] and raw["ping"]["target"] == "192.168.0.1"

@@ -62,5 +62,5 @@ git push -u origin 이름/할일
 
 - `eval\run_eval.bat`: 고장을 실제로 만들고 → 진단 → 처방 → 되돌린다. 관리자 권한 필요, 전체 약 35분
 - 전원 연결, 덮개 열고, 다른 네트워크 작업은 하지 않는다 (절전·덮개 닫기는 결과를 망친다)
-- 끝나면 `고장.bat status`가 "No faults are made"인지 확인한다
+- 끝나면 `tools\고장.bat status`가 "No faults are made"인지 확인한다
 - 미공개 고장 세트(본 실험용)는 저장소에 올리지 않는다. 규칙이 그 고장에 맞춰지지 않게 하기 위해서다

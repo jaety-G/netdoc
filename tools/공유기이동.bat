@@ -1,8 +1,9 @@
 @echo off
-rem NetDoc basic checks C01-C10. Run as administrator to read power/firewall settings.
+rem NetDoc D mode (experimental): try the other access points of this Wi-Fi, keep the best one (about 10 MB per try).
 setlocal
 chcp 65001 >nul
-cd /d "%~dp0"
+cd /d "%~dp0.."
+net session >nul 2>&1 || (echo Run this as administrator: right-click, Run as administrator. & pause & exit /b 1)
 rem Find a real Python 3.10+ ("python" may be only the Microsoft Store shortcut that prints "Python")
 set "PYEXE="
 py -3.12 -c "import sys" >nul 2>&1 && set "PYEXE=py -3.12"
@@ -17,6 +18,7 @@ if not defined PYEXE (
     pause
     exit /b 1
 )
-%PYEXE% -m checks %*
+%PYEXE% -c "import fastapi" >nul 2>&1 || %PYEXE% -m pip install -r requirements.txt
+%PYEXE% -m modes D %*
 echo.
 pause

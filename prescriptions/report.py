@@ -63,10 +63,23 @@ def build_report(run_id: str, findings: list[Finding], final: dict, version: str
 def firewall_guide(findings: dict) -> str:
     c08 = findings.get("C08")
     rules = (c08.metrics.get("firewall_blocks") if c08 else None) or []
+    hit = (c08.metrics.get("addr_block_hit") if c08 else None) or []
     names = ", ".join(f"'{r}'" for r in rules) or "(규칙 이름을 찾지 못함)"
+    kinds = {i.get("kind") for i in (c08.metrics.get("issues") or [])} if c08 else set()
+    if hit and not rules:
+        names = ", ".join(f"'{r}'" for r in hit)
+        sites = ", ".join(c08.metrics.get("addr_block_sites") or [])
+        head = [f"특정 사이트의 주소를 막는 방화벽 규칙이 있습니다: {names}" + (f" (막힌 사이트: {sites})" if sites else ""),
+                "보안 프로그램이나 자녀 보호 기능이 만든 규칙일 수 있어 넷닥이 자동으로 지우지 않습니다. 직접 확인해 주세요."]
+    elif "firewall_ping" in kinds and "firewall" not in kinds:
+        head = [f"나가는 ping(ICMP)만 막는 방화벽 규칙이 있습니다: {names}",
+                "웹과 인터넷은 정상이라 꼭 고칠 필요는 없습니다. ping이 필요한 프로그램(게임 지연 표시, 원격 지원 등)이 "
+                "안 될 때만 끄세요. 보안 프로그램이 만든 규칙일 수 있어 넷닥이 자동으로 지우지 않습니다."]
+    else:
+        head = [f"브라우저의 인터넷 연결을 막는 방화벽 규칙이 있습니다: {names}",
+                "보안 프로그램(백신)이 만든 규칙일 수 있어 넷닥이 자동으로 지우지 않습니다. 직접 확인해 주세요."]
     return "\n".join([
-        f"브라우저의 인터넷 연결을 막는 방화벽 규칙이 있습니다: {names}",
-        "보안 프로그램(백신)이 만든 규칙일 수 있어 넷닥이 자동으로 지우지 않습니다. 직접 확인해 주세요.",
+        *head,
         "",
         "1. 시작 메뉴에서 'Windows 보안'을 엽니다",
         "2. 방화벽 및 네트워크 보호 > 고급 설정",

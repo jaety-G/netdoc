@@ -1,0 +1,126 @@
+{
+ "adapter": {
+  "name": "Wi-Fi",
+  "desc": "Intel(R) Wi-Fi 6E AX211 160MHz",
+  "index": 11,
+  "guid": "{6A3A2492-13E9-4B7D-81DF-01810AB052FC}",
+  "status": "Disconnected",
+  "admin_status": "Up",
+  "media_state": "Disconnected",
+  "link_speed": "260 Mbps",
+  "mac": "EA-B1-71-60-08-83",
+  "driver_version": "24.70.0.3",
+  "driver_date": "2026-07-29",
+  "driver_provider": "Intel",
+  "ipv4_binding": true,
+  "ipv6_binding": true
+ },
+ "adapters_seen": [
+  {
+   "name": "Bluetooth 네트워크 연결",
+   "desc": "Bluetooth Device (Personal Area Network)",
+   "status": "Disconnected",
+   "media": "BlueTooth"
+  },
+  {
+   "name": "vEthernet (Default Switch)",
+   "desc": "Hyper-V Virtual Ethernet Adapter",
+   "status": "Up",
+   "media": "Unspecified"
+  },
+  {
+   "name": "Wi-Fi",
+   "desc": "Intel(R) Wi-Fi 6E AX211 160MHz",
+   "status": "Disconnected",
+   "media": "Native 802.11"
+  },
+  {
+   "name": "vEthernet (WSL (Hyper-V firewall))",
+   "desc": "Hyper-V Virtual Ethernet Adapter #2",
+   "status": "Up",
+   "media": "Unspecified"
+  }
+ ],
+ "ip": {
+  "mtu": 1500,
+  "addresses": [
+   {
+    "address": "169.254.236.241",
+    "prefix": 16,
+    "origin": "WellKnown",
+    "state": "Tentative"
+   }
+  ],
+  "dhcp": "Enabled",
+  "connection_state": "Disconnected",
+  "gateways": [],
+  "dns_servers": [
+   "168.126.63.1",
+   "8.8.8.8"
+  ],
+  "dns_static": "",
+  "dns_dhcp": "168.126.63.1 8.8.8.8",
+  "dns_profile": "",
+  "dns_profile_ssid": "",
+  "dhcp_server": "172.16.40.254"
+ },
+ "radios": [
+  {
+   "kind": "Bluetooth",
+   "state": "On",
+   "name": "Bluetooth"
+  },
+  {
+   "kind": "WiFi",
+   "state": "On",
+   "name": "Wi-Fi"
+  }
+ ],
+ "services": [
+  {
+   "name": "BFE",
+   "status": "Running",
+   "start": "Automatic"
+  },
+  {
+   "name": "Dhcp",
+   "status": "Running",
+   "start": "Automatic"
+  },
+  {
+   "name": "Dnscache",
+   "status": "Running",
+   "start": "Automatic"
+  },
+  {
+   "name": "mpssvc",
+   "status": "Running",
+   "start": "Automatic"
+  },
+  {
+   "name": "NlaSvc",
+   "status": "Stopped",
+   "start": "Manual"
+  },
+  {
+   "name": "W32Time",
+   "status": "Stopped",
+   "start": "Manual"
+  },
+  {
+   "name": "WlanSvc",
+   "status": "Running",
+   "start": "Automatic"
+  }
+ ],
+ "pnp": [
+  {
+   "name": "Intel(R) Wi-Fi 6E AX211 160MHz",
+   "status": "OK",
+   "problem": 0
+  }
+ ],
+ "is_admin": true,
+ "os": "10.0.26300.0",
+ "errors": []
+}

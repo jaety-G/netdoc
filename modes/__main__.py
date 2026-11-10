@@ -28,6 +28,16 @@ def _line(kind: str, d) -> str | None:
     if kind == "auto_ai":
         r = d.get("result") or {}
         return f"  AI: {'성공' if d['ok'] else '실패 ' + str(d.get('error'))} {r.get('title', '')} → {', '.join(r.get('prescriptions') or [])}"
+    if kind == "auto_probe_start":
+        return "  AI가 원인 후보를 세우고 추가 검사를 고르는 중…"
+    if kind == "auto_probe_plan":
+        if not d.get("ok"):
+            return "  AI 추가 검사 계획 실패: 기본 검사만으로 판단" + (f" ({d['error']})" if d.get("error") else "")
+        return f"  원인 후보: {' / '.join(d['hypotheses'])}\n  추가 검사: {', '.join(d['names'])} ({d['why']})"
+    if kind == "auto_probe":
+        return "\n".join(f"    {r['name']}: {r['text']}" for r in d["results"])
+    if kind == "auto_probe_decided":
+        return f"  추가 검사로 원인 확인: {d['title']} → {', '.join(d['prescriptions'])}"
     if kind == "auto_round":
         return f"[{d['round']}라운드] {d['title']} ({'AI' if d['source'] == 'ai' else '규칙'}) → 적용: {', '.join(d['plan'])}"
     if kind == "rx" and d.get("phase") == "done":
@@ -42,11 +52,23 @@ def _line(kind: str, d) -> str | None:
     if kind == "speed_bottleneck":
         return "병목: " + ("; ".join(n["text"] for n in d["bottlenecks"]) or "뚜렷한 곳 없음") + f" (측정 흔들림 {d['noise_pct']}%)"
     if kind == "speed_plan":
-        return f"시도 순서 ({'AI' if d['source'] == 'ai' else '규칙'}): {', '.join(d['order']) or '없음'} - {d['reason']}"
+        return (f"시도 순서 (설정 처방은 {'AI' if d['source'] == 'ai' else '규칙'}): {', '.join(d.get('names') or d['order']) or '없음'}"
+                f" - {d['reason']}")
     if kind == "speed_try":
         return f"  시도 {d['rx']} {d['name']} ({d['why']})"
     if kind == "speed_result":
         return f"  → {({'kept': '남김', 'reverted': '되돌림'}).get(d['result'], d['result'])}: {d['message']}"
+    if kind == "roam_start":
+        cs = "\n".join(f"    후보: {c['kind']} {c['ssid']} {c['bssid']} ({c['band']}, 신호 {c['quality']}%)" for c in d["candidates"])
+        cur = d["current"]
+        return f"지금 공유기: {cur.get('ssid')} {cur.get('bssid')} ({cur.get('band')}, 신호 {cur.get('quality')}%)\n" + (cs or "    후보 없음")
+    if kind == "roam_measure":
+        return f"  측정 [{d['label']}] 다운로드 {d.get('down_mbps')}Mbps, 외부 {d.get('ext_ms')}ms, 인터넷 {'됨' if d.get('works') else '안 됨'}"
+    if kind == "roam_try":
+        return f"  옮겨 보기: {d['ap']['bssid']} ({d['ap']['band']}, 신호 {d['ap']['quality']}%)"
+    if kind == "roam_result":
+        return (f"  → {({'kept': '남김', 'reverted': '되돌림', 'failed': '실패'}).get(d['result'], d['result'])}: {d['message']}"
+                + (f" (다운로드 {d.get('down_mbps')}Mbps)" if d.get("down_mbps") is not None else ""))
     if kind == "speed_skip":
         return f"속도 개선 건너뜀: {d['reason']}"
     return None
@@ -59,7 +81,7 @@ def main(argv=None) -> int:
         except Exception:
             pass
     ap = argparse.ArgumentParser(prog="python -m modes")
-    ap.add_argument("auto", choices=["A", "B", "a", "b"])
+    ap.add_argument("auto", choices=["A", "B", "D", "a", "b", "d"])
     ap.add_argument("--sim")
     ap.add_argument("--no-ai", action="store_true")
     ap.add_argument("--no-fix", action="store_true", help="시뮬레이션에서 어떤 처방도 효과가 없게")
@@ -115,9 +137,13 @@ def main(argv=None) -> int:
             print(f"  바꾼 것: {k['rx']} {k['name']}")
         for k in r["reverted"]:
             print(f"  효과 없어 되돌린 것: {k['rx']} {k['name']}")
+    if rep.get("roam"):
+        print(f"공유기: {rep['roam']['summary']}")
     if rep.get("speed"):
         s = rep["speed"]
         print(f"속도: {s['summary']}  (데이터 {s.get('data_mb')}MB, {s['duration_sec']}초)")
+        if (s.get("grade") or {}).get("text"):
+            print(f"  등급: {s['grade']['text']}")
         for n in s["bottlenecks"]:
             print(f"  - {n['text']}")
     d = netdoc_paths.DATA / "auto"

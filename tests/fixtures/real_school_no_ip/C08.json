@@ -1,0 +1,62 @@
+{
+ "proxy": {
+  "enabled": false,
+  "server": "",
+  "host": "",
+  "port": 0,
+  "reachable": null,
+  "bypass": "",
+  "pac": ""
+ },
+ "winhttp": {
+  "enabled": false,
+  "server": "",
+  "reachable": null
+ },
+ "env_proxy": [],
+ "hosts": {
+  "path": "C:\\Windows\\System32\\drivers\\etc\\hosts",
+  "entries": []
+ },
+ "firewall": {
+  "profiles": [
+   {
+    "name": "Domain",
+    "enabled": "True",
+    "default_outbound": "NotConfigured"
+   },
+   {
+    "name": "Private",
+    "enabled": "True",
+    "default_outbound": "NotConfigured"
+   },
+   {
+    "name": "Public",
+    "enabled": "True",
+    "default_outbound": "NotConfigured"
+   }
+  ],
+  "active_categories": [
+   "Public"
+  ],
+  "outbound_block_rules": []
+ },
+ "routes": [],
+ "nrpt": [],
+ "errors": [],
+ "watch_domains": [
+  "naver.com",
+  "google.com",
+  "anyang.ac.kr",
+  "daum.net",
+  "youtube.com",
+  "microsoft.com",
+  "windowsupdate.com"
+ ],
+ "wifi_index": 11,
+ "wifi_gateway": null,
+ "dns_servers": [
+  "168.126.63.1",
+  "8.8.8.8"
+ ]
+}

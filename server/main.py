@@ -36,7 +36,7 @@ class ApplyIn(BaseModel):
 
 
 class AutoIn(BaseModel):
-    auto: str = "A"             # A 연결 복구 (B 속도 개선은 다음 단계)
+    auto: str = "A"             # A 연결 복구, B 속도 개선, D 더 좋은 공유기로 (실험)
     mode: str = "live"          # live / sim
     sim: str | None = None
     use_llm: bool = True

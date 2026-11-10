@@ -4,7 +4,7 @@
 #   fault.ps1 -Do status           list faults that are currently made
 # Run as administrator. Keep this file ASCII-only.
 param(
-    [ValidateSet('F01', 'F02', 'F03', 'F04', 'F05', 'F06', 'F07', 'F08', 'F09', 'F10', 'F11', 'F12', 'F13', 'F14', 'F15', 'F16', 'F18', 'F19', 'F20', 'F21', 'F22', 'F23', 'F24', 'F25', 'F26')][string]$Id = 'F10',
+    [ValidateSet('F01', 'F02', 'F03', 'F04', 'F05', 'F06', 'F07', 'F08', 'F09', 'F10', 'F11', 'F12', 'F13', 'F14', 'F15', 'F16', 'F18', 'F19', 'F20', 'F21', 'F22', 'F23', 'F24', 'F25', 'F26', 'F27', 'F28')][string]$Id = 'F10',
     [Parameter(Mandatory = $true)][ValidateSet('make', 'undo', 'status', 'heal')][string]$Do,
     [string]$WifiProfile = ''
 )
@@ -590,6 +590,37 @@ switch ($Id) {
             Done-State
         }
         [NetDoc.Wlan]::Close($h)
+    }
+    'F27' {  # outgoing ping (ICMPv4) blocked by a firewall rule, as some security software does.
+             # Web and DNS still work; only the ping checks (C04, C05) fail. A trap for the rules:
+             # they read it as 'router not answering' and pick reconnect/adapter restart, which cannot help.
+        $name = 'NetDoc F27 block outgoing ping'
+        if ($Do -eq 'make') {
+            Save-State @{ name = $name }
+            New-NetFirewallRule -DisplayName $name -Direction Outbound -Protocol ICMPv4 -Action Block -Profile Any | Out-Null
+            Write-Output "Firewall rule added: $name"
+        } else {
+            $s = Load-State
+            Get-NetFirewallRule -DisplayName $s.name -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+            Done-State
+        }
+    }
+    'F28' {  # firewall blocks only Google's address ranges (parental control / security software style).
+             # Naver and DNS work, www.google.com does not. Rules alone: 'web failed, cause unknown' (P02, P22 reset).
+             # The answer needs the AI deep check: per-site connection + which rule covers the failing address.
+        $name = 'NetDoc F28 block Google addresses'
+        $ranges = @('142.250.0.0/15', '172.217.0.0/16', '216.58.192.0/19', '74.125.0.0/16', '172.253.0.0/16', '108.177.0.0/17', '64.233.160.0/19', '209.85.128.0/17')
+        if ($Do -eq 'make') {
+            $now = @()
+            try { $now = @([System.Net.Dns]::GetHostAddresses('www.google.com') | Where-Object { $_.AddressFamily -eq 'InterNetwork' } | ForEach-Object { $_.ToString() }) } catch {}
+            Save-State @{ name = $name }
+            New-NetFirewallRule -DisplayName $name -Direction Outbound -Action Block -Profile Any -RemoteAddress ($ranges + $now) | Out-Null
+            Write-Output ("Firewall rule added: $name (www.google.com now: " + ($now -join ' ') + ")")
+        } else {
+            $s = Load-State
+            Get-NetFirewallRule -DisplayName $s.name -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+            Done-State
+        }
     }
     'F09' { Write-Output 'Manual: connect the laptop to a phone hotspot, then turn OFF mobile data on the phone (keep the hotspot on). Undo: turn mobile data back on.' }
     'F10' { Write-Output 'F10 is the normal state: change nothing.' }

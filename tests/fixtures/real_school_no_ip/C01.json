@@ -1,0 +1,26 @@
+{
+ "adapter": {
+  "name": "Wi-Fi",
+  "desc": "Intel(R) Wi-Fi 6E AX211 160MHz",
+  "index": 11,
+  "guid": "{6A3A2492-13E9-4B7D-81DF-01810AB052FC}",
+  "status": "Disconnected",
+  "admin_status": "Up",
+  "media_state": "Disconnected",
+  "link_speed": "260 Mbps",
+  "mac": "EA-B1-71-60-08-83",
+  "driver_version": "24.70.0.3",
+  "driver_date": "2026-07-29",
+  "driver_provider": "Intel",
+  "ipv4_binding": true,
+  "ipv6_binding": true
+ },
+ "pnp": [
+  {
+   "name": "Intel(R) Wi-Fi 6E AX211 160MHz",
+   "status": "OK",
+   "problem": 0
+  }
+ ],
+ "ctx_error": ""
+}

@@ -7,7 +7,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import netdoc_paths
@@ -40,7 +40,11 @@ CREATE TABLE IF NOT EXISTS actions (
 CREATE TABLE IF NOT EXISTS comparisons (
     id INTEGER PRIMARY KEY AUTOINCREMENT, before_run TEXT, after_run TEXT, data TEXT, created_at TEXT
 );
+CREATE TABLE IF NOT EXISTS speeds (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, ssid TEXT, bssid TEXT, down_mbps REAL, source TEXT, created_at TEXT
+);
 CREATE INDEX IF NOT EXISTS idx_diag_run ON diagnoses(run_id);
+CREATE INDEX IF NOT EXISTS idx_speeds_ssid ON speeds(ssid, created_at);
 """
 
 
@@ -92,6 +96,25 @@ class Store:
                 "INSERT INTO actions (run_id,rx_id,approved,backup,result,rolled_back,created_at) VALUES (?,?,?,?,?,?,?)",
                 (run_id, rx_id, int(approved), _j(backup), _j(result), int(rolled_back),
                  datetime.now().isoformat(timespec="seconds")))
+
+    def save_speeds(self, rows: list[dict], source: str) -> None:
+        """이 와이파이에서 실제로 잰 다운로드 속도 (속도 등급의 기준, modes/grade.py)"""
+        now = datetime.now().isoformat(timespec="seconds")
+        with self._lock, self._db:
+            self._db.executemany(
+                "INSERT INTO speeds (ssid,bssid,down_mbps,source,created_at) VALUES (?,?,?,?,?)",
+                [(r.get("ssid"), str(r.get("bssid") or "").lower(), r["down_mbps"], source, now)
+                 for r in rows if r.get("ssid") and r.get("down_mbps")])
+
+    def speeds_for(self, ssids: list[str], days: int = 30) -> list[float]:
+        if not ssids:
+            return []
+        since = (datetime.now() - timedelta(days=days)).isoformat(timespec="seconds")
+        with self._lock:
+            rows = self._db.execute(
+                f"SELECT down_mbps FROM speeds WHERE ssid IN ({','.join('?' * len(ssids))}) AND created_at >= ?",
+                (*ssids, since)).fetchall()
+        return [r[0] for r in rows]
 
     def save_comparison(self, before_run: str, after_run: str, data: dict) -> None:
         with self._lock, self._db:

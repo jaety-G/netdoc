@@ -193,6 +193,33 @@ SPEED_SYSTEM = (
 )
 
 
+PROBE_SYSTEM = (
+    "너는 노트북 네트워크 고장의 원인을 가리는 조사관이다. 검사 결과만으로는 원인이 확실하지 않다. "
+    "원인 후보를 2~3개 세우고, 그 후보들을 가장 잘 가를 추가 검사를 목록에서 1~3개 고른다. 목록에 없는 ID는 쓰지 않는다. "
+    "웹이 일부만 안 되면 sites와 firewall, 공유기 다음에서 끊기면 path, 일부 사이트만 느리거나 안 열리면 mtu, "
+    "주소 찾기가 이상하면 dns가 보통 도움이 된다. "
+    "JSON 하나만 출력한다: {\"hypotheses\": [\"후보 한 문장\"...], \"probes\": [ID...], \"why\": \"한 문장\"}"
+)
+
+
+def plan_probes(text: str, catalog: str, ids: list[str], client: "OllamaClient") -> dict | None:
+    """AI 정밀 진단 1단계: 원인 후보와 추가 검사. 실패하면 None (추가 검사 없이 판단)."""
+    schema = {"type": "object", "properties": {
+        "hypotheses": {"type": "array", "items": {"type": "string"}},
+        "probes": {"type": "array", "items": {"type": "string", "enum": ids}},
+        "why": {"type": "string"}}, "required": ["hypotheses", "probes", "why"]}
+    try:
+        resp = client.chat_custom(PROBE_SYSTEM, f"{text}\n\n[추가 검사 목록]\n{catalog}", schema)
+        obj = extract_json((resp.get("message") or {}).get("content", ""))
+    except Exception:
+        return None
+    probes = [str(x).strip().lower() for x in obj.get("probes") or [] if str(x).strip().lower() in ids]
+    if not probes:
+        return None
+    return {"hypotheses": [str(h).strip() for h in obj.get("hypotheses") or [] if str(h).strip()][:3],
+            "probes": list(dict.fromkeys(probes))[:3], "why": str(obj.get("why") or "").strip()}
+
+
 def plan_speed(facts: str, cands: list[str], client: "OllamaClient") -> dict | None:
     """B 모드: 시도 순서. 실패하면 None (규칙 순서로)."""
     schema = {"type": "object", "properties": {"order": {"type": "array", "items": {"type": "string", "enum": cands}},
@@ -296,11 +323,11 @@ def _stats(resp: dict) -> dict:
 
 
 def diagnose(findings: list[Finding], client: OllamaClient | None = None, retries: int = RETRIES,
-             history: list[dict] | None = None) -> dict:
+             history: list[dict] | None = None, extra: str = "") -> dict:
     """반환: {ok, result, warnings, attempts, errors, duration_ms, raw, stats, input}
     history: 자동 모드에서 이미 시도한 처방 [{rx, status, message}] → 입력에 붙이고, 같은 처방은 결과에서 뺀다."""
     client = client or OllamaClient()
-    text = llm_text(findings) + history_text(history or [])
+    text = llm_text(findings) + extra + history_text(history or [])   # extra: AI 정밀 진단의 [추가 검사] 결과
     tried = {h["rx"] for h in history or []}
     t0 = time.perf_counter()
     errors: list[str] = []
