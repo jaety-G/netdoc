@@ -35,6 +35,13 @@
         <span class="choice-time">2~3분, 데이터 약 150MB</span>
       </button>
     </div>
+    <form class="tell" id="symptom-form" autocomplete="off">
+      <label for="symptom">고르기 어려우면 증상을 한 줄로 적어 주세요. AI가 읽고 알아서 골라요.</label>
+      <div class="tell-row">
+        <input id="symptom" maxlength="80" placeholder="예: 유튜브만 안 열려요 / 줌이 자꾸 끊겨요">
+        <button type="submit" id="symptom-go">AI에게 맡기기</button>
+      </div>
+    </form>
     <p class="quiet-row">
       <button type="button" class="quiet" id="check-only">바꾸지 않고 검사만 하기</button>
     </p>
@@ -78,10 +85,10 @@
       <section class="block" id="b-limits"><h2>PC에서는 고칠 수 없는 것</h2><ul></ul></section>
       <section class="block" id="b-advice"><h2>넷닥이 고칠 수 있는 것</h2><ul></ul></section>
       <section class="block doc" id="b-doc" hidden>
-        <h2 id="doc-title">신고서</h2>
-        <p class="hint">학교 전산실이나 통신사에 그대로 보내면 돼요.</p>
+        <h2 id="doc-title">안내</h2>
+        <p class="hint" id="doc-hint">순서대로 따라 해 주세요.</p>
         <pre id="doc-text"></pre>
-        <button type="button" class="secondary" id="doc-copy">신고서 복사</button>
+        <button type="button" class="secondary" id="doc-copy">복사</button>
       </section>
       <details class="fold" id="f-log"><summary>진행 기록</summary></details>
       <details class="fold" id="f-ai"><summary>AI가 한 판단</summary><ol class="ai-list" id="ai-list"></ol></details>

@@ -247,6 +247,13 @@ def rule_diagnosis(findings: list[Finding]) -> dict:
             return result(PB, "DNS 설정 오류", "C06",
                           f"수동으로 설정된 DNS 서버({servers}){where}가 응답하지 않아 사이트 주소를 찾지 못합니다.",
                           ["C06"], ["P01"], "DNS를 자동(공유기가 주는 주소)으로 되돌리면 해결될 가능성이 높아요.")
+        if m("C08").get("port_block_hit"):
+            # AI 정밀 진단의 추가 검사(방화벽 규칙 자세히)로 확인된 사실 (11/11 시험 세트 H2)
+            names = ", ".join(f"'{n}'" for n in m("C08")["port_block_hit"])
+            return result(PB, "방화벽이 DNS(53번 포트)를 막음", "C08",
+                          f"방화벽 규칙 {names}이 모든 프로그램의 53번 포트를 막아 DNS 서버({servers})에 물어볼 수 없습니다.",
+                          ["C06", "C08"], ["P12"],
+                          "보안 프로그램이나 관리 정책이 만든 규칙일 수 있어요. 어떤 규칙인지 안내할게요.")
         return result(PB, "DNS 서버 응답 없음", "C06", f"자동으로 받은 DNS 서버({servers})가 응답하지 않습니다.",
                       ["C06"], ["P02"], "주소 기억을 지우고 다시 시도해볼게요. 계속되면 공유기 DNS 문제일 수 있어요.")
 
@@ -279,6 +286,14 @@ def rule_diagnosis(findings: list[Finding]) -> dict:
         return result(PB, "웹 접속 실패 (원인 미확인)", "C07",
                       "인터넷과 DNS는 정상인데 웹 사이트 접속만 실패합니다.", ["C07"], ["P02", "P22"],
                       "주소 기억을 지워 보고, 그래도 안 되면 네트워크 설정 초기화(재부팅 필요)를 할 수 있어요.")
+
+    # ---------- 추가 검사가 찾은, 일부 사이트 주소를 막는 방화벽 규칙 (기본 검사의 웹 접속은 정상: 네이버·구글만 봄)
+    if m("C08").get("addr_block_hit"):
+        names = ", ".join(f"'{n}'" for n in m("C08")["addr_block_hit"])
+        sites = ", ".join(m("C08").get("addr_block_sites") or []) or "일부 사이트"
+        return result(Status.WARNING, "방화벽이 일부 사이트 주소를 막음", "C08",
+                      f"방화벽 규칙 {names}이 {sites}의 주소를 막고 있습니다. 다른 사이트는 정상입니다.",
+                      ["C08"], ["P12"], "보안 프로그램이나 자녀 보호 기능이 만든 규칙일 수 있어요. 어떤 규칙인지 안내할게요.")
 
     # ---------- 고칠 수 있는 설정 이상 (끊김 기록보다 먼저: 기록은 과거, 설정은 지금의 원인)
     if m("C08").get("bad_routes"):

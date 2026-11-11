@@ -56,6 +56,15 @@ def v_target(x) -> str:
         return v_host(x)
 
 
+def v_ipport(x) -> str:
+    """'1.1.1.1:53' 꼴만 (추가 검사의 포트별 연결)"""
+    s = str(x).strip()
+    ip, _, port = s.rpartition(":")
+    if not ip or not port.isdigit() or not 1 <= int(port) <= 65535:
+        raise GatewayError(f"주소:포트가 아님: {x!r}")
+    return f"{v_ipv4(ip)}:{int(port)}"
+
+
 def v_https_url(x) -> str:
     s = str(x).strip()
     m = re.match(r"^https://([^/:?#]+)(/[A-Za-z0-9._~/-]*)?$", s)
@@ -167,6 +176,7 @@ CATALOG: dict[str, PsCommand | ExeCommand] = {
     "probe_path": PsCommand("probe_path.ps1", {"Target": v_ipv4, "MaxHops": v_int(1, 10)}, required=("Target",),
                             timeout=40),
     "probe_mtu": PsCommand("probe_mtu.ps1", {"Target": v_ipv4}, required=("Target",), timeout=40),
+    "probe_ports": PsCommand("probe_ports.ps1", {"Targets": v_list(v_ipport, 6)}, required=("Targets",), timeout=30),
     # C10
     "power": PsCommand("power.ps1", {"Index": v_int(0, 1_000_000)}, required=("Index",), timeout=40),
 }

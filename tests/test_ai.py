@@ -163,3 +163,66 @@ def test_plan_speed_keeps_only_candidates():
     assert c.got[2]["properties"]["order"]["items"]["enum"] == ["P24", "P10"] and "P24 더 좋은 공유기로 옮기기" in c.got[1]
     assert plan_speed("x", ["P24"], C(RuntimeError("timeout"))) is None
     assert plan_speed("x", ["P24"], C('{"order": [], "reason": ""}')) is None
+
+
+def test_cancel_stops_a_running_ai_answer():
+    import pytest
+    """규칙 처방이 먼저 고치면 미리 돌던 AI 답을 멈춘다: 스트리밍 중 연결을 끊으면 Ollama도 생성을 멈춤"""
+    import http.server
+    import threading
+    import time as _t
+    from ai.netdoc import Cancelled, OllamaClient
+
+    class Slow(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            self.send_response(200)
+            self.send_header("Content-Type", "application/x-ndjson")
+            self.end_headers()
+            try:
+                for _ in range(30):
+                    self.wfile.write(b'{"message":{"content":"x"},"done":false}\n')
+                    self.wfile.flush()
+                    _t.sleep(0.05)
+                self.wfile.write(b'{"message":{"content":""},"done":true}\n')
+            except OSError:
+                pass
+
+        def log_message(self, *a):
+            pass
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Slow)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        cli = OllamaClient(url=f"http://127.0.0.1:{srv.server_address[1]}", timeout=10)
+        ev = threading.Event()
+        threading.Timer(0.2, ev.set).start()
+        t0 = _t.monotonic()
+        with pytest.raises(Cancelled):
+            cli.chat("x", cancel=ev)
+        assert _t.monotonic() - t0 < 1.2         # 끝까지(1.5초) 기다리지 않음
+        # 취소하지 않으면 스트리밍으로 끝까지 받아 하나로 합침
+        r = OllamaClient(url=f"http://127.0.0.1:{srv.server_address[1]}", timeout=10).chat("x", cancel=threading.Event())
+        assert r["message"]["content"] == "x" * 30 and r["done"]
+    finally:
+        srv.shutdown()
+
+
+def test_guide_and_symptom_helpers():
+    import json as _json
+    from ai.netdoc import read_symptom, symptom_fallback, write_guide
+
+    class C:
+        def __init__(self, ans):
+            self.ans = ans
+
+        def chat_custom(self, system, content, schema):
+            return {"message": {"content": _json.dumps(self.ans, ensure_ascii=False)}}
+    g = write_guide("x", {"title": "t", "cause": "c"},
+                    C({"title": "t", "cause": "c", "evidence": ["C08 x"], "steps": ["netsh int ip reset 실행", "규칙 확인"]}))
+    assert g["steps"] == ["규칙 확인"] and g["dropped"]
+    assert write_guide("x", {}, C({"title": "t", "cause": "c", "evidence": [], "steps": []})) is None
+    assert symptom_fallback("인터넷이 너무 느려요")["mode"] == "B"
+    assert symptom_fallback("와이파이가 자꾸 끊겨요")["mode"] == "A"
+    s = read_symptom("줌만 끊겨요", "sites: x", ["sites"], C({"mode": "A", "probes": ["sites", "nope"], "sites": ["줌"], "why": "w"}))
+    assert s["mode"] == "A" and s["probes"] == ["sites"] and s["source"] == "ai"
+    assert read_symptom("느려요", "", ["sites"], C({"mode": "Z", "probes": [], "sites": [], "why": ""}))["source"] == "rule"

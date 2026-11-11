@@ -67,7 +67,9 @@ def test_unsure_rule_tries_light_fixes_before_ai():
     ai = fake_ai([["P10"]])
     rep, ev = go("F07", ai=ai)
     assert rep["rounds"][0]["source"] == "rule" and rep["rounds"][0]["plan"][0] == "P09"
-    assert rep["outcome"] == "resolved" and "auto_ai_start" not in ev and ai.calls == []
+    assert rep["outcome"] == "resolved" and "auto_ai_start" not in ev
+    # 그동안 AI는 뒤에서 미리 따져 둠 (규칙 처방이 들었으니 쓰지 않고 참고로만)
+    assert "auto_ai_bg" in ev and len(ai.calls) <= 1
 
 
 def test_unsure_rule_with_heavy_fix_asks_ai_first():
@@ -92,7 +94,8 @@ def test_wireless_loss_goes_to_other_ap_instead_of_ai():
     (실제 PC 11/9 14:12: Windows가 끊긴 뒤 신호 65% 공유기에 붙어 공유기까지 손실 34%)"""
     ai = fake_ai([["P06"]])
     rep, _ = go("F07", backend=FixOnly("F07", "P06"), ai=ai)
-    assert ai.calls == [] and rep["outcome"] == "no_more" and len(rep["rounds"]) == 1
+    # AI는 규칙 처방 동안 뒤에서 미리 따져 볼 수는 있지만, 그 판단을 기다리거나 쓰지 않음
+    assert all(r["source"] == "rule" for r in rep["rounds"]) and rep["outcome"] == "no_more" and len(rep["rounds"]) == 1
     assert rep["after"]["root"] == "C04"
 
 
@@ -581,7 +584,8 @@ def test_real_school_no_ip_fixed_by_rule_without_ai():
     ai = fake_ai([["P22"]])
     rep = run_repair(before, backend=IpRenewFixes("F10", delay=0), emit=lambda k, v: None, ai_fn=ai,
                      confirm=lambda rx, why: False)
-    assert ai.calls == [] and rep["outcome"] == "resolved" and rep["kept"][0]["rx"] == "P03"
+    # AI는 규칙 처방 동안 뒤에서 미리 따져 볼 수는 있지만, 그 판단을 기다리거나 쓰지 않음
+    assert all(r["source"] == "rule" for r in rep["rounds"]) and rep["outcome"] == "resolved" and rep["kept"][0]["rx"] == "P03"
     assert len(rep["rounds"]) == 1
     from modes import roam
     assert not roam.should_detour(rep, after().findings)
@@ -624,3 +628,164 @@ def test_speed_releases_after_access_point_trials():
     assert getattr(b, "released", False) and rep["release"]["released"]
     rep = run_speed(run_all(sim="F10", save=False).findings, backend=SimSpeedBackend("F10"), emit=lambda k, v: None)
     assert rep["release"] is None or rep["release"]["released"]
+
+
+# ---------------------------------------------------------------- AI 활용 (11/11): 안내 마무리 · 미리 생각 · 증상
+def _ai_says(result: dict, delay: float = 0.0, cancellable: bool = False):
+    """정해 둔 판단을 돌려주는 AI. delay초 걸리고, cancellable이면 취소 신호를 받는다"""
+    import threading
+    import time as _t
+    calls, cancels = [], []
+
+    def fn(findings, history, cancel=None):
+        calls.append(list(history))
+        if cancel is not None:
+            cancels.append(cancel)
+        end = _t.monotonic() + delay
+        while _t.monotonic() < end:
+            if cancel is not None and cancel.is_set():
+                return {"ok": False, "cancelled": True, "error": "취소"}
+            _t.sleep(0.01)
+        return {"ok": True, "result": dict(result), "warnings": []}
+    fn.calls, fn.cancels = calls, cancels
+    if cancellable:
+        fn.cancellable = True
+    fn.lock = threading.Lock()
+    return fn
+
+
+NRPT = {"status": "문제", "title": "DNS 정책 규칙이 구글 주소 찾기를 막음", "root_cause_check": "C08",
+        "cause": "DNS 정책 규칙(NRPT)이 .google.com을 10.255.255.1로 보냄", "evidence": ["C07", "C08"],
+        "consequences": ["C07"], "fixable": True, "prescriptions": [], "explain": "규칙을 지우면 돼요."}
+
+
+def test_ai_finds_cause_without_prescription_writes_guide():
+    """X06(시험 세트 H3과 같은 종류): 규칙은 원인 미확인(P02·P22). AI가 NRPT를 짚었지만 고칠 처방이 없음
+    → 엉뚱한 처방·초기화 질문·공유기 우회 대신 AI가 쓴 '직접 고치는 안내'로 끝"""
+    asked, ev = [], []
+    guide_in = []
+
+    def guide_fn(findings, diag, history):
+        guide_in.append(diag["title"])
+        return {"title": "DNS 정책 규칙", "cause": diag["cause"], "evidence": ["C08 DNS 정책 규칙(NRPT) 1개"],
+                "steps": ["PowerShell에서 Get-DnsClientNrptRule로 규칙 확인", "관리자가 만든 게 아니면 규칙 삭제"],
+                "source": "ai"}
+    rep = run_repair(run_all(sim="X06", save=False), backend=SimBackend("X06", delay=0),
+                     emit=lambda k, v: ev.append(k), ai_fn=_ai_says(NRPT), confirm=lambda rx, why: asked.append(rx),
+                     guide_fn=guide_fn)
+    assert rep["outcome"] == "ai_guide" and rep["rounds"] == [] and asked == []
+    assert rep["ai_guide"]["root"] == "C08" and len(rep["ai_guide"]["steps"]) == 2 and guide_in
+    assert "auto_guide" in ev and rep["summary"].startswith("원인을 찾았어요")
+    from modes import roam
+    assert not roam.should_detour(rep, run_all(sim="X06", save=False).findings)
+
+
+def test_ai_guide_needs_evidence_in_checks():
+    """AI가 정상인 검사(C03)를 원인으로 대면 안내로 받지 않고 규칙대로 (근거 없는 판단으로 멈추지 않게)"""
+    bad = dict(NRPT, root_cause_check="C03")
+    rep = run_repair(run_all(sim="X06", save=False), backend=SimBackend("X06", delay=0), emit=lambda k, v: None,
+                     ai_fn=_ai_says(bad), confirm=lambda rx, why: False)
+    assert rep["outcome"] != "ai_guide" and rep["rounds"][0]["plan"] == ["P02"]
+    # 같은 원인을 짚었는데 처방만 없으면 규칙 처방대로
+    same = dict(NRPT, root_cause_check="C07")
+    rep = run_repair(run_all(sim="X06", save=False), backend=SimBackend("X06", delay=0), emit=lambda k, v: None,
+                     ai_fn=_ai_says(same), confirm=lambda rx, why: False)
+    assert rep["outcome"] != "ai_guide"
+
+
+def test_ai_guide_without_guide_fn_uses_ai_explanation():
+    rep = run_repair(run_all(sim="X06", save=False), backend=SimBackend("X06", delay=0), emit=lambda k, v: None,
+                     ai_fn=_ai_says(NRPT), confirm=lambda rx, why: False)
+    g = rep["ai_guide"]
+    assert rep["outcome"] == "ai_guide" and g["steps"] == ["규칙을 지우면 돼요."] and g["evidence"][0].startswith("C07")
+
+
+def test_ai_thinks_ahead_while_rule_fix_runs_and_is_used_when_it_fails():
+    """X07(DNS 응답 없음, 짐작·가벼운 처방 P02): 규칙 처방과 AI가 같이 출발 → P02가 안 들으면
+    미리 따져 둔 AI 판단(P03)을 새로 묻지 않고 이어서 씀"""
+    import time as _t
+    dns = {"status": "문제", "title": "받은 DNS가 응답 안 함", "root_cause_check": "C06", "cause": "x",
+           "evidence": ["C06"], "consequences": ["C07"], "fixable": True, "prescriptions": ["P02", "P03"], "explain": "x"}
+    ai = _ai_says(dns, delay=0.3, cancellable=True)
+    ev = []
+    t0 = _t.monotonic()
+    rep = run_repair(run_all(sim="X07", save=False), backend=FixOnly("X07", "P03"),
+                     emit=lambda k, v: ev.append((k, v)), ai_fn=ai, confirm=lambda rx, why: False)
+    types = [k for k, _ in ev]
+    assert types.index("auto_ai_bg") < types.index("auto_round")
+    assert len(ai.calls) == 1 and ai.calls[0] == []                      # AI는 한 번만, 시도 기록 없이 미리
+    start = next(v for k, v in ev if k == "auto_ai_start")
+    assert start["background"] is True
+    assert [r["plan"] for r in rep["rounds"]] == [["P02"], ["P03"]]     # 미리 한 판단에서 그새 시도한 P02는 뺌
+    assert rep["outcome"] == "resolved" and _t.monotonic() - t0 < 3
+
+
+def test_ai_thinking_ahead_is_cancelled_when_rule_fix_works():
+    """X02(IP 못 받음, 짐작·가벼운 처방 P03): P03이 바로 고치면 미리 돌던 AI를 멈춤 (CPU를 돌려줌)"""
+    import time as _t
+    ai = _ai_says({"status": "문제", "title": "x", "root_cause_check": "C03", "cause": "x", "evidence": [],
+                   "consequences": [], "fixable": True, "prescriptions": ["P06"], "explain": "x"},
+                  delay=5.0, cancellable=True)
+    ev = []
+    t0 = _t.monotonic()
+    rep = run_repair(run_all(sim="X02", save=False), backend=SimBackend("X02", delay=0),
+                     emit=lambda k, v: ev.append(k), ai_fn=ai, confirm=lambda rx, why: False)
+    assert rep["outcome"] == "resolved" and rep["kept"][0]["rx"] == "P03"
+    assert _t.monotonic() - t0 < 2 and ai.cancels and ai.cancels[0].is_set() and "auto_ai_cancel" in ev
+
+
+def test_prescriptions_and_ai_probes_do_not_overlap():
+    """처방(재연결 등)이 도는 동안 AI 추가 검사는 기다린다 (같은 잠금)"""
+    import threading
+    lock = threading.Lock()
+    seen = []
+
+    class Watch(SimBackend):
+        def call(self, rx, action, args, chosen_by):
+            seen.append(lock.locked())
+            return super().call(rx, action, args, chosen_by)
+    run_repair(run_all(sim="F01", save=False), backend=Watch("F01", delay=0), emit=lambda k, v: None, net_lock=lock)
+    assert seen and all(seen)
+
+
+def test_symptom_with_normal_checks_asks_ai():
+    """검사가 모두 정상이어도 증상을 말했으면 AI가 한 번 따져 봄. 아무것도 못 찾으면 '정상' + AI 의견"""
+    ai = _ai_says({"status": "정상", "title": "검사로는 이상 없음", "root_cause_check": "", "cause": "x",
+                   "evidence": [], "consequences": [], "fixable": True, "prescriptions": [], "explain": "다시 시도해 보세요"})
+    rep = run_repair(run_all(sim="F10", save=False), backend=SimBackend("F10", delay=0), emit=lambda k, v: None,
+                     ai_fn=ai, symptom="유튜브만 안 열려요")
+    assert len(ai.calls) == 1 and rep["outcome"] == "normal" and rep["ai_note"]["title"] == "검사로는 이상 없음"
+    assert rep["symptom"] == "유튜브만 안 열려요"
+    # 증상이 없으면 AI를 부르지 않음
+    ai2 = _ai_says({})
+    run_repair(run_all(sim="F10", save=False), backend=SimBackend("F10", delay=0), emit=lambda k, v: None, ai_fn=ai2)
+    assert ai2.calls == []
+
+
+def test_port_block_found_by_firewall_probe():
+    """X07: 방화벽 규칙 자세히(추가 검사)가 53번 포트 차단 규칙을 찾으면 규칙이 확정 → P12 안내"""
+    from checks.simulate import probe_runner
+    from modes import probe
+    run = run_all(sim="X07", save=False)
+    assert rule_diagnosis(run.findings)["title"] == "DNS 서버 응답 없음"
+    res = probe.run_probes(["firewall", "ports"], probe_runner("X07"), {f.id: f for f in run.findings}, run.context)
+    txt = probe.results_text(res)
+    assert "53번 포트" in txt and "DNS 포트(53)만 막힘" in txt
+    d = rule_diagnosis(run.findings)
+    assert d["title"] == "방화벽이 DNS(53번 포트)를 막음" and d["sure"] and d["prescriptions"] == ["P12"]
+    from prescriptions.report import firewall_guide
+    assert "NetDoc X07 block DNS UDP" in firewall_guide({f.id: f for f in run.findings})
+
+
+def test_probes_continue_from_earlier_stage():
+    """이어서 고른 검사는 앞 단계 결과를 다시 하지 않고 씀 (firewall은 앞에서 한 sites의 주소로 대조)"""
+    from checks.simulate import probe_runner
+    from modes import probe
+    run = run_all(sim="X08", save=False)
+    by = {f.id: f for f in run.findings}
+    first = probe.run_probes(["sites"], probe_runner("X08"), by, run.context)
+    assert [r["id"] for r in first] == ["sites", "firewall"]      # 연결 실패 + 차단 규칙 → 대조를 자동으로 붙임
+    second = probe.run_probes(["firewall", "dns"], probe_runner("X08"), by, run.context, prior=first)
+    assert [r["id"] for r in second] == ["dns"]
+    d = rule_diagnosis(run.findings)
+    assert d["title"] == "방화벽이 일부 사이트 주소를 막음" and d["status"] == "주의" and "www.youtube.com" in d["cause"]

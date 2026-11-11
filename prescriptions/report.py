@@ -64,9 +64,15 @@ def firewall_guide(findings: dict) -> str:
     c08 = findings.get("C08")
     rules = (c08.metrics.get("firewall_blocks") if c08 else None) or []
     hit = (c08.metrics.get("addr_block_hit") if c08 else None) or []
+    port = (c08.metrics.get("port_block_hit") if c08 else None) or []
     names = ", ".join(f"'{r}'" for r in rules) or "(규칙 이름을 찾지 못함)"
     kinds = {i.get("kind") for i in (c08.metrics.get("issues") or [])} if c08 else set()
-    if hit and not rules:
+    if port and not rules:
+        names = ", ".join(f"'{r}'" for r in port)
+        head = [f"모든 프로그램의 DNS(53번 포트)를 막는 방화벽 규칙이 있습니다: {names}",
+                "그래서 사이트 주소를 찾지 못해 인터넷이 안 됩니다. 보안 프로그램이나 관리 정책이 만든 규칙일 수 있어 "
+                "넷닥이 자동으로 지우지 않습니다. 직접 확인해 주세요."]
+    elif hit and not rules:
         names = ", ".join(f"'{r}'" for r in hit)
         sites = ", ".join(c08.metrics.get("addr_block_sites") or [])
         head = [f"특정 사이트의 주소를 막는 방화벽 규칙이 있습니다: {names}" + (f" (막힌 사이트: {sites})" if sites else ""),

@@ -64,6 +64,10 @@ class LLMUnavailable(Exception):
     """Ollama가 꺼져 있거나 모델이 없음 - 재시도해도 소용없는 오류."""
 
 
+class Cancelled(Exception):
+    """규칙 처방으로 이미 고쳐져서 AI 판단이 필요 없어짐 (자동 모드에서 AI를 미리 돌려 둔 경우)"""
+
+
 class OllamaClient:
     def __init__(self, url: str = OLLAMA_URL, model: str = MODEL, timeout: int = TIMEOUT_SEC):
         self.url = url.rstrip("/")
@@ -96,7 +100,66 @@ class OllamaClient:
         return {"running": True, "model": has,
                 "error": "" if has else f"'{self.model}' 모델이 없음: ollama create {self.model} -f ai\\Modelfile"}
 
-    def chat(self, content: str, num_predict: int | None = None) -> dict:
+    def _stream(self, path: str, body: dict, cancel) -> dict:
+        """취소할 수 있는 요청: 스트리밍으로 받다가 cancel이 켜지면 연결을 끊는다 (Ollama는 연결이 끊기면 생성을 멈춤).
+        규칙 처방이 먼저 고치면 미리 돌리던 AI를 바로 멈춰 CPU를 돌려준다."""
+        import http.client
+        import socket
+        import threading
+        import urllib.parse
+        u = urllib.parse.urlsplit(self.url)
+        conn = http.client.HTTPConnection(u.hostname, u.port or 80, timeout=self.timeout)
+        stop = threading.Event()
+        holder: dict = {}
+
+        def watch():
+            # 응답을 받는 쪽이 소켓을 들고 있어 conn.sock은 비어 있을 수 있음 → 연결 직후의 소켓을 직접 끊는다
+            while not stop.wait(0.2):
+                if cancel.is_set():
+                    try:
+                        holder["sock"].shutdown(socket.SHUT_RDWR)
+                    except (OSError, KeyError):
+                        pass
+                    return
+        try:
+            if cancel.is_set():
+                raise Cancelled()
+            conn.connect()
+            holder["sock"] = conn.sock
+            conn.request("POST", path, json.dumps(dict(body, stream=True), ensure_ascii=False).encode("utf-8"),
+                         {"Content-Type": "application/json"})
+            threading.Thread(target=watch, daemon=True).start()
+            resp = conn.getresponse()
+            if resp.status != 200:
+                detail = resp.read().decode("utf-8", errors="replace")[:300]
+                raise urllib.error.HTTPError(self.url + path, resp.status, detail, resp.headers, None)
+            parts, last = [], {}
+            for line in resp:
+                if not line.strip():
+                    continue
+                obj = json.loads(line)
+                parts.append((obj.get("message") or {}).get("content", ""))
+                last = obj
+                if obj.get("done") or cancel.is_set():
+                    break
+            if cancel.is_set():
+                raise Cancelled()
+            last["message"] = {"role": "assistant", "content": "".join(parts)}
+            return last
+        except (Cancelled, urllib.error.HTTPError):
+            raise
+        except (OSError, http.client.HTTPException, ValueError) as e:
+            if cancel.is_set():
+                raise Cancelled()
+            raise LLMUnavailable(f"Ollama에 연결할 수 없음 ({self.url}): {e}")
+        finally:
+            stop.set()
+            conn.close()
+
+    def _post(self, body: dict, cancel=None) -> dict:
+        return self._stream("/api/chat", body, cancel) if cancel is not None else self._request("/api/chat", body)
+
+    def chat(self, content: str, num_predict: int | None = None, cancel=None) -> dict:
         body = {"model": self.model, "messages": [{"role": "user", "content": content}], "stream": False,
                 "format": SCHEMA, "keep_alive": KEEP_ALIVE}
         if num_predict is not None:
@@ -104,24 +167,24 @@ class OllamaClient:
         if self.think_supported:
             body["think"] = THINK
         try:
-            return self._request("/api/chat", body)
+            return self._post(body, cancel)
         except urllib.error.HTTPError as e:
             if e.code == 404:
                 raise LLMUnavailable(f"'{self.model}' 모델이 없음")
             if self.think_supported and "think" in str(e.msg).lower():
                 self.think_supported = False  # 이 모델은 think 옵션을 모름 → 빼고 다시
                 body.pop("think", None)
-                return self._request("/api/chat", body)
+                return self._post(body, cancel)
             raise
 
-    def chat_custom(self, system: str, content: str, schema: dict) -> dict:
+    def chat_custom(self, system: str, content: str, schema: dict, cancel=None) -> dict:
         """Modelfile 지시문 대신 다른 지시문으로 (B 모드 시도 순서 등)"""
         body = {"model": self.model, "messages": [{"role": "system", "content": system},
                                                   {"role": "user", "content": content}],
                 "stream": False, "format": schema, "keep_alive": KEEP_ALIVE}
         if self.think_supported:
             body["think"] = THINK
-        return self._request("/api/chat", body)
+        return self._post(body, cancel)
 
     def model_up_to_date(self) -> bool | None:
         """설치된 netdoc 모델의 지시문이 ai/Modelfile과 같은가. 알 수 없으면 None."""
@@ -202,15 +265,33 @@ PROBE_SYSTEM = (
 )
 
 
-def plan_probes(text: str, catalog: str, ids: list[str], client: "OllamaClient") -> dict | None:
+def _kw(cancel, fn=None) -> dict:
+    """취소 신호는 넘길 때만, 받을 수 있는 함수에만 (시험용 가짜 AI는 cancel 인자를 모름)"""
+    if cancel is None:
+        return {}
+    if fn is not None:
+        import inspect
+        try:
+            ps = inspect.signature(fn).parameters
+        except (TypeError, ValueError):
+            return {}
+        if "cancel" not in ps and not any(x.kind == x.VAR_KEYWORD for x in ps.values()):
+            return {}
+    return {"cancel": cancel}
+
+
+def plan_probes(text: str, catalog: str, ids: list[str], client: "OllamaClient", cancel=None) -> dict | None:
     """AI 정밀 진단 1단계: 원인 후보와 추가 검사. 실패하면 None (추가 검사 없이 판단)."""
     schema = {"type": "object", "properties": {
         "hypotheses": {"type": "array", "items": {"type": "string"}},
         "probes": {"type": "array", "items": {"type": "string", "enum": ids}},
         "why": {"type": "string"}}, "required": ["hypotheses", "probes", "why"]}
     try:
-        resp = client.chat_custom(PROBE_SYSTEM, f"{text}\n\n[추가 검사 목록]\n{catalog}", schema)
+        resp = client.chat_custom(PROBE_SYSTEM, f"{text}\n\n[추가 검사 목록]\n{catalog}", schema,
+                                    **_kw(cancel, client.chat_custom))
         obj = extract_json((resp.get("message") or {}).get("content", ""))
+    except Cancelled:
+        raise
     except Exception:
         return None
     probes = [str(x).strip().lower() for x in obj.get("probes") or [] if str(x).strip().lower() in ids]
@@ -218,6 +299,109 @@ def plan_probes(text: str, catalog: str, ids: list[str], client: "OllamaClient")
         return None
     return {"hypotheses": [str(h).strip() for h in obj.get("hypotheses") or [] if str(h).strip()][:3],
             "probes": list(dict.fromkeys(probes))[:3], "why": str(obj.get("why") or "").strip()}
+
+
+FOLLOWUP_SYSTEM = (
+    "너는 노트북 네트워크 고장의 원인을 가리는 조사관이다. 앞에서 세운 원인 후보와 추가 검사 결과를 본다. "
+    "결과가 원인을 이미 가렸으면 done을 true로 한다. 아직 후보가 둘 이상 남았으면 그걸 가를 검사를 아직 안 한 것 중에서 "
+    "1~2개 더 고른다. 목록에 없는 ID는 쓰지 않는다. 예: 주소 찾기가 모두 실패하면 ports와 firewall, "
+    "한 사이트만 주소 찾기가 실패하면 dns, 연결만 실패하면 firewall. "
+    "JSON 하나만 출력한다: {\"done\": true/false, \"probes\": [ID...], \"finding\": \"지금까지 알아낸 것 한 문장\"}"
+)
+
+
+def plan_followup(text: str, catalog: str, ids: list[str], client: "OllamaClient", cancel=None) -> dict | None:
+    """AI 정밀 진단 이어 가기: 추가 검사 결과를 보고 더 볼 검사를 고르거나 끝낸다. 실패하면 None (그대로 판단)."""
+    if not ids:
+        return None
+    schema = {"type": "object", "properties": {
+        "done": {"type": "boolean"}, "probes": {"type": "array", "items": {"type": "string", "enum": ids}},
+        "finding": {"type": "string"}}, "required": ["done", "probes", "finding"]}
+    try:
+        resp = client.chat_custom(FOLLOWUP_SYSTEM, f"{text}\n\n[아직 안 한 추가 검사]\n{catalog}", schema,
+                                    **_kw(cancel, client.chat_custom))
+        obj = extract_json((resp.get("message") or {}).get("content", ""))
+    except Cancelled:
+        raise
+    except Exception:
+        return None
+    probes = [str(x).strip().lower() for x in obj.get("probes") or [] if str(x).strip().lower() in ids]
+    return {"done": bool(obj.get("done")) or not probes, "probes": list(dict.fromkeys(probes))[:2],
+            "finding": str(obj.get("finding") or "").strip()}
+
+
+GUIDE_SYSTEM = (
+    "너는 노트북 네트워크 고장을 사용자에게 설명하는 도우미다. 원인은 이미 찾았지만 넷닥이 자동으로 고칠 처방이 없어서 "
+    "사용자가 직접 확인하고 고쳐야 한다. 검사와 추가 검사 결과에 실제로 있는 사실만 근거로 쓴다. "
+    "근거는 한 줄씩, 앞에 검사 번호(C01~C10)나 추가 검사 이름을 붙인다. 고치는 방법은 Windows 화면이나 명령으로 따라 할 수 있는 "
+    "2~4단계로 쓴다. 네트워크 초기화·파일 삭제처럼 되돌릴 수 없는 일은 쓰지 않는다. "
+    "보안 프로그램·학교·회사 정책이 만든 설정일 수 있으면 그렇다고 알린다. "
+    "JSON 하나만 출력한다: {\"title\": \"짧은 제목\", \"cause\": \"한 문장\", \"evidence\": [\"근거\"...], \"steps\": [\"단계\"...]}"
+)
+_GUIDE_BAD = ("초기화", "reset", "삭제하", "포맷", "format", "regedit", "레지스트리", "재설치")
+
+
+def write_guide(text: str, diag: dict, client: "OllamaClient", cancel=None) -> dict | None:
+    """처방이 없는 원인: AI가 사용자용 안내(원인·근거·직접 고치는 단계)를 쓴다. 실패하면 None."""
+    schema = {"type": "object", "properties": {
+        "title": {"type": "string"}, "cause": {"type": "string"},
+        "evidence": {"type": "array", "items": {"type": "string"}}, "steps": {"type": "array", "items": {"type": "string"}}},
+        "required": ["title", "cause", "evidence", "steps"]}
+    content = f"{text}\n\n[찾은 원인]\n{diag.get('title')}: {diag.get('cause')}"
+    try:
+        resp = client.chat_custom(GUIDE_SYSTEM, content, schema,
+                                    **_kw(cancel, client.chat_custom))
+        obj = extract_json((resp.get("message") or {}).get("content", ""))
+    except Cancelled:
+        raise
+    except Exception:
+        return None
+    steps = [str(s).strip() for s in obj.get("steps") or [] if str(s).strip()]
+    dropped = [s for s in steps if any(b in s.lower() for b in _GUIDE_BAD)]
+    steps = [s for s in steps if s not in dropped][:4]
+    evidence = [str(s).strip() for s in obj.get("evidence") or [] if str(s).strip()][:4]
+    if not steps:
+        return None
+    return {"title": str(obj.get("title") or diag.get("title") or "").strip(),
+            "cause": str(obj.get("cause") or diag.get("cause") or "").strip(),
+            "evidence": evidence, "steps": steps, "dropped": dropped, "source": "ai"}
+
+
+SYMPTOM_SYSTEM = (
+    "너는 노트북 인터넷 문제 접수 담당이다. 사용자가 한 줄로 말한 증상을 보고 어떤 버튼으로 처리할지 고른다. "
+    "A = 인터넷이 안 되거나, 자주 끊기거나, 일부 사이트·프로그램만 안 됨. B = 되긴 하는데 느림(버퍼링, 다운로드가 느림, 렉). "
+    "그리고 원인을 가리는 데 먼저 볼 추가 검사를 목록에서 0~2개 고르고, 증상에 나온 사이트·서비스 이름을 sites에 적는다. "
+    "JSON 하나만 출력한다: {\"mode\": \"A\" 또는 \"B\", \"probes\": [ID...], \"sites\": [\"이름\"...], \"why\": \"한 문장\"}"
+)
+_SLOW = ("느려", "느림", "느린", "속도", "버퍼링", "렉", "랙", "끊기듯", "로딩", "다운로드가", "핑이 높", "지연")
+
+
+def symptom_fallback(text: str) -> dict:
+    """AI가 없거나 실패할 때: 낱말로 고른다"""
+    t = (text or "").replace(" ", "")
+    mode = "B" if any(w.replace(" ", "") in t for w in _SLOW) else "A"
+    return {"mode": mode, "probes": [], "sites": [], "why": "낱말로 고름 (AI 없음)", "source": "rule"}
+
+
+def read_symptom(text: str, catalog: str, ids: list[str], client: "OllamaClient | None") -> dict:
+    """한 줄 증상 → A/B, 먼저 볼 추가 검사. AI가 실패하면 낱말 규칙으로."""
+    if client is None or not hasattr(client, "chat_custom"):
+        return symptom_fallback(text)
+    schema = {"type": "object", "properties": {
+        "mode": {"type": "string", "enum": ["A", "B"]}, "probes": {"type": "array", "items": {"type": "string", "enum": ids}},
+        "sites": {"type": "array", "items": {"type": "string"}}, "why": {"type": "string"}},
+        "required": ["mode", "probes", "sites", "why"]}
+    try:
+        resp = client.chat_custom(SYMPTOM_SYSTEM, f"[증상]\n{text}\n\n[추가 검사 목록]\n{catalog}", schema)
+        obj = extract_json((resp.get("message") or {}).get("content", ""))
+    except Exception:
+        return symptom_fallback(text)
+    mode = str(obj.get("mode") or "").upper()
+    if mode not in ("A", "B"):
+        return symptom_fallback(text)
+    return {"mode": mode, "probes": [p for p in dict.fromkeys(str(x).lower() for x in obj.get("probes") or []) if p in ids][:2],
+            "sites": [str(s).strip()[:40] for s in obj.get("sites") or [] if str(s).strip()][:3],
+            "why": str(obj.get("why") or "").strip(), "source": "ai"}
 
 
 def plan_speed(facts: str, cands: list[str], client: "OllamaClient") -> dict | None:
@@ -323,7 +507,7 @@ def _stats(resp: dict) -> dict:
 
 
 def diagnose(findings: list[Finding], client: OllamaClient | None = None, retries: int = RETRIES,
-             history: list[dict] | None = None, extra: str = "") -> dict:
+             history: list[dict] | None = None, extra: str = "", cancel=None) -> dict:
     """반환: {ok, result, warnings, attempts, errors, duration_ms, raw, stats, input}
     history: 자동 모드에서 이미 시도한 처방 [{rx, status, message}] → 입력에 붙이고, 같은 처방은 결과에서 뺀다."""
     client = client or OllamaClient()
@@ -334,7 +518,10 @@ def diagnose(findings: list[Finding], client: OllamaClient | None = None, retrie
     raw = ""
     for attempt in range(1, retries + 2):
         try:
-            resp = client.chat(text)
+            resp = client.chat(text, **_kw(cancel, client.chat))
+        except Cancelled:
+            return {"ok": False, "cancelled": True, "error": "규칙 처방으로 해결되어 AI 판단을 멈춤", "errors": errors,
+                    "attempts": attempt, "duration_ms": int((time.perf_counter() - t0) * 1000), "raw": raw, "input": text}
         except LLMUnavailable as e:
             return {"ok": False, "error": str(e), "errors": errors + [str(e)], "attempts": attempt,
                     "duration_ms": int((time.perf_counter() - t0) * 1000), "raw": raw, "input": text}

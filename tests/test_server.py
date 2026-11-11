@@ -129,6 +129,7 @@ def test_pages_served(make):
     c = make()
     home = c.get("/").text
     assert "무엇이 불편하세요" in home and 'id="roam"' not in home   # D모드 링크는 뺌 (A·B 안에 들어감)
+    assert 'id="symptom-form"' in home                             # 한 줄 증상 (AI가 읽고 고름)
     assert c.get("/static/app.js").status_code == 200
     assert c.get("/api/catalog").json()["P13"]["kind"] == "report"
 
@@ -278,3 +279,112 @@ def test_auto_repair_detours_through_other_ap(make, monkeypatch):
     assert "auto_detour_start" in types and "roam_start" in types
     rep = ev[-1][1]["report"]["repair"]
     assert rep["detour"]["moved"] is False and rep["outcome"] != "detour"
+
+
+# ---------------------------------------------------------------- AI 활용 (11/11)
+class Scripted(FakeLLM):
+    """지시문(system)마다 정해 둔 답을 주는 가짜 AI: 추가 검사 고르기·이어 가기·안내 쓰기·증상 읽기"""
+    def __init__(self, probe=None, follow=None, guide=None, symptom=None, diag=None):
+        super().__init__()
+        self.probe, self.follow, self.guide, self.symptom, self.diag = probe, follow, guide, symptom, diag
+        self.kinds = []
+
+    def chat_custom(self, system, content, schema):
+        import json as _json
+        from ai import netdoc
+        table = {netdoc.PROBE_SYSTEM: ("probe", self.probe), netdoc.FOLLOWUP_SYSTEM: ("follow", self.follow),
+                 netdoc.GUIDE_SYSTEM: ("guide", self.guide), netdoc.SYMPTOM_SYSTEM: ("symptom", self.symptom)}
+        kind, ans = table.get(system, ("other", None))
+        self.kinds.append(kind)
+        if ans is None:
+            raise RuntimeError(f"답 없음: {kind}")
+        self.calls.append(content)
+        return {"message": {"content": _json.dumps(ans, ensure_ascii=False)}}
+
+    def chat(self, content, num_predict=None):
+        import json as _json
+        self.kinds.append("diagnose")
+        self.calls.append(content)
+        return {"message": {"content": _json.dumps(self.diag, ensure_ascii=False)}}
+
+
+def test_auto_ai_keeps_probing_until_it_finds_the_rule(make, monkeypatch):
+    """X07(방화벽이 DNS 포트만 막음, 시험 세트 H2와 같은 종류): AI가 처음 고른 검사(사이트별·DNS 비교)로는 '모든 DNS 실패'까지만
+    → 결과를 보고 방화벽 규칙·포트별 연결을 이어서 고름 → 53번 포트 차단 규칙이 나와 규칙이 확정 → P12 안내 (설정은 안 바꿈)"""
+    monkeypatch.setattr("prescriptions.engine.SIM_DELAY", 0)
+    llm = Scripted(probe={"hypotheses": ["DNS 서버 고장", "방화벽이 DNS를 막음"], "probes": ["sites", "dns"], "why": "주소 찾기 실패"},
+                   follow={"done": False, "probes": ["firewall", "ports"], "finding": "공용 DNS도 모두 실패"},
+                   diag={"status": "문제", "title": "x", "root_cause_check": "C06", "cause": "x", "evidence": ["C06"],
+                         "consequences": [], "fixable": True, "prescriptions": ["P02"], "explain": "x"})
+    c = make(llm)
+    r = c.post("/api/auto", json={"auto": "A", "mode": "sim", "sim": "X07"}, headers=H)
+    ev = events(c, r.json()["job_id"])
+    types = [t for t, _ in ev]
+    stages = [d["stage"] for t, d in ev if t == "auto_probe"]
+    assert stages == [1, 2] and "auto_probe_followup" in types and "auto_probe_decided" in types
+    follow = next(d for t, d in ev if t == "auto_probe_followup")
+    assert follow["probes"] == ["firewall", "ports"] and follow["finding"]
+    rep = ev[-1][1]["report"]["repair"]
+    assert rep["rounds"][-1]["plan"] == ["P12"] and rep["outcome"] == "guide"
+    assert "NetDoc X07 block DNS" in rep["guides"][0]["text"]
+    assert "diagnose" not in llm.kinds            # 사실이 나와 두 번째 AI 판단은 건너뜀
+
+
+def test_auto_ai_writes_guide_when_no_prescription(make, monkeypatch):
+    """X06(DNS 정책 NRPT, 시험 세트 H3과 같은 종류): AI가 원인을 짚었는데 처방이 없음 → AI가 안내를 씀.
+    초기화(P22)를 묻지 않고, 다른 공유기로 우회하지도 않음"""
+    monkeypatch.setattr("prescriptions.engine.SIM_DELAY", 0)
+    llm = Scripted(probe={"hypotheses": ["DNS 정책", "방화벽"], "probes": ["sites", "dns"], "why": "구글만 실패"},
+                   follow={"done": True, "probes": [], "finding": "구글만 주소 찾기 실패, 공용 DNS는 정상"},
+                   guide={"title": "DNS 정책 규칙이 구글을 막음", "cause": "NRPT가 .google.com을 없는 DNS로 보냄",
+                          "evidence": ["C08 DNS 정책 규칙(NRPT) 1개: .google.com → 10.255.255.1"],
+                          "steps": ["PowerShell(관리자)에서 Get-DnsClientNrptRule 실행", "만든 적 없는 규칙이면 지움",
+                                    "네트워크를 초기화합니다"]},
+                   diag={"status": "문제", "title": "DNS 정책 규칙", "root_cause_check": "C08", "cause": "NRPT",
+                         "evidence": ["C08"], "consequences": ["C07"], "fixable": True, "prescriptions": [],
+                         "explain": "x"})
+    c = make(llm)
+    r = c.post("/api/auto", json={"auto": "A", "mode": "sim", "sim": "X06"}, headers=H)
+    ev = events(c, r.json()["job_id"])
+    types = [t for t, _ in ev]
+    rep = ev[-1][1]["report"]["repair"]
+    assert rep["outcome"] == "ai_guide" and "confirm_request" not in types and "auto_detour_start" not in types
+    g = rep["ai_guide"]
+    assert g["title"] == "DNS 정책 규칙이 구글을 막음" and len(g["steps"]) == 2      # 초기화 단계는 걸러 냄
+    assert g["dropped"] == ["네트워크를 초기화합니다"]
+    assert llm.kinds.index("diagnose") < llm.kinds.index("guide")
+
+
+def test_auto_symptom_lets_ai_pick_mode_and_find_site_block(make, monkeypatch):
+    """한 줄 증상 '유튜브만 안 열려요'(X08: 검사 10가지는 정상): AI가 연결 복구(A)와 사이트별 연결 검사를 고름
+    → 방화벽이 유튜브 주소를 막는 규칙을 찾아 안내"""
+    monkeypatch.setattr("prescriptions.engine.SIM_DELAY", 0)
+    llm = Scripted(symptom={"mode": "A", "probes": ["sites"], "sites": ["유튜브"], "why": "한 사이트만 안 됨"},
+                   probe={"hypotheses": ["방화벽", "DNS"], "probes": ["dns"], "why": "x"},
+                   follow={"done": True, "probes": [], "finding": "x"},
+                   diag={"status": "정상", "title": "x", "root_cause_check": "", "cause": "x", "evidence": [],
+                         "consequences": [], "fixable": True, "prescriptions": [], "explain": "x"})
+    c = make(llm)
+    r = c.post("/api/auto", json={"auto": "auto", "mode": "sim", "sim": "X08", "symptom": "유튜브만 안 열려요"}, headers=H)
+    ev = events(c, r.json()["job_id"])
+    sym = next(d for t, d in ev if t == "auto_symptom")
+    assert sym["mode"] == "A" and sym["source"] == "ai" and sym["probes"] == ["sites"]
+    probes = next(d for t, d in ev if t == "auto_probe")["results"]
+    assert probes[0]["id"] == "sites" and "firewall" in [p["id"] for p in probes]
+    rep = ev[-1][1]["report"]["repair"]
+    assert rep["outcome"] == "guide" and rep["rounds"][0]["plan"] == ["P12"]
+    assert "NetDoc X08 block YouTube" in rep["guides"][0]["text"] and rep["symptom"] == "유튜브만 안 열려요"
+    # 증상이 AI 입력에 들어감
+    assert any("유튜브만 안 열려요" in x for x in llm.calls)
+
+
+def test_auto_symptom_without_ai_uses_words(make, monkeypatch):
+    monkeypatch.setattr("prescriptions.engine.SIM_DELAY", 0)
+    c = make()
+    r = c.post("/api/auto", json={"auto": "auto", "mode": "sim", "sim": "F25", "symptom": "유튜브가 자꾸 버퍼링 걸리고 느려요",
+                                  "use_llm": False}, headers=H)
+    ev = events(c, r.json()["job_id"])
+    sym = next(d for t, d in ev if t == "auto_symptom")
+    assert sym["mode"] == "B" and sym["source"] == "rule"
+    assert ev[-1][1]["report"]["speed"] is not None
+    assert c.post("/api/auto", json={"auto": "auto", "mode": "sim", "sim": "F10"}, headers=H).status_code == 400

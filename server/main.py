@@ -36,10 +36,11 @@ class ApplyIn(BaseModel):
 
 
 class AutoIn(BaseModel):
-    auto: str = "A"             # A 연결 복구, B 속도 개선, D 더 좋은 공유기로 (실험)
+    auto: str = "A"             # A 연결 복구, B 속도 개선, auto 한 줄 증상으로 AI가 고름, D 더 좋은 공유기로 (실험)
     mode: str = "live"          # live / sim
     sim: str | None = None
     use_llm: bool = True
+    symptom: str = ""           # auto: '유튜브만 안 열려요' 같은 한 줄 증상
 
 
 class AnswerIn(BaseModel):
@@ -127,7 +128,7 @@ def create_app(*, store: Store | None = None, llm: OllamaClient | None = None, r
         if body.mode == "live" and sys.platform != "win32":
             raise HTTPException(400, "실제 검사는 Windows에서만 됩니다. 개발 도구에서 시뮬레이션을 고르세요")
         try:
-            job = orch.start_auto(body.auto, body.mode, body.sim, body.use_llm)
+            job = orch.start_auto(body.auto, body.mode, body.sim, body.use_llm, symptom=body.symptom)
         except Busy as e:
             raise HTTPException(409, {"message": "이미 진행 중입니다", "job_id": str(e)})
         except ValueError as e:

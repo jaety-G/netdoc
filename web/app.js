@@ -17,6 +17,7 @@ const STEPS = {
   B: ["검사", "고장 고치기", "속도 재기", "하나씩 시도"],
   check: ["검사", "원인 찾기"],
   D: ["검사", "공유기 찾기", "옮겨 보기"],
+  auto: ["증상 읽기·검사", "원인 찾기", "고치기", "다시 확인"],
 };
 const PHASE = { backup: "백업 중", apply: "적용 중", verify: "확인 중", restore: "되돌리는 중" };
 const RX_DONE = {
@@ -107,9 +108,10 @@ function logRow(key, what, sub, st, kind) {
 function rxName(id) { return catalog[id]?.name || id; }
 
 // ---------------------------------------------------------------- 시작
-async function start(kind) {
+async function start(kind, symptom = "") {
   const mode = $("#mode").value || "live";
   const body = { mode: mode === "live" ? "live" : "sim", sim: mode === "live" ? null : mode, use_llm: $("#use-llm").checked };
+  if (symptom) body.symptom = symptom;
   S = { kind, step: 0, findings: {}, ai: [], checks: 0, report: null, final: null };
   show("session");
   $("#monitor").dataset.state = "running";
@@ -170,10 +172,41 @@ function follow(jobId) {
   on("ai", (d) => S.ai.push({ title: "AI 진단", text: `${d.result.title}: ${d.result.cause}` }));
   on("ai_fail", (d) => S.ai.push({ title: "AI 답을 받지 못함", text: d.error || "규칙 판정으로 보여 드려요" }));
 
+  // ---- 한 줄 증상: AI가 읽고 A/B를 고름
+  on("auto_symptom_start", (d) => logRow("symptom", `증상: “${d.text}”`, d.ai ? "AI가 읽고 있어요 (검사와 동시에)" : "낱말로 고르는 중 (AI 없음)", "읽는 중", "run"));
+  on("auto_symptom", (d) => {
+    const name = d.mode === "A" ? "연결 복구" : "속도 개선";
+    logRow("symptom", `증상: “${d.text}”`, `${name}로 진행해요. ${d.why || ""}`, d.source === "ai" ? "AI가 고름" : "낱말로 고름", "good");
+    S.ai.push({ title: `증상을 읽고 ${name}를 고름`, text: d.why || "", more: (d.probes || []).length ? `먼저 볼 추가 검사: ${d.probes.join(", ")}` : "" });
+    S.kind = d.mode;
+    const at = S.step;
+    steps(d.mode);
+    step(at);
+  });
+
   // ---- A 연결 복구
+  on("auto_ai_bg", (d) => logRow("ai-bg", "AI도 함께 원인을 따져 보는 중", d.why, "진행 중", "run"));
+  on("auto_ai_cancel", (d) => {
+    logRow("ai-bg", "AI도 함께 원인을 따져 보는 중", d.why, "필요 없어 멈춤", "");
+    S.ai.push({ title: "규칙 처방으로 해결되어 미리 하던 AI 판단은 멈췄어요", text: "" });
+  });
   on("auto_ai_start", (d) => {
-    step(S.kind === "B" ? 1 : 1);
-    now(d.round > 1 ? "앞 처방이 듣지 않아 AI가 원인을 다시 따져 보고 있어요" : "AI가 원인을 따져 보고 있어요 (약 40초)");
+    step(1);
+    if (d.background) logRow("ai-bg", "AI도 함께 원인을 따져 보는 중", "처방이 듣지 않아 미리 따져 둔 판단을 이어서 써요", d.waiting ? "마무리 중" : "바로 씀", "run");
+    now(d.background ? "AI가 미리 따져 둔 판단으로 이어서 고쳐요"
+      : d.round > 1 ? "앞 처방이 듣지 않아 AI가 원인을 다시 따져 보고 있어요" : (d.why || "AI가 원인을 따져 보고 있어요 (약 40초)"));
+  });
+  on("auto_probe_followup", (d) => {
+    logRow(`follow-${d.stage}`, d.done ? "AI: 원인이 가려져 추가 검사는 여기까지" : "AI가 결과를 보고 이어서 고른 검사",
+      d.done ? (d.finding || "") : `${d.names.join(", ")}. ${d.finding || ""}`, d.done ? "" : `${d.stage}단계`, "");
+    S.ai.push(d.done ? { title: "추가 검사 마침", text: d.finding || "" }
+      : { title: `${d.stage}단계 추가 검사`, text: d.finding || "", more: `이어서 볼 검사: ${d.names.join(", ")}` });
+    if (!d.done) now(`이어서 추가 검사 중: ${d.names.join(", ")}`);
+  });
+  on("auto_guide_start", () => now("AI가 직접 고치는 방법을 쓰고 있어요 (약 40초)"));
+  on("auto_guide", (d) => {
+    logRow("guide", "AI가 원인을 찾음", d.title, "안내", "good");
+    S.ai.push({ title: `AI가 찾은 원인: ${d.title}`, text: d.cause, more: (d.evidence || []).join(" / ") });
   });
   on("auto_probe_start", () => now("AI가 원인 후보를 세우고 추가 검사를 고르고 있어요 (약 40초)"));
   on("auto_probe_plan", (d) => {
@@ -183,8 +216,8 @@ function follow(jobId) {
     now(`추가 검사 중: ${d.names.join(", ")}`);
   });
   on("auto_probe", (d) => {
-    d.results.forEach((r) => logRow(`probe-${r.id}`, `추가 검사: ${r.name}`, r.text, "완료", ""));
-    S.ai.push({ title: "추가 검사 결과", text: d.results.map((r) => `${r.name}: ${r.text}`).join(" / ") });
+    d.results.forEach((r) => logRow(`probe-${r.id}`, `추가 검사: ${r.name}`, r.text, d.stage > 1 ? `${d.stage}단계` : "완료", ""));
+    S.ai.push({ title: d.stage > 1 ? `${d.stage}단계 추가 검사 결과` : "추가 검사 결과", text: d.results.map((r) => `${r.name}: ${r.text}`).join(" / ") });
     now("AI가 추가 검사 결과로 다시 판단하고 있어요 (약 40초)");
   });
   on("auto_probe_decided", (d) => {
@@ -374,7 +407,11 @@ function renderAuto(rep) {
   if (rep.roam) { renderRoam(rep.roam); return; }
   const r = rep.repair, sp = rep.speed;
   let title, sub = "", tone = "ok";
-  if (r && r.outcome === "detour") {
+  if (r && r.outcome === "ai_guide" && r.ai_guide) {
+    title = "원인을 찾았어요";
+    sub = `${r.ai_guide.title}. ${r.ai_guide.cause} 넷닥이 자동으로 고칠 수 없는 설정이라, AI가 쓴 방법대로 직접 확인해 주세요.`;
+    tone = "warn";
+  } else if (r && r.outcome === "detour") {
     title = "다른 공유기로 옮겨 다시 연결했어요";
     sub = `${r.after.title}: 이 PC로는 고칠 수 없는 문제라, 같은 와이파이의 다른 공유기로 옮겼어요. ${r.detour.summary}`;
   } else if (r && r.outcome !== "normal") {
@@ -382,6 +419,7 @@ function renderAuto(rep) {
     if (o === "resolved") { title = "고쳤어요"; sub = `${r.before.title}. ${r.before.cause}`; }
     else if (o === "reboot") { title = "PC를 다시 시작하면 끝나요"; sub = "네트워크 설정을 초기화했어요. 다시 시작해야 적용돼요."; tone = "warn"; }
     else if (r.after.fixable === false) { title = "PC에서는 고칠 수 없는 문제예요"; sub = `${r.after.title}. ${r.after.cause}`; tone = "warn"; }
+    else if (o === "guide" && r.symptom) { title = "원인을 찾았어요"; sub = `${r.after.title}. ${r.after.cause} ${r.after.explain || ""}`; tone = "warn"; }
     else if (o === "guide" && r.after.status === "주의") { title = "인터넷은 정상이에요"; sub = `참고: ${r.after.title}. ${r.after.explain || ""}`; tone = "warn"; }
     else if (o === "guide") { title = "직접 확인이 필요해요"; sub = `${r.after.title}. ${r.after.cause}`; tone = "warn"; }
     else { title = "아직 고치지 못했어요"; sub = `${r.after.title}. ${r.after.cause}`; tone = "bad"; }
@@ -389,6 +427,7 @@ function renderAuto(rep) {
   } else if (r && !sp) {
     title = "연결에 문제가 없어요";
     if (r.after.status === "주의") { sub = `참고: ${r.after.title}. ${r.after.explain || ""}`; tone = "warn"; }
+    else if (r.symptom) sub = `검사 10가지와 AI 추가 검사로는 문제를 찾지 못했어요.${r.ai_note ? ` AI 의견: ${r.ai_note.explain || r.ai_note.cause || ""}` : ""}`;
     else sub = "검사 10가지가 모두 정상이에요. 느리다면 '인터넷이 느려요'를 눌러 보세요.";
   }
   const speedEl = $("#v-speed");
@@ -427,9 +466,21 @@ function renderAuto(rep) {
   list("#b-reverted", reverted);
   list("#b-limits", limits);
   list("#b-advice", []);
-  const doc = (r?.guides || []).find((g) => g.text);
+  let doc = (r?.guides || []).find((g) => g.text);
+  if (r?.ai_guide) {
+    const g = r.ai_guide;
+    doc = { name: "직접 고치는 방법 (AI가 쓴 안내)",
+      text: [`원인: ${g.title}`, g.cause, "", "근거", ...(g.evidence || []).map((x) => `- ${x}`), "", "고치는 방법",
+        ...(g.steps || []).map((x, i) => `${i + 1}. ${x}`), "",
+        "※ AI가 검사 결과를 보고 쓴 안내예요. 학교·회사에서 일부러 만든 설정일 수 있으니 확실하지 않으면 관리자에게 물어보세요."].join("\n") };
+  }
   $("#b-doc").hidden = !doc;
-  if (doc) { $("#doc-title").textContent = doc.name; $("#doc-text").textContent = doc.text; }
+  if (doc) {
+    $("#doc-title").textContent = doc.name;
+    $("#doc-text").textContent = doc.text;
+    $("#doc-hint").textContent = r?.ai_guide ? "넷닥이 검사로 확인한 것만 근거로 썼어요. 순서대로 따라 해 주세요." : "순서대로 따라 해 주세요.";
+    $("#doc-copy").textContent = "복사";
+  }
   renderAI(r, sp);
   $("#report").hidden = false;
   $("#again").focus();
@@ -515,6 +566,12 @@ async function init() {
 
   document.querySelectorAll(".choice").forEach((b) => b.addEventListener("click", () => start(b.dataset.auto)));
   $("#check-only").addEventListener("click", () => start("check"));
+  $("#symptom-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const text = $("#symptom").value.trim();
+    if (!text) { $("#symptom").focus(); return; }
+    start("auto", text);
+  });
   $("#again").addEventListener("click", () => { show("home"); document.querySelector(".choice").focus(); });
   $("#doc-copy").addEventListener("click", async () => {
     try { await navigator.clipboard.writeText($("#doc-text").textContent); $("#doc-copy").textContent = "복사했어요"; }

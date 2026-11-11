@@ -131,6 +131,7 @@ def applicable(rx_id: str, findings: dict) -> tuple[bool, str]:
         return False, "WLAN 서비스가 꺼져 있어 재연결할 수 없음 (서비스를 먼저 켜야 함)"
     if rx_id == "P07" and st("C01") == "normal":
         return False, "와이파이 어댑터가 정상이라 켜거나 다시 시작할 필요가 없음"
-    if rx_id == "P12" and not (c08_kinds & {"firewall", "firewall_ping"} or m("C08").get("addr_block_hit")):
+    if rx_id == "P12" and not (c08_kinds & {"firewall", "firewall_ping"} or m("C08").get("addr_block_hit")
+                               or m("C08").get("port_block_hit")):
         return False, "차단하는 방화벽 규칙이 없음"
     return True, ""

@@ -234,7 +234,8 @@ DETOUR_ROOTS = ("C04", "C05", "C07")      # 공유기 응답 없음 / 공유기 
 
 def should_detour(repair: dict, findings: list) -> bool:
     """A 모드가 고치지 못했고, 원인이 PC 밖(공유기·그 너머)이고, 와이파이에는 붙어 있을 때"""
-    if not repair or repair.get("outcome") in ("resolved", "normal", "reboot"):
+    # ai_guide: AI가 PC 안의 원인(예: DNS 정책 규칙)을 짚음 → 다른 공유기로 가도 소용없음
+    if not repair or repair.get("outcome") in ("resolved", "normal", "reboot", "ai_guide"):
         return False
     c2 = next((f for f in findings if f.id == "C02"), None)
     return (repair.get("after") or {}).get("root") in DETOUR_ROOTS and bool(c2 and c2.metrics.get("connected"))

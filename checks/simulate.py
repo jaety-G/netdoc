@@ -193,6 +193,8 @@ def base_probes() -> dict:
             {"ttl": 2, "addr": "10.40.0.1", "status": "TtlExpired", "ms": 9},
             {"ttl": 3, "addr": "112.188.3.1", "status": "TtlExpired", "ms": 12},
             {"ttl": 4, "addr": config.EXTERNAL_TARGET, "status": "Success", "ms": 37}]},
+        "probe_ports": {"ports": [{"target": f"{ip}:{port}", "ip": ip, "port": port, "ok": True, "ms": 20, "error": ""}
+                                  for ip in ("1.1.1.1", "8.8.8.8") for port in (53, 443)], "ms": 60},
         "probe_mtu": {"target": config.EXTERNAL_TARGET, "largest_ok": 1472,
                       "sizes": [{"size": n, "ok": True, "status": "Success"} for n in (1472, 1452, 1400, 1300, 1200, 1000, 548)]},
     }
@@ -348,6 +350,43 @@ def _f10(s):  # 정상
 
 def _x05(s):  # 학교망: 8.8.8.8 ping만 일부 손실(6%), 웹·다운로드는 정상 (학교 실제 PC 11/9)
     s["ext_ping"] = ping(config.EXTERNAL_TARGET, lost=3, avg=38, jitter=6)
+
+
+def _x06(s):  # DNS 정책(NRPT)이 google.com만 없는 DNS로 보냄 (11/11 시험 세트 H3과 같은 종류). 처방이 없어 AI가 안내
+    s["settings"]["nrpt"] = [{"namespace": ".google.com", "servers": "10.255.255.1"}]
+    s["web"][1] = web_result(config.WEB_URLS[1], ok=False, ms=2300, status="NameResolutionFailure",
+                             error="원격 이름을 확인할 수 없습니다.", tcp_direct=False)
+    if "probes" in s:
+        for site in s["probes"]["probe_sites"]["sites"]:
+            if site["host"] == "www.google.com":
+                site.update(dns_ok=False, tcp_ok=False, ips=[], ip="", ms=None, error="dns: no such host")
+
+
+def _x07(s):  # 방화벽이 모든 프로그램의 53번 포트(DNS)를 막음 (시험 세트 H2와 같은 종류). 추가 검사로 규칙을 찾음
+    for proto in ("UDP", "TCP"):
+        s["settings"]["firewall"]["outbound_block_rules"].append({
+            "name": f"NetDoc X07 block DNS {proto}", "group": "", "profile": "Any", "program": "Any", "package": "",
+            "protocol": proto, "remote_port": "53", "remote_addr": "Any"})
+    s["dns"] = dns_results(["192.168.0.1"], ok=False, ms=2000, error="작업 시간 제한이 초과되었습니다")
+    s["dns_control"] = {"server": config.DNS_CONTROL, "ok": False, "ms": 2000, "error": "작업 시간 제한이 초과되었습니다"}
+    s["web"] = [web_result(u, ok=False, ms=2300, status="NameResolutionFailure", error="원격 이름을 확인할 수 없습니다.",
+                           tcp_direct=False) for u in config.WEB_URLS]
+    if "probes" in s:
+        for site in s["probes"]["probe_sites"]["sites"]:
+            site.update(dns_ok=False, tcp_ok=False, ips=[], ip="", ms=None, error="dns: timeout")
+        for pt in s["probes"]["probe_ports"]["ports"]:
+            if pt["port"] == 53:
+                pt.update(ok=False, ms=None, error="timeout")
+
+
+def _x08(s):  # 검사 10가지는 정상인데 유튜브만 막힘 (방화벽이 유튜브 주소만). 사용자가 '유튜브만 안 열려요'라고 말하는 경우
+    s["settings"]["firewall"]["outbound_block_rules"].append({
+        "name": "NetDoc X08 block YouTube", "group": "", "profile": "Any", "program": "Any", "package": "",
+        "protocol": "Any", "remote_port": "Any", "remote_addr": "142.250.207.0/24"})
+    if "probes" in s:
+        for site in s["probes"]["probe_sites"]["sites"]:
+            if site["host"] == "www.youtube.com":
+                site.update(tcp_ok=False, ms=None, error="tcp: no answer in 3 s")
 
 
 def _x01(s):  # 절전 해제 직후 반복 끊김 + 절전 켜짐 (Modelfile 예시 3과 같은 상황)
@@ -576,6 +615,12 @@ SCENARIOS = {
     "X03": ("와이파이 로그인 필요 (캡티브 포털)", _x03, {"root": "C07", "rx": ["P17"]}),
     "X04": ("받은 DNS 서버만 고장 (학교 사례)", _x04, {"root": "C06", "rx": ["P19", "P13"]}),
     "X05": ("외부 ping만 일부 손실 (웹은 정상, 학교 사례)", _x05, {"root": "C05", "rx": []}),
+    # 규칙만으로는 원인 미확인. AI가 NRPT를 짚고 직접 고치는 안내를 씀 (처방 없음)
+    "X06": ("DNS 정책(NRPT)이 google.com만 없는 DNS로 보냄", _x06, {"root": "C07", "rx": ["P02", "P22"]}),
+    # 규칙만으로는 'DNS 서버 응답 없음'. 추가 검사(방화벽 규칙 자세히)가 53번 포트 차단 규칙을 찾으면 규칙이 확정
+    "X07": ("방화벽이 DNS(53번 포트)만 막음", _x07, {"root": "C06", "rx": ["P02"]}),
+    # 검사 10가지는 정상. 증상('유튜브만 안 열려요')으로 AI가 사이트별 연결을 보면 방화벽 규칙이 나옴
+    "X08": ("방화벽이 유튜브 주소만 막음 (검사는 정상)", _x08, {"root": "", "rx": []}),
 }
 
 
