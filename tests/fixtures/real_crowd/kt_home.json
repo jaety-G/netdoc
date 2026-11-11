@@ -1,0 +1,153 @@
+{
+"ok": true,
+"scanned": false,
+"iface": {
+"guid": "6a3a2492-13e9-4b7d-81df-01810ab052fc",
+"desc": "Intel(R) Wi-Fi 6E AX211 160MHz",
+"state": 1
+},
+"current": {
+"ssid": "KT_GiGA_5G_7431",
+"bssid": "60:29:d5:3a:74:34",
+"profile": "KT_GiGA_5G_7431",
+"quality": 50,
+"phy": 10,
+"rx_kbps": 324000,
+"tx_kbps": 144000,
+"state": 1
+},
+"bss": [
+{
+"ssid": "",
+"bssid": "5a:86:94:69:ad:be",
+"rssi": -78,
+"quality": 43,
+"freq_khz": 5805000,
+"phy": 8,
+"type": 1
+},
+{
+"ssid": "100years_guest",
+"bssid": "5a:86:94:59:ad:be",
+"rssi": -77,
+"quality": 46,
+"freq_khz": 5805000,
+"phy": 8,
+"type": 1
+},
+{
+"ssid": "100years_office",
+"bssid": "58:86:94:59:ad:bc",
+"rssi": -64,
+"quality": 80,
+"freq_khz": 2457000,
+"phy": 7,
+"type": 1
+},
+{
+"ssid": "U+Net0B28",
+"bssid": "80:ca:4b:78:0b:2a",
+"rssi": -83,
+"quality": 31,
+"freq_khz": 2422000,
+"phy": 10,
+"type": 1
+},
+{
+"ssid": "",
+"bssid": "1e:39:29:d8:36:4f",
+"rssi": -90,
+"quality": 16,
+"freq_khz": 2412000,
+"phy": 7,
+"type": 1
+},
+{
+"ssid": "SEOUL_Secure",
+"bssid": "dc:b7:ac:df:39:01",
+"rssi": -91,
+"quality": 14,
+"freq_khz": 2412000,
+"phy": 10,
+"type": 1
+},
+{
+"ssid": "",
+"bssid": "be:a9:4f:c3:e9:e4",
+"rssi": -77,
+"quality": 46,
+"freq_khz": 5745000,
+"phy": 8,
+"type": 1
+},
+{
+"ssid": "100years_guest",
+"bssid": "5a:86:94:59:ad:bc",
+"rssi": -64,
+"quality": 80,
+"freq_khz": 2457000,
+"phy": 7,
+"type": 1
+},
+{
+"ssid": "",
+"bssid": "1a:e6:6b:01:99:cc",
+"rssi": -76,
+"quality": 50,
+"freq_khz": 5200000,
+"phy": 11,
+"type": 1
+},
+{
+"ssid": "KT_GiGA_5G_7431",
+"bssid": "60:29:d5:3a:74:34",
+"rssi": -77,
+"quality": 50,
+"freq_khz": 5180000,
+"phy": 10,
+"type": 1
+},
+{
+"ssid": "KT_WiFi_7_99C6",
+"bssid": "16:e6:6b:01:99:cc",
+"rssi": -76,
+"quality": 50,
+"freq_khz": 5200000,
+"phy": 11,
+"type": 1
+},
+{
+"ssid": "KT_WiFi_7_99C6",
+"bssid": "16:e6:6b:01:99:cb",
+"rssi": -74,
+"quality": 57,
+"freq_khz": 2437000,
+"phy": 11,
+"type": 1
+},
+{
+"ssid": "KT_WiFi_99C6",
+"bssid": "10:e6:6b:01:99:cb",
+"rssi": -74,
+"quality": 57,
+"freq_khz": 2437000,
+"phy": 11,
+"type": 1
+}
+],
+"profiles": [
+"KT_GiGA_5G_7431",
+"SK_1D0A_5G",
+"😶‍🌫️",
+"ANYANG_UNIV",
+"Public WiFi Free",
+"SK_1D0A_2.4G",
+"KT_WiFi_5G_6AD6",
+"투썸플레이스철산2층5G",
+"306호5G",
+"Gongcha_GS5G",
+"PaulBassett"
+],
+"errors": [],
+"ms": 2161
+}

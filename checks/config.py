@@ -23,6 +23,11 @@ BSS_BAND_BONUS = 10           # 5·6GHz는 같은 신호라도 빠르므로 10�
 PEER_MIN_QUALITY = 55         # 5GHz 쪽 신호가 이 이상이고
 PEER_MAX_DROP = 20            # 지금(2.4GHz)보다 20 넘게 약하지 않을 때만 후보 (5GHz는 벽에 약함)
 PEER_MAC_GAP = 16             # 공유기 주소 끝자리 차이가 이 안이면 같은 공유기로 봄
+# 채널 혼잡: 지금 채널(2.4GHz는 겹치는 ±4채널, 5·6GHz는 같은 80MHz 묶음)을 같이 쓰는 다른 공유기
+CROWD_MIN_QUALITY = 40        # 신호 40% 이상이어야 '같이 쓰는' 공유기로 셈 (약한 것은 거의 방해하지 않음)
+CROWD_BUSY = 3                # 이만큼 있으면 붐빔
+CROWD_BETTER_BY = 2           # 다른 채널이 이만큼 덜 붐비면 바꾸라고 권함
+CROWD_MIN_SEEN = 5            # 새로 스캔하지 않은 목록이 이보다 짧으면 혼잡을 판단하지 않음
 
 # --- C06 DNS ---
 DNS_NAMES = ["naver.com", "google.com", "anyang.ac.kr"]

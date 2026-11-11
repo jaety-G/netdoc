@@ -246,3 +246,44 @@ def test_c04_uses_gateway_ping_started_early():
     e = Env({"target": "10.8.0.1", "sent": 50, "received": 50, "rtts": [2] * 50})
     raw = c04.collect(e, ctx)
     assert e.calls == [("ping", "192.168.0.1")] and raw["ping"]["target"] == "192.168.0.1"
+
+
+# ---------------------------------------------------------------- 채널 혼잡 (주변 공유기 목록으로)
+def _crowd_fixture(name):
+    import json
+    from pathlib import Path
+    return json.loads((Path(__file__).parent / "fixtures" / "real_crowd" / name).read_text(encoding="utf-8"))
+
+
+def test_channel_crowd_real_school():
+    """학교 실제 PC 11/9 14:00 (5GHz 161): 같은 80MHz 묶음(149~161)을 쓰는 다른 공유기 5대 → 붐빔.
+    내 공유기가 이름만 바꿔 내보내는 AYU_Guest(44:1e:98:08:c4:fc)는 세지 않음"""
+    from checks.c02_wifi import channel_crowd, crowd_text
+    b = _crowd_fixture("school_5g.json")
+    cc = channel_crowd(b, "44:1e:98:48:c4:fc", "5GHz", 161)
+    assert cc["level"] == "busy" and cc["strong"] == 5 and "halinux5G" in cc["names"]
+    assert "AYU_Guest" not in cc["names"]
+    assert crowd_text(cc).startswith("지금 채널(5GHz 161)을 주변 공유기 5대가 같이 써요")
+
+
+def test_channel_crowd_groups_names_of_one_radio():
+    """KT 실제 PC 11/11: 16:e6:6b:01:99:cc(KT_WiFi_7_99C6)와 1a:e6:6b:01:99:cc(이름 숨김)는 한 공유기 → 1대"""
+    from checks.c02_wifi import channel_crowd, same_radio
+    assert same_radio("16:e6:6b:01:99:cc", "1a:e6:6b:01:99:cc") and same_radio("44:1e:98:48:c4:fc", "44:1e:98:08:c4:fc")
+    assert not same_radio("44:1e:98:48:c4:fc", "44:1e:98:48:b5:5c")
+    cc = channel_crowd(_crowd_fixture("kt_home.json"), "60:29:d5:3a:74:34", "5GHz", 36)
+    assert cc["strong"] == 1 and cc["level"] == "some"
+
+
+def test_channel_crowd_24ghz_overlap_and_best_channel():
+    """2.4GHz는 ±4채널이 겹침 (1·6·11만 안 겹침). 붐비면 덜 붐비는 채널을 권함"""
+    from checks.c02_wifi import channel_crowd
+    def e(mac, ch, q, ssid="x"):
+        return {"ssid": ssid, "bssid": mac, "quality": q, "freq_khz": (2407 + 5 * ch) * 1000, "type": 1}
+    bss = [e("00:00:00:00:00:01", 6, 90, "me"),
+           e("10:11:12:13:00:01", 4, 70), e("20:21:22:23:00:01", 7, 60), e("30:31:32:33:00:01", 9, 55),
+           e("40:41:42:43:00:01", 6, 45), e("50:51:52:53:00:01", 11, 30), e("60:61:62:63:00:01", 1, 20)]
+    cc = channel_crowd({"ok": True, "scanned": True, "bss": bss}, "00:00:00:00:00:01", "2.4GHz", 6)
+    assert cc["level"] == "busy" and cc["strong"] == 4 and cc["best"]["channel"] == 1 and cc["best"]["strong"] == 1   # 채널 4와만 겹침
+    # 기억해 둔 목록이 너무 짧으면 판단하지 않음 ('한산'이라고 잘못 말하지 않게)
+    assert channel_crowd({"ok": True, "scanned": False, "bss": bss[:2]}, "00:00:00:00:00:01", "2.4GHz", 6) is None

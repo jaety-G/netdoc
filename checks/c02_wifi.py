@@ -169,6 +169,90 @@ def band_peer(bss_raw: dict | None, ssid: str | None, cur_bssid: str | None, cur
     return best
 
 
+_BLOCK5 = (36, 52, 100, 116, 132, 149, 165)     # 5GHz 80MHz 묶음의 첫 채널
+
+
+def _chan_group(band: str | None, ch: int | None):
+    """같이 쓰는(겹치는) 채널끼리 같은 값. 2.4GHz는 채널 번호 자체(겹침은 따로 ±4로 봄)"""
+    if ch is None:
+        return None
+    if band == "5GHz":
+        starts = [s for s in _BLOCK5 if s <= ch]
+        return ("5", starts[-1]) if starts else ("5", ch)
+    if band == "6GHz":
+        return ("6", (ch - 1) // 16)
+    return ("2.4", ch)
+
+
+def _overlaps(band: str | None, a: int | None, b: int | None) -> bool:
+    if a is None or b is None:
+        return False
+    if band == "2.4GHz":
+        return abs(a - b) <= 4               # 20MHz 폭, 채널 간격 5MHz → 1·6·11만 서로 안 겹침
+    return _chan_group(band, a) == _chan_group(band, b)
+
+
+def same_radio(a: str, b: str) -> bool:
+    """같은 공유기 안테나가 이름(SSID)만 여러 개로 내보내는 주소인가: 같은 채널에서 여섯 바이트 중 하나만 다름.
+    실제: 학교 ANYANG_UNIV 44:1e:98:48:c4:fc / AYU_Guest 44:1e:98:08:c4:fc, KT 16:e6:6b:01:99:cc / 1a:e6:6b:01:99:cc"""
+    x, y = _mac(a or ""), _mac(b or "")
+    if not x or not y:
+        return False
+    return sum(1 for i in range(6) if x[i] != y[i]) <= 1
+
+
+def channel_crowd(bss_raw: dict | None, cur_bssid: str | None, cur_band: str | None, cur_channel: int | None) -> dict | None:
+    """지금 채널을 같이 쓰는 다른 공유기 (주변 공유기 목록에서 셈, 검사 시간 늘지 않음).
+    공유기 한 대가 이름 여러 개로 내보내는 것(KT_WiFi_7_99C6 / KT_WiFi_99C6)은 한 대로 센다.
+    붐비면 같은 대역에서 덜 붐비는 채널도 알려 준다 (내 공유기라면 관리 화면에서 바꿀 수 있음)."""
+    if not bss_raw or not bss_raw.get("ok") or cur_band not in ("2.4GHz", "5GHz", "6GHz"):
+        return None
+    if not bss_raw.get("scanned") and len(as_list(bss_raw.get("bss"))) < config.CROWD_MIN_SEEN:
+        return None                           # Windows가 기억해 둔 목록이 너무 짧으면 '한산'이라고 말할 수 없음
+    cur_bssid = str(cur_bssid or (bss_raw.get("current") or {}).get("bssid") or "").lower()
+    routers: list[dict] = []                  # 같은 공유기끼리 묶음
+    for b in sorted(as_list(bss_raw.get("bss")), key=lambda x: -int(x.get("quality") or 0)):
+        k = str(b.get("bssid") or "").lower()
+        band = band_of(b.get("freq_khz"))
+        if not k or band != cur_band or b.get("type", 1) != 1:
+            continue
+        ch = channel_of(b.get("freq_khz"))
+        if k == cur_bssid or same_router(k, cur_bssid) or (ch == cur_channel and same_radio(k, cur_bssid)):
+            if cur_channel is None:
+                cur_channel = ch
+            continue
+        r = next((x for x in routers if x["ch"] == ch and (same_router(k, x["bssid"]) or same_radio(k, x["bssid"]))), None)
+        if r is None:
+            routers.append({"bssid": k, "ssid": b.get("ssid") or "(이름 숨김)", "ch": ch, "q": int(b.get("quality") or 0)})
+    if cur_channel is None:
+        return None
+    near = [r for r in routers if _overlaps(cur_band, cur_channel, r["ch"])]
+    strong = [r for r in near if r["q"] >= config.CROWD_MIN_QUALITY]
+    level = "busy" if len(strong) >= config.CROWD_BUSY else "some" if strong else "clear"
+    out = {"band": cur_band, "channel": cur_channel, "strong": len(strong), "weak": len(near) - len(strong),
+           "names": [r["ssid"] for r in strong[:3]], "level": level, "seen": len(routers), "best": None}
+    if level == "busy":
+        cands = (1, 6, 11) if cur_band == "2.4GHz" else (36, 149) if cur_band == "5GHz" else ()
+        scored = [(sum(1 for r in routers if r["q"] >= config.CROWD_MIN_QUALITY and _overlaps(cur_band, c, r["ch"])), c)
+                  for c in cands if not _overlaps(cur_band, c, cur_channel)]
+        if scored:
+            n, c = min(scored)
+            if len(strong) - n >= config.CROWD_BETTER_BY:
+                out["best"] = {"channel": c, "strong": n}
+    return out
+
+
+def crowd_text(cc: dict | None) -> str:
+    if not cc or cc["level"] == "clear":
+        return ""
+    names = ", ".join(cc["names"])
+    t = f"지금 채널({cc['band']} {cc['channel']})을 주변 공유기 {cc['strong']}대가 같이 써요" + (f" ({names} 등)" if names else "")
+    if cc.get("best"):
+        t += (f". 내 공유기라면 관리 화면에서 채널을 {cc['best']['channel']}번으로 바꾸면 덜 붐벼요"
+              f" (그 채널은 {cc['best']['strong']}대)")
+    return t
+
+
 def analyze_bss(bss_raw: dict | None, ssid: str | None, cur_bssid: str | None, cur_quality: int | None,
                 cur_band: str | None) -> dict:
     """같은 SSID의 공유기 중 지금보다 확실히 나은 것이 있으면 better_bss로 돌려준다."""
@@ -270,6 +354,9 @@ def judge(raw: dict) -> Finding:
                      iface.get("band_norm"))
     if peer:
         m["band_peer"] = peer
+    cc = channel_crowd(raw.get("bss"), iface.get("bssid"), iface.get("band_norm"), iface.get("channel_num"))
+    if cc:
+        m["channel_crowd"] = cc
     if not iface["connected"]:
         return Finding(ID, NAME, Status.PROBLEM, f"미연결 ({iface.get('state', '상태 모름')})",
                        evidence=f"인터페이스 {iface.get('name')} 상태: {iface.get('state')}", metrics=m)
@@ -300,6 +387,10 @@ def judge(raw: dict) -> Finding:
     if better:
         ev += f", 더 좋은 공유기 {better['bssid']} (신호 {better['quality']}%, {better['band']} 채널 {better['channel']})"
         summary += f", 같은 이름의 더 좋은 공유기 있음 (신호 {better['quality']}%, {better['band']})"
+    if cc and cc["level"] != "clear":
+        ev += f". {crowd_text(cc)}"
+        if cc["level"] == "busy":
+            summary += f", 채널 붐빔 (주변 공유기 {cc['strong']}대)"
     if peer:
         ev += f". 같은 공유기의 {peer['band']} 와이파이 '{peer['ssid']}' 저장돼 있음 (신호 {peer['quality']}%)"
         summary += f", 같은 공유기의 {peer['band']} 와이파이 있음 (신호 {peer['quality']}%)"

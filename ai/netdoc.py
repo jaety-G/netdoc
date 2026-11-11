@@ -370,7 +370,8 @@ def write_guide(text: str, diag: dict, client: "OllamaClient", cancel=None) -> d
 SYMPTOM_SYSTEM = (
     "너는 노트북 인터넷 문제 접수 담당이다. 사용자가 한 줄로 말한 증상을 보고 어떤 버튼으로 처리할지 고른다. "
     "A = 인터넷이 안 되거나, 자주 끊기거나, 일부 사이트·프로그램만 안 됨. B = 되긴 하는데 느림(버퍼링, 다운로드가 느림, 렉). "
-    "그리고 원인을 가리는 데 먼저 볼 추가 검사를 목록에서 0~2개 고르고, 증상에 나온 사이트·서비스 이름을 sites에 적는다. "
+    "그리고 원인을 가리는 데 먼저 볼 추가 검사를 목록에서 0~2개 고르고(A일 때만), 증상에 나온 사이트·서비스 이름만 sites에 "
+    "적는다(없으면 빈 목록). why에는 왜 그 버튼을 골랐는지만 쓴다. "
     "JSON 하나만 출력한다: {\"mode\": \"A\" 또는 \"B\", \"probes\": [ID...], \"sites\": [\"이름\"...], \"why\": \"한 문장\"}"
 )
 _SLOW = ("느려", "느림", "느린", "속도", "버퍼링", "렉", "랙", "끊기듯", "로딩", "다운로드가", "핑이 높", "지연")
@@ -399,8 +400,13 @@ def read_symptom(text: str, catalog: str, ids: list[str], client: "OllamaClient 
     mode = str(obj.get("mode") or "").upper()
     if mode not in ("A", "B"):
         return symptom_fallback(text)
-    return {"mode": mode, "probes": [p for p in dict.fromkeys(str(x).lower() for x in obj.get("probes") or []) if p in ids][:2],
-            "sites": [str(s).strip()[:40] for s in obj.get("sites") or [] if str(s).strip()][:3],
+    # 증상에 실제로 나온 이름만 (실제 PC 11/11: '더 빠르게 못해?'에 유튜브·구글·네이버를 지어 붙였음).
+    # 추가 검사는 연결 복구(A)에서만 쓰므로 B면 비운다
+    t = text.replace(" ", "").lower()
+    sites = [str(s).strip()[:40] for s in obj.get("sites") or [] if str(s).strip() and str(s).strip().replace(" ", "").lower() in t]
+    return {"mode": mode, "probes": [] if mode == "B" else
+            [p for p in dict.fromkeys(str(x).lower() for x in obj.get("probes") or []) if p in ids][:2],
+            "sites": sites[:3],
             "why": str(obj.get("why") or "").strip(), "source": "ai"}
 
 

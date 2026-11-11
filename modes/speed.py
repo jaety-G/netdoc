@@ -26,7 +26,8 @@ MIN_GAIN = 0.12                 # 이만큼(12%) 이상 빨라져야 남긴다 (
 MIN_GAIN_MBPS = 2.0
 SETTLE_SEC = {"P24": 4, "P25": 6, "P09": 15, "P10": 15, "P08": 2}   # 적용 뒤 연결이 자리 잡는 시간
 TIME_LIMIT_SEC = 360
-AP_TRIES = 2                    # 다른 공유기는 2곳까지 실제로 붙어 재 본다 (학교 실제 PC 11/9: 신호 81%인데 8.7Mbps, 옆 공유기 66Mbps)
+AP_TRIES = 2
+NOISE_RETAKE = 0.3            # 처음 두 측정이 30% 넘게 다르면 한 번 더 잰다 (바꿀 것이 있을 때만)                    # 다른 공유기는 2곳까지 실제로 붙어 재 본다 (학교 실제 PC 11/9: 신호 81%인데 8.7Mbps, 옆 공유기 66Mbps)
 
 # 시도 후보 (규칙 순서 = 효과가 클 가능성 순)
 CANDIDATES = ["P24", "P25", "P09", "P08", "P10"]
@@ -81,6 +82,11 @@ def bottleneck(findings: dict, base: dict) -> list[dict]:
         if c2.get("band_peer"):
             why.append(f"같은 공유기의 5GHz 와이파이 '{c2['band_peer']['ssid']}' 있음")
         out.append({"where": "wifi", "fixable": True, "text": "와이파이 구간이 느려요: " + ", ".join(why)})
+    cc = c2.get("channel_crowd") or {}
+    if cc.get("level") == "busy":
+        from checks.c02_wifi import crowd_text
+        # 공유기 채널은 PC에서 못 바꿈. 같은 이름의 다른 공유기(다른 채널)로 옮기기는 아래 공유기 시도가 맡음
+        out.append({"where": "channel", "fixable": False, "text": crowd_text(cc) + "."})
     bg = base.get("background") or {}
     # 회선 속도의 5%(최소 2Mbps) 이상일 때만: 실제 PC(11/7) 300Mbps 회선에서 1.1Mbps를 병목이라고 했음
     if (bg.get("rx_mbps") or 0) + (bg.get("tx_mbps") or 0) >= max(2.0, 0.05 * (down or 0)):
@@ -232,6 +238,9 @@ def facts_text(base: dict, necks: list[dict], findings: dict) -> str:
              f"와이파이 연결 {c2.get('rx_mbps')}Mbps, 신호 {c2.get('signal')}%, {c2.get('band')}",
              f"공유기 지연 {(base.get('idle_gw') or {}).get('median_ms')}ms",
              f"다운로드 중 지연 증가 {base.get('bloat_ms')}ms"]
+    cc = c2.get("channel_crowd") or {}
+    if cc:
+        parts.append(f"지금 채널을 같이 쓰는 주변 공유기 {cc.get('strong')}대(신호 40% 이상)")
     return "[측정]\n" + ", ".join(parts) + "\n[병목]\n" + ("\n".join(n["text"] for n in necks) or "없음")
 
 
@@ -289,20 +298,31 @@ def run_speed(findings: list, *, backend, emit: Callable[[str, dict], None], pla
         noise = abs(m1["down_mbps"] - m2["down_mbps"]) / max(m1["down_mbps"], m2["down_mbps"])
     if base.get("bloat_ms") is None and m1.get("bloat_ms") is not None:
         base["bloat_ms"], base["load_ext"] = m1["bloat_ms"], m1.get("load_ext")
+    # 주변 공유기를 새로 스캔: 다른 공유기 후보와 채널 혼잡을 함께 본다 (기본 검사의 목록은 Windows가 기억해 둔 것이라
+    # 1개~137개로 들쭉날쭉함, 실제 PC 11/7~11/11)
+    scan = None
+    if hasattr(backend, "scan"):
+        try:
+            scan = backend.scan()
+        except Exception as e:  # 스캔 실패는 공유기 후보·채널 혼잡만 건너뜀
+            emit("speed_scan_fail", {"error": str(e)})
+    if scan and fs.get("C02"):
+        from checks.c02_wifi import channel_crowd
+        c2m = fs["C02"].metrics
+        cc = channel_crowd(scan, c2m.get("bssid"), c2m.get("band"), c2m.get("channel"))
+        if cc:
+            c2m["channel_crowd"] = cc
     necks = bottleneck(fs, base)
-    emit("speed_bottleneck", {"bottlenecks": necks, "noise_pct": round(noise * 100, 1)})
+    emit("speed_bottleneck", {"bottlenecks": necks, "noise_pct": round(noise * 100, 1),
+                              "crowd": (fs["C02"].metrics.get("channel_crowd") if fs.get("C02") else None)})
 
     # 다른 공유기: 신호 점수로 하나를 고르던 P24·P25 대신, 후보 공유기에 실제로 붙어 재 본다 (modes/roam.py)
     ap_items = []
-    if hasattr(backend, "scan"):
+    if scan is not None:
         from . import roam
-        try:
-            skip = {b.lower() for b in (skip_aps or set())}
-            aps = [c for c in roam.candidates(backend.scan(), AP_TRIES + len(skip))
-                   if str(c["bssid"]).lower() not in skip][:AP_TRIES]
-        except Exception as e:  # 스캔 실패는 공유기 후보만 건너뜀
-            aps = []
-            emit("speed_scan_fail", {"error": str(e)})
+        skip = {b.lower() for b in (skip_aps or set())}
+        aps = [c for c in roam.candidates(scan, AP_TRIES + len(skip))
+               if str(c["bssid"]).lower() not in skip][:AP_TRIES]
         ap_items = [{"rx": "P24", "key": f"AP-{c['bssid']}", "ap": c, "name": f"다른 공유기로: {c['kind']}",
                      "why": roam.ap_text(c), "args": {"Bssid": c["bssid"], "WifiProfile": c["profile"]}} for c in aps]
     cands = candidates(fs)
@@ -316,6 +336,25 @@ def run_speed(findings: list, *, backend, emit: Callable[[str, dict], None], pla
             order = picked + [r for r in cands if r not in picked]
             reason, source = p.get("reason") or reason, "ai"
     items = ap_items + [{"rx": r, "key": r, "name": CATALOG[r].name, "why": WHY.get(r, "")} for r in order]
+    if not items:
+        # 와이파이가 느린 곳으로 나왔는데 시도할 것이 없음 (공유기 한 대, 이미 5GHz, 절전 꺼짐): PC 설정으로는 못 고침
+        # (실제 PC 11/11: 신호 57~62% 5GHz, 같은 이름의 다른 공유기 없음 → '와이파이가 느려요'와 '이미 충분'이 함께 나왔음)
+        for nk in necks:
+            if nk["where"] == "wifi" and nk["fixable"]:
+                nk["fixable"] = False
+                sig = (fs["C02"].metrics.get("signal") if fs.get("C02") else None)
+                nk["text"] += (". 바꿔 볼 공유기·설정이 없어 PC 설정으로는 더 못 올려요"
+                               + (f". 신호가 {sig}%라 공유기에 더 가까이 가거나 사이의 벽을 줄이면 빨라질 수 있어요" if sig and sig < 70 else ""))
+    elif not metered and noise > NOISE_RETAKE and m1.get("down_mbps") and m2.get("down_mbps"):
+        # 처음 두 측정이 크게 다르면(실제 PC 11/11: 125 vs 48Mbps) 무엇을 바꿔도 '확실히 빨라짐'을 가릴 수 없음 → 한 번 더 재서
+        # 가까운 두 값으로 기준과 흔들림을 다시 잡는다
+        m3 = take("처음 측정 3")
+        vals = sorted(v for v in (m1.get("down_mbps"), m2.get("down_mbps"), m3.get("down_mbps")) if v)
+        if len(vals) == 3:
+            lo, hi = min(((vals[0], vals[1]), (vals[1], vals[2])), key=lambda p: (p[1] - p[0]) / p[1])
+            noise = (hi - lo) / hi
+            base = base | {"down_mbps": vals[1]}
+            emit("speed_bottleneck", {"bottlenecks": necks, "noise_pct": round(noise * 100, 1), "retaken": True})
     emit("speed_plan", {"order": order, "reason": reason, "source": source, "names": [i["name"] for i in items],
                         "aps": len(ap_items)})
 
@@ -419,6 +458,8 @@ def speed_summary(rep: dict) -> str:
         if b and a:
             return f"빨라졌어요: {b:g} → {a:g}Mbps ({names})"
         return f"와이파이 연결이 나아졌어요 ({names})"
+    if not rep["trials"] and any(n["where"] == "wifi" for n in rep["bottlenecks"]):
+        return "PC 설정으로 더 빠르게 할 곳은 없어요. 와이파이 신호가 속도를 막고 있어요 (아래 참고)."
     if any(not n["fixable"] for n in rep["bottlenecks"]):
         return "PC 쪽에서는 더 빠르게 할 곳을 찾지 못했어요. 느린 곳은 아래에 적었어요."
     return "이미 이 PC가 낼 수 있는 속도에 가까워요."

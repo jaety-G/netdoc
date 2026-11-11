@@ -178,6 +178,9 @@ def rule_diagnosis(findings: list[Finding]) -> dict:
         # 같은 이름의 더 센 공유기가 있으면 그쪽으로 옮기는 것이 가장 먼저 (몇 초 재연결, 설정은 안 바뀜)
         b = m("C02").get("better_bss")
         pre, near = (["P24"], f" 같은 이름의 더 센 공유기(신호 {b['quality']}%, {b['band']})도 근처에 있습니다.") if b else ([], "")
+        cc = m("C02").get("channel_crowd") or {}
+        if cc.get("level") == "busy":       # 무선 손실의 흔한 원인: 같은 채널을 쓰는 주변 공유기 (아파트·강의실)
+            near += f" 지금 채널을 주변 공유기 {cc['strong']}대가 같이 씁니다."
         ev2 = ["C02", "C04"] if b else ["C04"]
         if band == "2.4GHz":
             # 같은 공유기의 5GHz 와이파이(다른 이름)가 저장돼 있으면 그쪽으로 옮기는 게 먼저 (P09는 같은 이름 안에서만 효과)

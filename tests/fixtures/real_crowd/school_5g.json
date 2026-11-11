@@ -1,0 +1,1268 @@
+{
+"ok": true,
+"scanned": false,
+"iface": {
+"guid": "6a3a2492-13e9-4b7d-81df-01810ab052fc",
+"desc": "Intel(R) Wi-Fi 6E AX211 160MHz",
+"state": 7
+},
+"current": {
+"ssid": "ANYANG_UNIV",
+"bssid": "44:1e:98:48:c4:fc",
+"profile": "ANYANG_UNIV",
+"quality": 81,
+"phy": 8,
+"rx_kbps": 260000,
+"tx_kbps": 260000,
+"state": 7
+},
+"bss": [
+{
+"ssid": "SILAB",
+"bssid": "90:9f:33:9b:15:1c",
+"rssi": -83,
+"quality": 31,
+"freq_khz": 5240000,
+"phy": 8,
+"type": 1
+},
+{
+"ssid": "KT WiFi",
+"bssid": "00:30:0d:cf:18:60",
+"rssi": -69,
+"quality": 70,
+"freq_khz": 5280000,
+"phy": 8,
+"type": 1
+},
+{
+"ssid": "KT_Free_WiFi",
+"bssid": "0a:30:0d:cd:95:c6",
+"rssi": -80,
+"quality": 38,
+"freq_khz": 5280000,
+"phy": 8,
+"type": 1
+},
+{
+"ssid": "Public WiFi Secure",
+"bssid": "0a:30:0d:cd:95:c3",
+"rssi": -81,
+"quality": 35,
+"freq_khz": 5280000,
+"phy": 8,
+"type": 1
+},
+{
+"ssid": "Public WiFi Free",
+"bssid": "00:09:b4:77:fc:7c",
+"rssi": -80,
+"quality": 38,
+"freq_khz": 5520000,
+"phy": 8,
+"type": 1
+},
+{
+"ssid": "KT WiFi",
+"bssid": "06:09:b4:77:00:13",
+"rssi": -62,
+"quality": 81,
+"freq_khz": 2472000,
+"phy": 7,
+"type": 1
+},
+{
+"ssid": "[LG_CeilingCassette A/C]d703",
+"bssid": "ca:dd:6a:09:d7:03",
+"rssi": -68,
+"quality": 72,
+"freq_khz": 2462000,
+"phy": 7,
+"type": 1
+},
+{
+"ssid": "[LG_CeilingCassette A/C]63fd",
+"bssid": "ca:dd:6a:08:63:fd",
+"rssi": -75,
+"quality": 53,
+"freq_khz": 2462000,
+"phy": 7,
+"type": 1
+},
+{
+"ssid": "[LG_CeilingCassette A/C]d717",
+"bssid": "ca:dd:6a:09:d7:17",
+"rssi": -73,
+"quality": 60,
+"freq_khz": 2462000,
+"phy": 7,
+"type": 1
+},
+{
+"ssid": "[LG_CeilingCassette A/C]6e1d",
+"bssid": "ca:dd:6a:11:6e:1d",
+"rssi": -74,
+"quality": 57,
+"freq_khz": 2462000,
+"phy": 7,
+"type": 1
+},
+{
+"ssid": "[LG_CeilingCassette A/C]3453",
+"bssid": "ca:dd:6a:0e:34:53",
+"rssi": -65,
+"quality": 80,
+"freq_khz": 2462000,
+"phy": 7,
+"type": 1
+},
+{
+"ssid": "hanet_5G",
+"bssid": "b2:38:6c:4a:74:80",
+"rssi": -69,
+"quality": 70,
+"freq_khz": 5180000,
+"phy": 10,
+"type": 1
+},
+{
+"ssid": "KT WiFi",
+"bssid": "0e:09:b4:77:00:74",
+"rssi": -79,
+"quality": 40,
+"freq_khz": 5320000,
+"phy": 8,
+"type": 1
+},
+{
+"ssid": "KT GiGA WiFi",
+"bssid": "16:09:b4:77:00:24",
+"rssi": -78,
+"quality": 43,
+"freq_khz": 5500000,
+"phy": 8,
+"type": 1
+},
+{
+"ssid": "[LG_CeilingCassette A/C]5f99",
+"bssid": "ca:dd:6a:08:5f:99",
+"rssi": -76,
+"quality": 50,
+"freq_khz": 2462000,
+"phy": 7,
+"type": 1
+},
+{
+"ssid": "[LG_CeilingCassette A/C]32bf",
+"bssid": "ca:dd:6a:0e:32:bf",
+"rssi": -75,
+"quality": 53,
+"freq_khz": 2462000,
+"phy": 7,
+"type": 1
+},
+{
+"ssid": "[LG_CeilingCassette A/C]1783",
+"bssid": "ca:dd:6a:11:17:83",
+"rssi": -83,
+"quality": 31,
+"freq_khz": 2462000,
+"phy": 7,
+"type": 1
+},
+{
+"ssid": "[LG_CeilingCassette A/C]58b1",
+"bssid": "ca:dd:6a:0b:58:b1",
+"rssi": -76,
+"quality": 50,
+"freq_khz": 2462000,
+"phy": 7,
+"type": 1
+},
+{
+"ssid": "iptime",
+"bssid": "88:36:6c:8a:b7:84",
+"rssi": -55,
+"quality": 85,
+"freq_khz": 2422000,
+"phy": 7,
+"type": 1
+},
+{
+"ssid": "ANYANG_UNIV",
+"bssid": "44:1e:98:24:b5:5c",
+"rssi": -81,
+"quality": 35,
+"freq_khz": 5240000,
+"phy": 8,
+"type": 1
+},
+{
+"ssid": "KT WiFi ",
+"bssid": "12:09:b4:77:00:34",
+"rssi": -81,
+"quality": 35,
+"freq_khz": 5260000,
+"phy": 8,
+"type": 1
+},
+{
+"ssid": "Public WiFi Free",
+"bssid": "0a:30:0d:cf:18:62",
+"rssi": -69,
+"quality": 70,
+"freq_khz": 5280000,
+"phy": 8,
+"type": 1
+},
+{
+"ssid": "KT WiFi ",
+"bssid": "0a:30:0d:cf:18:61",
+"rssi": -68,
+"quality": 72,
+"freq_khz": 5280000,
+"phy": 8,
+"type": 1
+},
+{
+"ssid": "KT_Free_WiFi",
+"bssid": "0a:30:0d:cf:18:66",
+"rssi": -68,
+"quality": 72,
+"freq_khz": 5280000,
+"phy": 8,
+"type": 1
+},
+{
+"ssid": "Public WiFi Secure",
+"bssid": "0a:30:0d:cf:18:63",
+"rssi": -67,
+"quality": 75,
+"freq_khz": 5280000,
+"phy": 8,
+"type": 1
+},
+{
+"ssid": "Public WiFi Free",
+"bssid": "00:09:b4:77:00:4c",
+"rssi": -86,
+"quality": 24,
+"freq_khz": 5520000,
+"phy": 8,
+"type": 1
+},
+{
+"ssid": "AYU_Guest",
+"bssid": "44:1e:98:08:8f:ac",
+"rssi": -80,
+"quality": 38,
+"freq_khz": 5560000,
+"phy": 8,
+"type": 1
+},
+{
+"ssid": "ANYANG_UNIV",
+"bssid": "44:1e:98:48:b0:dc",
+"rssi": -88,
+"quality": 20,
+"freq_khz": 5580000,
+"phy": 8,
+"type": 1
+},
+{
+"ssid": "AYU_Guest",
+"bssid": "44:1e:98:08:b0:dc",
+"rssi": -89,
+"quality": 18,
+"freq_khz": 5580000,
+"phy": 8,
+"type": 1
+},
+{
+"ssid": "AYU_Guest",
+"bssid": "44:1e:98:08:b7:4c",
+"rssi": -76,
+"quality": 50,
+"freq_khz": 5640000,
+"phy": 8,
+"type": 1
+},
+{
+"ssid": "ANYANG_UNIV",
+"bssid": "c8:84:8c:1e:bd:1c",
+"rssi": -86,
+"quality": 24,
+"freq_khz": 5640000,
+"phy": 8,
+"type": 1
+},
+{
+"ssid": "AYU_Guest",
+"bssid": "c8:84:8c:5e:bd:1c",
+"rssi": -85,
+"quality": 26,
+"freq_khz": 5640000,
+"phy": 8,
+"type": 1
+},
+{
+"ssid": "ANYANG_UNIV",
+"bssid": "44:1e:98:48:8f:9c",
+"rssi": -84,
+"quality": 29,
+"freq_khz": 5660000,
+"phy": 8,
+"type": 1
+},
+{
+"ssid": "AYU_Guest",
+"bssid": "44:1e:98:08:8f:9c",
+"rssi": -87,
+"quality": 22,
+"freq_khz": 5660000,
+"phy": 8,
+"type": 1
+},
+{
+"ssid": "AYU_Guest",
+"bssid": "44:1e:98:08:c4:fc",
+"rssi": -62,
+"quality": 81,
+"freq_khz": 5805000,
+"phy": 8,
+"type": 1
+},
+{
+"ssid": "KT WiFi ",
+"bssid": "0a:09:b4:77:00:13",
+"rssi": -63,
+"quality": 81,
+"freq_khz": 2472000,
+"phy": 7,
+"type": 1
+},
+{
+"ssid": "[LG_CeilingCassette A/C]8d2d",
+"bssid": "ca:dd:6a:08:8d:2d",
+"rssi": -71,
+"quality": 65,
+"freq_khz": 2462000,
+"phy": 7,
+"type": 1
+},
+{
+"ssid": "[LG_CeilingCassette A/C]46b5",
+"bssid": "ca:dd:6a:09:46:b5",
+"rssi": -67,
+"quality": 75,
+"freq_khz": 2462000,
+"phy": 7,
+"type": 1
+},
+{
+"ssid": "[LG_CeilingCassette A/C]f545",
+"bssid": "ca:dd:6a:08:f5:45",
+"rssi": -80,
+"quality": 38,
+"freq_khz": 2462000,
+"phy": 7,
+"type": 1
+},
+{
+"ssid": "승채의 S24 Ultra",
+"bssid": "1a:f8:43:0c:77:d5",
+"rssi": -51,
+"quality": 87,
+"freq_khz": 2412000,
+"phy": 8,
+"type": 1
+},
+{
+"ssid": "hanet",
+"bssid": "b0:38:6c:2a:74:80",
+"rssi": -60,
+"quality": 82,
+"freq_khz": 2417000,
+"phy": 10,
+"type": 1
+},
+{
+"ssid": "KT GiGA WiFi",
+"bssid": "0e:09:b4:77:00:14",
+"rssi": -76,
+"quality": 50,
+"freq_khz": 5580000,
+"phy": 8,
+"type": 1
+},
+{
+"ssid": "KT_Free_WiFi",
+"bssid": "00:09:b4:77:00:14",
+"rssi": -76,
+"quality": 50,
+"freq_khz": 5580000,
+"phy": 8,
+"type": 1
+},
+{
+"ssid": "AYU_Guest",
+"bssid": "44:1e:98:08:bc:6c",
+"rssi": -81,
+"quality": 35,
+"freq_khz": 5220000,
+"phy": 8,
+"type": 1
+},
+{
+"ssid": "AYU_Guest",
+"bssid": "44:1e:98:64:b5:5c",
+"rssi": -78,
+"quality": 43,
+"freq_khz": 5240000,
+"phy": 8,
+"type": 1
+},
+{
+"ssid": "AYU_Guest",
+"bssid": "44:1e:98:08:b7:7c",
+"rssi": -80,
+"quality": 38,
+"freq_khz": 5280000,
+"phy": 8,
+"type": 1
+},
+{
+"ssid": "Public WiFi Secure",
+"bssid": "06:09:b4:77:00:4c",
+"rssi": -87,
+"quality": 22,
+"freq_khz": 5520000,
+"phy": 8,
+"type": 1
+},
+{
+"ssid": "KT WiFi ",
+"bssid": "12:09:b4:77:00:54",
+"rssi": -79,
+"quality": 40,
+"freq_khz": 5560000,
+"phy": 8,
+"type": 1
+},
+{
+"ssid": "KT WiFi",
+"bssid": "0e:09:b4:77:00:54",
+"rssi": -78,
+"quality": 43,
+"freq_khz": 5560000,
+"phy": 8,
+"type": 1
+},
+{
+"ssid": "KT_Free_WiFi",
+"bssid": "0a:09:b4:77:00:54",
+"rssi": -78,
+"quality": 43,
+"freq_khz": 5560000,
+"phy": 8,
+"type": 1
+},
+{
+"ssid": "Public WiFi Secure",
+"bssid": "06:09:b4:77:00:54",
+"rssi": -78,
+"quality": 43,
+"freq_khz": 5560000,
+"phy": 8,
+"type": 1
+},
+{
+"ssid": "Public WiFi Free",
+"bssid": "00:09:b4:77:00:54",
+"rssi": -79,
+"quality": 40,
+"freq_khz": 5560000,
+"phy": 8,
+"type": 1
+},
+{
+"ssid": "ANYANG_UNIV",
+"bssid": "44:1e:98:48:ac:dc",
+"rssi": -70,
+"quality": 67,
+"freq_khz": 5660000,
+"phy": 8,
+"type": 1
+},
+{
+"ssid": "AYU_Guest",
+"bssid": "44:1e:98:08:ac:dc",
+"rssi": -70,
+"quality": 67,
+"freq_khz": 5660000,
+"phy": 8,
+"type": 1
+},
+{
+"ssid": "AYU_Guest",
+"bssid": "44:1e:98:08:b5:8c",
+"rssi": -73,
+"quality": 60,
+"freq_khz": 5660000,
+"phy": 8,
+"type": 1
+},
+{
+"ssid": "310_5G",
+"bssid": "b0:38:6c:45:65:90",
+"rssi": -72,
+"quality": 62,
+"freq_khz": 5765000,
+"phy": 10,
+"type": 1
+},
+{
+"ssid": "AYU_Guest",
+"bssid": "44:1e:98:08:b5:5c",
+"rssi": -70,
+"quality": 67,
+"freq_khz": 5805000,
+"phy": 8,
+"type": 1
+},
+{
+"ssid": "[LG_CeilingCassette A/C]88af",
+"bssid": "ca:dd:6a:09:88:af",
+"rssi": -73,
+"quality": 60,
+"freq_khz": 2462000,
+"phy": 7,
+"type": 1
+},
+{
+"ssid": "[LG_CeilingCassette A/C]6d09",
+"bssid": "ca:dd:6a:11:6d:09",
+"rssi": -75,
+"quality": 53,
+"freq_khz": 2462000,
+"phy": 7,
+"type": 1
+},
+{
+"ssid": "[LG_CeilingCassette A/C]6ccf",
+"bssid": "ca:dd:6a:11:6c:cf",
+"rssi": -70,
+"quality": 67,
+"freq_khz": 2462000,
+"phy": 7,
+"type": 1
+},
+{
+"ssid": "[LG_CeilingCassette A/C]dee7",
+"bssid": "ca:dd:6a:0d:de:e7",
+"rssi": -76,
+"quality": 50,
+"freq_khz": 2462000,
+"phy": 7,
+"type": 1
+},
+{
+"ssid": "[LG_CeilingCassette A/C]f539",
+"bssid": "ca:dd:6a:08:f5:39",
+"rssi": -53,
+"quality": 86,
+"freq_khz": 2462000,
+"phy": 7,
+"type": 1
+},
+{
+"ssid": "[LG_CeilingCassette A/C]65fd",
+"bssid": "ca:dd:6a:0b:65:fd",
+"rssi": -79,
+"quality": 40,
+"freq_khz": 2462000,
+"phy": 7,
+"type": 1
+},
+{
+"ssid": "AYU_Guest",
+"bssid": "44:1e:98:08:9b:78",
+"rssi": -68,
+"quality": 72,
+"freq_khz": 2437000,
+"phy": 7,
+"type": 1
+},
+{
+"ssid": "AYU_Guest",
+"bssid": "44:1e:98:08:b7:48",
+"rssi": -56,
+"quality": 85,
+"freq_khz": 2437000,
+"phy": 7,
+"type": 1
+},
+{
+"ssid": "AYU_Guest",
+"bssid": "44:1e:98:08:ac:d8",
+"rssi": -66,
+"quality": 78,
+"freq_khz": 2437000,
+"phy": 7,
+"type": 1
+},
+{
+"ssid": "ANYANG_UNIV",
+"bssid": "44:1e:98:48:b5:88",
+"rssi": -71,
+"quality": 65,
+"freq_khz": 2412000,
+"phy": 7,
+"type": 1
+},
+{
+"ssid": "AYU_Guest",
+"bssid": "44:1e:98:08:b5:88",
+"rssi": -70,
+"quality": 67,
+"freq_khz": 2412000,
+"phy": 7,
+"type": 1
+},
+{
+"ssid": "AYU_Guest",
+"bssid": "44:1e:98:08:9b:7c",
+"rssi": -76,
+"quality": 50,
+"freq_khz": 5180000,
+"phy": 8,
+"type": 1
+},
+{
+"ssid": "ANYANG_UNIV",
+"bssid": "44:1e:98:48:9b:7c",
+"rssi": -78,
+"quality": 43,
+"freq_khz": 5180000,
+"phy": 8,
+"type": 1
+},
+{
+"ssid": "AYU_Guest",
+"bssid": "44:1e:98:08:aa:cc",
+"rssi": -77,
+"quality": 46,
+"freq_khz": 5220000,
+"phy": 8,
+"type": 1
+},
+{
+"ssid": "ANYANG_UNIV",
+"bssid": "44:1e:98:48:bc:6c",
+"rssi": -82,
+"quality": 33,
+"freq_khz": 5220000,
+"phy": 8,
+"type": 1
+},
+{
+"ssid": "ANYANG_UNIV",
+"bssid": "44:1e:98:48:aa:cc",
+"rssi": -78,
+"quality": 43,
+"freq_khz": 5220000,
+"phy": 8,
+"type": 1
+},
+{
+"ssid": "Public WiFi Secure",
+"bssid": "06:09:b4:77:00:24",
+"rssi": -82,
+"quality": 33,
+"freq_khz": 5500000,
+"phy": 8,
+"type": 1
+},
+{
+"ssid": "Public WiFi Free",
+"bssid": "00:09:b4:77:00:24",
+"rssi": -83,
+"quality": 31,
+"freq_khz": 5500000,
+"phy": 8,
+"type": 1
+},
+{
+"ssid": "KT WiFi ",
+"bssid": "12:09:b4:77:fc:7c",
+"rssi": -84,
+"quality": 29,
+"freq_khz": 5520000,
+"phy": 8,
+"type": 1
+},
+{
+"ssid": "KT GiGA WiFi ",
+"bssid": "1a:09:b4:77:00:54",
+"rssi": -79,
+"quality": 40,
+"freq_khz": 5560000,
+"phy": 8,
+"type": 1
+},
+{
+"ssid": "ANYANG_UNIV",
+"bssid": "44:1e:98:48:8f:ac",
+"rssi": -79,
+"quality": 40,
+"freq_khz": 5560000,
+"phy": 8,
+"type": 1
+},
+{
+"ssid": "ANYANG_UNIV",
+"bssid": "44:1e:98:48:b4:1c",
+"rssi": -80,
+"quality": 38,
+"freq_khz": 5765000,
+"phy": 8,
+"type": 1
+},
+{
+"ssid": "AYU_Guest",
+"bssid": "44:1e:98:08:b4:1c",
+"rssi": -80,
+"quality": 38,
+"freq_khz": 5765000,
+"phy": 8,
+"type": 1
+},
+{
+"ssid": "ANYANG_UNIV",
+"bssid": "44:1e:98:48:b5:5c",
+"rssi": -68,
+"quality": 72,
+"freq_khz": 5805000,
+"phy": 8,
+"type": 1
+},
+{
+"ssid": "ANYANG_UNIV",
+"bssid": "44:1e:98:48:c4:fc",
+"rssi": -63,
+"quality": 81,
+"freq_khz": 5805000,
+"phy": 8,
+"type": 1
+},
+{
+"ssid": "KT WiFi",
+"bssid": "06:09:b4:77:00:14",
+"rssi": -76,
+"quality": 50,
+"freq_khz": 5580000,
+"phy": 8,
+"type": 1
+},
+{
+"ssid": "[LG_CeilingCassette A/C]7fcf",
+"bssid": "ca:dd:6a:08:7f:cf",
+"rssi": -70,
+"quality": 67,
+"freq_khz": 2462000,
+"phy": 7,
+"type": 1
+},
+{
+"ssid": "[LG_CeilingCassette A/C]6d31",
+"bssid": "ca:dd:6a:11:6d:31",
+"rssi": -67,
+"quality": 75,
+"freq_khz": 2462000,
+"phy": 7,
+"type": 1
+},
+{
+"ssid": "[LG_CeilingCassette A/C]d6fd",
+"bssid": "ca:dd:6a:11:d6:fd",
+"rssi": -63,
+"quality": 81,
+"freq_khz": 2462000,
+"phy": 7,
+"type": 1
+},
+{
+"ssid": "SILAB2.4",
+"bssid": "90:9f:33:9b:15:1e",
+"rssi": -60,
+"quality": 82,
+"freq_khz": 2417000,
+"phy": 7,
+"type": 1
+},
+{
+"ssid": "KT WiFi ",
+"bssid": "0a:09:b4:77:00:14",
+"rssi": -75,
+"quality": 53,
+"freq_khz": 5580000,
+"phy": 8,
+"type": 1
+},
+{
+"ssid": "AYU_Guest",
+"bssid": "44:1e:98:48:ac:b8",
+"rssi": -60,
+"quality": 82,
+"freq_khz": 2412000,
+"phy": 7,
+"type": 1
+},
+{
+"ssid": "ANYANG_UNIV",
+"bssid": "44:1e:98:48:b5:58",
+"rssi": -64,
+"quality": 80,
+"freq_khz": 2437000,
+"phy": 7,
+"type": 1
+},
+{
+"ssid": "ANYANG_UNIV",
+"bssid": "c8:84:8c:1e:bd:18",
+"rssi": -73,
+"quality": 60,
+"freq_khz": 2437000,
+"phy": 7,
+"type": 1
+},
+{
+"ssid": "AYU_Guest",
+"bssid": "44:1e:98:08:a8:6c",
+"rssi": -80,
+"quality": 38,
+"freq_khz": 5580000,
+"phy": 8,
+"type": 1
+},
+{
+"ssid": "KT GiGA WiFi ",
+"bssid": "12:09:b4:77:00:14",
+"rssi": -76,
+"quality": 50,
+"freq_khz": 5580000,
+"phy": 8,
+"type": 1
+},
+{
+"ssid": "AYU_Guest",
+"bssid": "44:1e:98:08:ac:8c",
+"rssi": -79,
+"quality": 40,
+"freq_khz": 5300000,
+"phy": 8,
+"type": 1
+},
+{
+"ssid": "ANYANG_UNIV",
+"bssid": "44:1e:98:48:ac:8c",
+"rssi": -79,
+"quality": 40,
+"freq_khz": 5300000,
+"phy": 8,
+"type": 1
+},
+{
+"ssid": "AYU_Guest",
+"bssid": "44:1e:98:08:ab:ec",
+"rssi": -80,
+"quality": 38,
+"freq_khz": 5260000,
+"phy": 8,
+"type": 1
+},
+{
+"ssid": "Public WiFi Secure",
+"bssid": "06:30:0d:cf:18:53",
+"rssi": -65,
+"quality": 80,
+"freq_khz": 2412000,
+"phy": 7,
+"type": 1
+},
+{
+"ssid": "310",
+"bssid": "b0:38:6c:45:65:92",
+"rssi": -63,
+"quality": 81,
+"freq_khz": 2412000,
+"phy": 7,
+"type": 1
+},
+{
+"ssid": "ANYANG_UNIV",
+"bssid": "44:1e:98:08:ac:b8",
+"rssi": -59,
+"quality": 83,
+"freq_khz": 2412000,
+"phy": 7,
+"type": 1
+},
+{
+"ssid": "ANYANG_UNIV",
+"bssid": "44:1e:98:48:ab:e8",
+"rssi": -64,
+"quality": 80,
+"freq_khz": 2412000,
+"phy": 7,
+"type": 1
+},
+{
+"ssid": "AYU_Guest",
+"bssid": "44:1e:98:08:ab:e8",
+"rssi": -64,
+"quality": 80,
+"freq_khz": 2412000,
+"phy": 7,
+"type": 1
+},
+{
+"ssid": "AYU_Guest",
+"bssid": "44:1e:98:64:b6:8c",
+"rssi": -61,
+"quality": 82,
+"freq_khz": 5200000,
+"phy": 8,
+"type": 1
+},
+{
+"ssid": "ANYANG_UNIV",
+"bssid": "44:1e:98:24:b6:8c",
+"rssi": -61,
+"quality": 82,
+"freq_khz": 5200000,
+"phy": 8,
+"type": 1
+},
+{
+"ssid": "ANYANG_UNIV",
+"bssid": "44:1e:98:48:ab:ec",
+"rssi": -80,
+"quality": 38,
+"freq_khz": 5260000,
+"phy": 8,
+"type": 1
+},
+{
+"ssid": "ANYANG_UNIV",
+"bssid": "44:1e:98:48:b7:7c",
+"rssi": -76,
+"quality": 50,
+"freq_khz": 5280000,
+"phy": 8,
+"type": 1
+},
+{
+"ssid": "AYU_Guest",
+"bssid": "44:1e:98:48:ac:bc",
+"rssi": -72,
+"quality": 62,
+"freq_khz": 5300000,
+"phy": 8,
+"type": 1
+},
+{
+"ssid": "ANYANG_UNIV",
+"bssid": "44:1e:98:08:ac:bc",
+"rssi": -73,
+"quality": 60,
+"freq_khz": 5300000,
+"phy": 8,
+"type": 1
+},
+{
+"ssid": "KT WiFi ",
+"bssid": "12:09:b4:77:00:74",
+"rssi": -80,
+"quality": 38,
+"freq_khz": 5320000,
+"phy": 8,
+"type": 1
+},
+{
+"ssid": "KT GiGA WiFi",
+"bssid": "16:09:b4:77:fc:7c",
+"rssi": -79,
+"quality": 40,
+"freq_khz": 5520000,
+"phy": 8,
+"type": 1
+},
+{
+"ssid": "ANYANG_UNIV",
+"bssid": "44:1e:98:48:ac:ac",
+"rssi": -84,
+"quality": 29,
+"freq_khz": 5540000,
+"phy": 8,
+"type": 1
+},
+{
+"ssid": "AYU_Guest",
+"bssid": "44:1e:98:08:ac:ac",
+"rssi": -84,
+"quality": 29,
+"freq_khz": 5540000,
+"phy": 8,
+"type": 1
+},
+{
+"ssid": "KT GiGA WiFi",
+"bssid": "16:09:b4:77:00:54",
+"rssi": -79,
+"quality": 40,
+"freq_khz": 5560000,
+"phy": 8,
+"type": 1
+},
+{
+"ssid": "ANYANG_UNIV",
+"bssid": "44:1e:98:48:a8:6c",
+"rssi": -81,
+"quality": 35,
+"freq_khz": 5580000,
+"phy": 8,
+"type": 1
+},
+{
+"ssid": "ANYANG_UNIV",
+"bssid": "44:1e:98:48:b7:4c",
+"rssi": -76,
+"quality": 50,
+"freq_khz": 5640000,
+"phy": 8,
+"type": 1
+},
+{
+"ssid": "ANYANG_UNIV",
+"bssid": "44:1e:98:48:b5:8c",
+"rssi": -76,
+"quality": 50,
+"freq_khz": 5660000,
+"phy": 8,
+"type": 1
+},
+{
+"ssid": "iptime5G",
+"bssid": "88:36:6c:8a:b7:86",
+"rssi": -65,
+"quality": 80,
+"freq_khz": 5745000,
+"phy": 8,
+"type": 1
+},
+{
+"ssid": "halinux5G",
+"bssid": "5a:86:94:ce:76:e8",
+"rssi": -63,
+"quality": 81,
+"freq_khz": 5745000,
+"phy": 10,
+"type": 1
+},
+{
+"ssid": "Galaxy S23+ 8A66",
+"bssid": "7e:5e:f7:4f:42:19",
+"rssi": -85,
+"quality": 26,
+"freq_khz": 5745000,
+"phy": 8,
+"type": 1
+},
+{
+"ssid": "netLab-sangu",
+"bssid": "8c:90:2d:ce:70:36",
+"rssi": -78,
+"quality": 43,
+"freq_khz": 5785000,
+"phy": 10,
+"type": 1
+},
+{
+"ssid": "[LG_CeilingCassette A/C]6cad",
+"bssid": "ca:dd:6a:11:6c:ad",
+"rssi": -80,
+"quality": 38,
+"freq_khz": 2462000,
+"phy": 7,
+"type": 1
+},
+{
+"ssid": "[LG_CeilingCassette A/C]2739",
+"bssid": "ca:dd:6a:09:27:39",
+"rssi": -46,
+"quality": 90,
+"freq_khz": 2462000,
+"phy": 7,
+"type": 1
+},
+{
+"ssid": "[LG_CeilingCassette A/C]2f73",
+"bssid": "ca:dd:6a:0e:2f:73",
+"rssi": -80,
+"quality": 38,
+"freq_khz": 2462000,
+"phy": 7,
+"type": 1
+},
+{
+"ssid": "[LG_CeilingCassette A/C]d687",
+"bssid": "ca:dd:6a:11:d6:87",
+"rssi": -60,
+"quality": 82,
+"freq_khz": 2462000,
+"phy": 7,
+"type": 1
+},
+{
+"ssid": "[LG_CeilingCassette A/C]6de3",
+"bssid": "ca:dd:6a:11:6d:e3",
+"rssi": -67,
+"quality": 75,
+"freq_khz": 2462000,
+"phy": 7,
+"type": 1
+},
+{
+"ssid": "[LG_CeilingCassette A/C]f649",
+"bssid": "ca:dd:6a:08:f6:49",
+"rssi": -74,
+"quality": 57,
+"freq_khz": 2462000,
+"phy": 7,
+"type": 1
+},
+{
+"ssid": "[LG_CeilingCassette A/C]e1ff",
+"bssid": "ca:dd:6a:11:e1:ff",
+"rssi": -61,
+"quality": 82,
+"freq_khz": 2462000,
+"phy": 7,
+"type": 1
+},
+{
+"ssid": "[LG_CeilingCassette A/C]e203",
+"bssid": "ca:dd:6a:11:e2:03",
+"rssi": -66,
+"quality": 78,
+"freq_khz": 2462000,
+"phy": 7,
+"type": 1
+},
+{
+"ssid": "[LG_CeilingCassette A/C]6749",
+"bssid": "ca:dd:6a:12:67:49",
+"rssi": -65,
+"quality": 80,
+"freq_khz": 2462000,
+"phy": 7,
+"type": 1
+},
+{
+"ssid": "[LG_CeilingCassette A/C]888d",
+"bssid": "ca:dd:6a:09:88:8d",
+"rssi": -44,
+"quality": 91,
+"freq_khz": 2462000,
+"phy": 7,
+"type": 1
+},
+{
+"ssid": "[LG_CeilingCassette A/C]f65f",
+"bssid": "ca:dd:6a:08:f6:5f",
+"rssi": -67,
+"quality": 75,
+"freq_khz": 2462000,
+"phy": 7,
+"type": 1
+},
+{
+"ssid": "halinux24G",
+"bssid": "58:86:94:9e:76:e8",
+"rssi": -59,
+"quality": 83,
+"freq_khz": 2457000,
+"phy": 10,
+"type": 1
+},
+{
+"ssid": "ANYANG_UNIV",
+"bssid": "44:1e:98:24:b6:88",
+"rssi": -44,
+"quality": 91,
+"freq_khz": 2437000,
+"phy": 7,
+"type": 1
+},
+{
+"ssid": "ANYANG_UNIV",
+"bssid": "44:1e:98:48:b7:48",
+"rssi": -58,
+"quality": 83,
+"freq_khz": 2437000,
+"phy": 7,
+"type": 1
+},
+{
+"ssid": "AYU_Guest",
+"bssid": "44:1e:98:64:b6:88",
+"rssi": -44,
+"quality": 91,
+"freq_khz": 2437000,
+"phy": 7,
+"type": 1
+},
+{
+"ssid": "ANYANG_UNIV",
+"bssid": "44:1e:98:48:ac:d8",
+"rssi": -69,
+"quality": 70,
+"freq_khz": 2437000,
+"phy": 7,
+"type": 1
+},
+{
+"ssid": "ANYANG_UNIV",
+"bssid": "44:1e:98:48:c4:f8",
+"rssi": -59,
+"quality": 83,
+"freq_khz": 2412000,
+"phy": 7,
+"type": 1
+},
+{
+"ssid": "AYU_Guest",
+"bssid": "44:1e:98:08:c4:f8",
+"rssi": -58,
+"quality": 83,
+"freq_khz": 2412000,
+"phy": 7,
+"type": 1
+}
+],
+"profiles": [
+"SK_1D0A_5G",
+"ANYANG_UNIV",
+"😶‍🌫️",
+"Public WiFi Free",
+"SK_1D0A_2.4G",
+"KT_WiFi_5G_6AD6",
+"투썸플레이스철산2층5G",
+"306호5G",
+"Gongcha_GS5G",
+"PaulBassett"
+],
+"errors": [],
+"ms": 663
+}

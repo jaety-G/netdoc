@@ -789,3 +789,60 @@ def test_probes_continue_from_earlier_stage():
     assert [r["id"] for r in second] == ["dns"]
     d = rule_diagnosis(run.findings)
     assert d["title"] == "방화벽이 일부 사이트 주소를 막음" and d["status"] == "주의" and "www.youtube.com" in d["cause"]
+
+
+def test_speed_with_nothing_to_try_says_wifi_signal_not_already_fast():
+    """실제 PC 11/11: 공유기 한 대, 5GHz 신호 57~62%. 시도할 것이 없는데 '와이파이가 느려요(고칠 수 있음)'와
+    '이미 충분히 빨라요'가 함께 나왔음 → PC 설정으로는 못 고친다고, 공유기 가까이 가라고"""
+    class NoOtherAp(SimSpeedBackend):
+        def scan(self):
+            return {"ok": True, "bss": [], "current": {}}
+    fs = {f.id: f for f in run_all(sim="F10", save=False).findings}
+    fs["C02"].metrics["signal"] = 60
+    fs["C10"].metrics["mimo"] = "No SMPS"           # MIMO 절전도 이미 꺼짐 → 시도할 것 없음
+    rep = run_speed(list(fs.values()), backend=NoOtherAp("F10"), emit=lambda k, v: None)
+    wifi = next(n for n in rep["bottlenecks"] if n["where"] == "wifi")
+    assert rep["trials"] == [] and not wifi["fixable"] and "가까이" in wifi["text"]
+    assert rep["summary"].startswith("PC 설정으로 더 빠르게 할 곳은 없어요")
+
+
+def test_speed_measures_again_when_first_two_disagree():
+    """처음 두 측정이 30% 넘게 다르면(실제 PC 11/11: 125 vs 48Mbps) 한 번 더 재서 가까운 두 값으로 흔들림을 잡음"""
+    fs = run_all(sim="F25", save=False).findings
+    ev = []
+    rep = run_speed(fs, backend=SimSpeedBackend("F25", noise=0.4), emit=lambda k, v: ev.append((k, v)))
+    labels = [m["label"] for m in rep["measurements"]]
+    assert "처음 측정 3" in labels and rep["noise_pct"] < 30
+    assert any(k == "speed_bottleneck" and v.get("retaken") for k, v in ev)
+
+
+def test_symptom_keeps_only_named_sites_and_no_probes_for_slow():
+    import json as _json
+    from ai.netdoc import read_symptom
+
+    class C:
+        def chat_custom(self, system, content, schema):
+            return {"message": {"content": _json.dumps({"mode": "B", "probes": ["sites"], "sites": ["유튜브", "구글"],
+                                                        "why": "느리다고 함"}, ensure_ascii=False)}}
+    s = read_symptom("문제없긴한데 더 빠르게 못해?", "sites: x", ["sites"], C())
+    assert s["mode"] == "B" and s["probes"] == [] and s["sites"] == []
+    s = read_symptom("유튜브가 느려요", "sites: x", ["sites"], C())
+    assert s["sites"] == ["유튜브"]
+
+
+def test_speed_reports_busy_channel_from_fresh_scan():
+    """B: 새로 스캔한 주변 공유기로 채널 혼잡을 봄 → 느린 곳에 '같은 채널 n대' (공유기 채널은 PC에서 못 바꿈)"""
+    import json
+    from pathlib import Path
+    crowd = json.loads((Path(__file__).parent / "fixtures" / "real_crowd" / "school_5g.json").read_text(encoding="utf-8"))
+
+    class Crowded(SimSpeedBackend):
+        def scan(self):
+            return dict(crowd, scanned=True)
+    fs = {f.id: f for f in run_all(sim="F10", save=False).findings}
+    fs["C02"].metrics.update(bssid="44:1e:98:48:c4:fc", band="5GHz", channel=161)
+    ev = []
+    rep = run_speed(list(fs.values()), backend=Crowded("F10"), emit=lambda k, v: ev.append((k, v)))
+    ch = [n for n in rep["bottlenecks"] if n["where"] == "channel"]
+    assert ch and not ch[0]["fixable"] and "5대" in ch[0]["text"]
+    assert next(v for k, v in ev if k == "speed_bottleneck")["crowd"]["level"] == "busy"
