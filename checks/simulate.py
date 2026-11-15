@@ -180,6 +180,9 @@ def base_state() -> dict:
     }
 
 
+SCHOOL_URLS = ["https://www.anyang.ac.kr/", "https://portal.anyang.ac.kr/", "https://sims.anyang.ac.kr/"]
+
+
 def base_probes() -> dict:
     """AI 정밀 진단 추가 검사의 정상 원자료 (modes/probe.py가 부르는 명령별)"""
     ips = {"www.youtube.com": "142.250.207.14", "www.google.com": "142.250.196.100", "www.naver.com": "223.130.200.236",
@@ -195,6 +198,9 @@ def base_probes() -> dict:
             {"ttl": 4, "addr": config.EXTERNAL_TARGET, "status": "Success", "ms": 37}]},
         "probe_ports": {"ports": [{"target": f"{ip}:{port}", "ip": ip, "port": port, "ok": True, "ms": 20, "error": ""}
                                   for ip in ("1.1.1.1", "8.8.8.8") for port in (53, 443)], "ms": 60},
+        # 안양대 모드: 학교 사이트 열기(web)와 주소 찾기를 따로 흉내 냄
+        "school_web": {u: web_result(u, ms=260 + 40 * i) for i, u in enumerate(SCHOOL_URLS)},
+        "dns_fail": {},           # {DNS 서버: [못 찾는 이름]}
         "probe_mtu": {"target": config.EXTERNAL_TARGET, "largest_ok": 1472,
                       "sizes": [{"size": n, "ok": True, "status": "Success"} for n in (1472, 1452, 1400, 1300, 1200, 1000, 548)]},
     }
@@ -209,8 +215,14 @@ def probe_runner(name: str):
 
     def run(cmd: str, **args) -> dict:
         if cmd == "dns":
-            return {"results": [{"name": n, "server": sv, "ok": True, "ms": 20 + 5 * i, "answers": ["1.2.3.4"], "error": ""}
+            bad = s["probes"].get("dns_fail") or {}
+            return {"results": [{"name": n, "server": sv, "ok": n not in bad.get(sv, []), "ms": 20 + 5 * i,
+                                 "answers": [] if n in bad.get(sv, []) else ["1.2.3.4"],
+                                 "error": "이름 없음" if n in bad.get(sv, []) else ""}
                                 for i, sv in enumerate(args.get("Servers") or []) for n in args.get("Names") or []]}
+        if cmd == "web":
+            urls = args.get("Urls") or []
+            return {"results": [copy.deepcopy(s["probes"]["school_web"].get(u) or web_result(u)) for u in urls]}
         return copy.deepcopy(s["probes"][cmd])
     return run
 
@@ -387,6 +399,27 @@ def _x08(s):  # 검사 10가지는 정상인데 유튜브만 막힘 (방화벽�
         for site in s["probes"]["probe_sites"]["sites"]:
             if site["host"] == "www.youtube.com":
                 site.update(tcp_ok=False, ms=None, error="tcp: no answer in 3 s")
+
+
+def _school_down(s):  # 안양대 서버 장애: 바깥은 되는데 학교 사이트가 모두 시간 초과
+    if "probes" in s:
+        for u in SCHOOL_URLS:
+            s["probes"]["school_web"][u] = web_result(u, ok=False, ms=6000, status="Timeout", error="작업 시간 초과",
+                                                      tcp_direct=False)
+
+
+def _school_dns(s):  # 받은 DNS가 안양대 주소만 못 찾음 (공용 DNS로는 찾아짐) → P19로 고침
+    if "probes" in s:
+        for u in SCHOOL_URLS:
+            s["probes"]["school_web"][u] = web_result(u, ok=False, ms=40, status="NameResolutionFailure",
+                                                      error="원격 이름을 확인할 수 없습니다.", tcp_direct=False)
+        s["probes"]["dns_fail"] = {"192.168.0.1": [u.split("//")[1].strip("/") for u in SCHOOL_URLS]}
+
+
+def _school_partial(s):  # 포털만 장애 (홈페이지·학사 시스템은 열림)
+    if "probes" in s:
+        u = SCHOOL_URLS[1]
+        s["probes"]["school_web"][u] = web_result(u, ok=True, code=503, ms=900)
 
 
 def _x01(s):  # 절전 해제 직후 반복 끊김 + 절전 켜짐 (Modelfile 예시 3과 같은 상황)
@@ -621,13 +654,17 @@ SCENARIOS = {
     "X07": ("방화벽이 DNS(53번 포트)만 막음", _x07, {"root": "C06", "rx": ["P02"]}),
     # 검사 10가지는 정상. 증상('유튜브만 안 열려요')으로 AI가 사이트별 연결을 보면 방화벽 규칙이 나옴
     "X08": ("방화벽이 유튜브 주소만 막음 (검사는 정상)", _x08, {"root": "", "rx": []}),
+    # 안양대 모드 (검사 10가지는 정상, 학교 사이트 비교에서만 드러남)
+    "S01": ("안양대 서버 장애 (바깥은 정상)", _school_down, {"root": "", "rx": []}),
+    "S02": ("받은 DNS가 안양대 주소만 못 찾음", _school_dns, {"root": "", "rx": []}),
+    "S03": ("안양대 포털만 장애", _school_partial, {"root": "", "rx": []}),
 }
 
 
 # 시뮬레이션에서 '실제로 고치는' 처방 (처방 엔진 개발용). F06(안내), F09(신고서), F10은 설정으로 못 고침
 FIX = {"F01": "P01", "F02": "P04", "F03": "P05", "F04": "P11", "F05": "P07", "F07": "P09", "F08": "P08",
        "X01": "P08", "X02": "P03", "F11": "P14", "F12": "P15", "F13": "P15", "F14": "P16", "F15": "P07", "F16": "P18",
-       "F18": "P05", "F19": "P20", "F20": "P21", "F21": "P06", "F22": "P23", "F23": "P05", "F24": "P01", "F25": "P24", "F26": "P25", "X04": "P19"}
+       "F18": "P05", "F19": "P20", "F20": "P21", "F21": "P06", "F22": "P23", "F23": "P05", "F24": "P01", "F25": "P24", "F26": "P25", "X04": "P19", "S02": "P19"}
 
 
 def scenario(name: str) -> tuple[dict, dict]:

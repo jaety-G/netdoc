@@ -388,3 +388,36 @@ def test_auto_symptom_without_ai_uses_words(make, monkeypatch):
     assert sym["mode"] == "B" and sym["source"] == "rule"
     assert ev[-1][1]["report"]["speed"] is not None
     assert c.post("/api/auto", json={"auto": "auto", "mode": "sim", "sim": "F10"}, headers=H).status_code == 400
+
+
+def test_school_mode_server_down_with_ai_advice(make, monkeypatch):
+    """안양대 모드 S01(학교 서버 장애): 비교 → 학교 쪽 문제 → AI가 할 일을 씀. 설정은 바꾸지 않음"""
+    monkeypatch.setattr("prescriptions.engine.SIM_DELAY", 0)
+    llm = Scripted(guide={"title": "안양대 서버 응답 없음", "cause": "학교 사이트만 시간 초과",
+                          "evidence": ["안양대 사이트 비교: 3곳 모두 응답 없음, 바깥 정상"],
+                          "steps": ["휴대폰 데이터로 포털을 열어 보세요", "학교 공지를 확인하세요"]})
+    c = make(llm)
+    r = c.post("/api/auto", json={"auto": "S", "mode": "sim", "sim": "S01"}, headers=H)
+    ev = events(c, r.json()["job_id"])
+    types = [t for t, _ in ev]
+    assert "school_compare" in types and "auto_guide" in types and "rx" not in types
+    s = ev[-1][1]["report"]["school"]
+    assert s["after"]["kind"] == "school_down" and s["fix"] is None and len(s["ai_guide"]["steps"]) == 2
+
+
+def test_school_mode_dns_fixed(make, monkeypatch):
+    monkeypatch.setattr("prescriptions.engine.SIM_DELAY", 0)
+    c = make()
+    r = c.post("/api/auto", json={"auto": "S", "mode": "sim", "sim": "S02", "use_llm": False}, headers=H)
+    s = events(c, r.json()["job_id"])[-1][1]["report"]["school"]
+    assert s["fix"]["result"] == "kept" and s["after"]["school_ok"] == 3
+
+
+def test_symptom_about_portal_goes_to_school_mode(make, monkeypatch):
+    monkeypatch.setattr("prescriptions.engine.SIM_DELAY", 0)
+    c = make()
+    r = c.post("/api/auto", json={"auto": "auto", "mode": "sim", "sim": "S03", "symptom": "포털만 안 들어가져요",
+                                  "use_llm": False}, headers=H)
+    ev = events(c, r.json()["job_id"])
+    assert next(d for t, d in ev if t == "auto_symptom")["mode"] == "S"
+    assert ev[-1][1]["report"]["school"]["after"]["kind"] == "school_partial"

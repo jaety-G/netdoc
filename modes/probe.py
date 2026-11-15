@@ -20,6 +20,7 @@ PROBES = {
     "path": ("경로 추적", f"{config.EXTERNAL_TARGET}까지 처음 6구간. 공유기 다음 어디서 끊기는지"),
     "mtu": ("큰 패킷 시험", "조각내지 않은 큰 패킷이 지나가는지. 일부 사이트만 느리거나 안 열리는 MTU 문제"),
     "dns": ("DNS 비교", "받은 DNS와 공용 DNS(1.1.1.1, 8.8.8.8)의 응답과 속도 비교"),
+    "school": ("안양대 사이트 비교", "안양대 홈페이지·포털·학사 시스템을 바깥 사이트(네이버·구글)와 나란히 열어 봄. 학교 쪽만 안 되는지, 학교 주소만 못 찾는지"),
     "ports": ("포트별 연결", "1.1.1.1·8.8.8.8의 DNS(53번)와 웹(443번) 포트에 직접 연결해 봄. 특정 포트만 막혔는지"),
 }
 PORT_TARGETS = ["1.1.1.1:53", "8.8.8.8:53", "1.1.1.1:443", "8.8.8.8:443"]
@@ -175,6 +176,12 @@ def _one(pid: str, run: RunFn, findings: dict, ctx: dict, sites: dict | None) ->
             ms = sorted(r.get("ms") or 0 for r in ok)
             parts.append(f"{sv}: 성공 {len(ok)}/{len(rs)}" + (f", 중간 {ms[len(ms) // 2]}ms" if ms else ""))
         return raw, "; ".join(parts)
+    if pid == "school":
+        from modes import school
+        v = school.judge(school.collect(run, findings), findings)
+        if "C07" in findings:
+            findings["C07"].metrics["school"] = {k: v[k] for k in ("kind", "title", "school_ok", "school_n")}
+        return v, school.text(v)
     if pid == "ports":
         raw = run("probe_ports", Targets=PORT_TARGETS) or {}
         ps = raw.get("ports") or []

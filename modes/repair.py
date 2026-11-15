@@ -96,7 +96,7 @@ def _drop_tried(ai: dict | None, tried: set[str]) -> dict | None:
 
 
 def _ai_event(n: int, ai: dict | None, **more) -> dict:
-    return {"round": n, "ok": bool(ai and ai.get("ok")), "result": (ai or {}).get("result"),
+    return {"round": n, "ok": bool(ai and ai.get("ok")), "result": (ai or {}).get("result"), "model": (ai or {}).get("model"),
             "warnings": (ai or {}).get("warnings", []), "error": (ai or {}).get("error"), **more}
 
 

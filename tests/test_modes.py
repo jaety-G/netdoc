@@ -846,3 +846,39 @@ def test_speed_reports_busy_channel_from_fresh_scan():
     ch = [n for n in rep["bottlenecks"] if n["where"] == "channel"]
     assert ch and not ch[0]["fixable"] and "5대" in ch[0]["text"]
     assert next(v for k, v in ev if k == "speed_bottleneck")["crowd"]["level"] == "busy"
+
+
+# ---------------------------------------------------------------- 안양대 모드: 학교 사이트 vs 바깥 사이트
+def _school(sid):
+    from checks.simulate import probe_runner
+    from modes import school
+    run = run_all(sim=sid, save=False)
+    fs = {f.id: f for f in run.findings}
+    return school.judge(school.collect(probe_runner(sid), fs), fs)
+
+
+def test_school_compare_tells_where_the_problem_is():
+    assert _school("F10")["kind"] == "all_ok"
+    v = _school("S01")                                  # 바깥은 되는데 학교만 시간 초과 → 학교 서버 문제
+    assert v["kind"] == "school_down" and v["school_ok"] == 0 and v["outside_ok"] and "이 PC 문제가 아니에요" in v["cause"]
+    v = _school("S02")                                  # 받은 DNS만 학교 주소를 못 찾음, 공용 DNS는 찾음 → P19
+    assert v["kind"] == "school_dns" and v["rx"] == ["P19"]
+    v = _school("S03")                                  # 포털만 503
+    assert v["kind"] == "school_partial" and v["title"] == "포털만 안 열려요"
+
+
+def test_school_mode_fixes_dns_and_keeps_only_if_school_sites_open():
+    from checks.simulate import probe_runner
+    from modes import school
+    from prescriptions.engine import SimBackend
+    run = run_all(sim="S02", save=False)
+    b = SimBackend("S02", delay=0)
+    ev = []
+    rep = school.run_school(run.findings, get_runner=lambda: probe_runner("F10" if b.fixed else "S02"), backend=b,
+                            emit=lambda k, v: ev.append(k))
+    assert rep["fix"]["result"] == "kept" and rep["after"]["kind"] == "all_ok" and rep["summary"].startswith("고쳤어요")
+    # 공용 DNS로 바꿔도 안 열리면 되돌림
+    b2 = SimBackend("S02", delay=0)
+    b2.fixed = False
+    rep = school.run_school(run.findings, get_runner=lambda: probe_runner("S02"), backend=b2, emit=lambda k, v: None)
+    assert rep["fix"]["result"] == "reverted" and any(a["args"]["Action"] == "restore" for a in b2.audit)

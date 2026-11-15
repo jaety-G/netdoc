@@ -128,6 +128,13 @@ class Orchestrator:
     def ai_status(self, refresh: bool = True) -> dict:
         if refresh and self._ai["state"] != "warming":
             a = self.llm.available()
+            if a.get("external"):
+                loc = a.get("local") or {}
+                self._ai.update(state="ready", source="gemini",
+                                detail="외부 AI(Gemini) 사용 · 인터넷이 안 되면 로컬 AI"
+                                       + ("" if loc.get("running") and loc.get("model") else " (로컬 AI는 지금 없음)"))
+                return dict(self._ai)
+            self._ai.pop("source", None)
             if not a["running"]:
                 self._ai.update(state="off", detail="Ollama가 실행 중이 아님. 규칙 판정만 사용")
             elif not a["model"]:
@@ -139,6 +146,14 @@ class Orchestrator:
     def warmup_async(self) -> None:
         def work():
             st = self.ai_status()
+            if st.get("source") == "gemini":
+                # 외부 AI를 쓰는 중: 로컬 AI는 인터넷이 끊길 때를 위해 조용히 준비만 (상태 표시는 그대로)
+                try:
+                    self.llm.sync_model()
+                    self.llm.warmup()
+                except Exception:
+                    pass
+                return
             if st["state"] not in ("cold", "ready"):
                 return
             try:
@@ -179,8 +194,8 @@ class Orchestrator:
     def start_auto(self, mode: str = "A", run_mode: str = "live", sim: str | None = None, use_llm: bool = True,
                    *, backend=None, symptom: str = "") -> Job:
         symptom = " ".join(str(symptom or "").split())[:120]
-        if mode not in ("A", "B", "D", "auto"):
-            raise ValueError(f"없는 자동 모드: {mode} (A 연결 복구, B 속도 개선, auto 증상으로 고르기, D 더 좋은 공유기로 (실험))")
+        if mode not in ("A", "B", "S", "D", "auto"):
+            raise ValueError(f"없는 자동 모드: {mode} (A 연결 복구, B 속도 개선, S 안양대 사이트, auto 증상으로 고르기, D 더 좋은 공유기로 (실험))")
         if mode == "auto" and not symptom:
             raise ValueError("증상을 한 줄로 적어 주세요")
         if run_mode == "sim" and (not sim or sim.upper() not in SCENARIOS):
@@ -313,6 +328,114 @@ class Orchestrator:
         fn.guide = guide
         return fn
 
+    def _school_work(self, job: Job, run, backend=None) -> None:
+        """안양대 모드: (내 연결이 끊겼으면 연결 복구 먼저) → 학교 사이트·바깥 사이트 비교 → 학교 주소만 못 찾으면 공용 DNS
+        → AI가 결과를 보고 할 일을 씀 (학교 서버 장애면 이 PC에서 할 수 있는 것과 없는 것)"""
+        from checks.simulate import probe_runner
+        from modes import school
+        p = job.params
+        sim = p["mode"] == "sim"
+        if backend is None:
+            backend = engine.SimBackend(p["sim"], delay=engine.SIM_DELAY) if sim else engine.LiveBackend(run.context)
+        if sim:
+            get_runner = lambda: probe_runner("F10" if getattr(backend, "fixed", False) else p["sim"])   # noqa: E731
+        else:
+            gw = Gateway()
+            get_runner = lambda: (lambda cmd, **a: gw.run(cmd, requester="rule", **a).data)                 # noqa: E731
+        rep_a, last = None, run
+        first = rule_diagnosis(run.findings)
+        web_dead = any(f.id == "C07" and f.status.value in ("problem", "error") for f in run.findings)
+        if first["status"] == "문제" and web_dead:
+            # 바깥 사이트도 안 되면 학교 문제가 아니라 내 연결 문제: 연결 복구(A)부터
+            n = {"i": 0}
+
+            def confirm(rx, why):
+                n["i"] += 1
+                return job.ask(f"{rx}-{n['i']}", {"rx": rx, "name": engine.CATALOG[rx].name, "why": why})
+            ai_fn = self._ai_fn(job, run)
+            rep_a = run_repair(run, backend=backend, emit=job.emit, ai_fn=ai_fn, confirm=confirm, store=self.store,
+                               version=self.version, guide_fn=getattr(ai_fn, "guide", None), net_lock=job.net_lock)
+            last = rep_a.pop("last_run")
+        srep = school.run_school(last.findings, get_runner=get_runner, backend=backend, emit=job.emit)
+        v = srep["after"]
+        # AI가 비교 결과를 보고 사용자가 할 일을 씀 (학교 서버 쪽 문제는 넷닥이 고칠 수 없으니 무엇을 하면 되는지)
+        if v["kind"] not in ("all_ok",) and not (srep.get("fix") or {}).get("result") == "kept" \
+                and p["use_llm"] and self.ai_status()["state"] not in ("off", "no_model") and hasattr(self.llm, "chat_custom"):
+            from ai.netdoc import write_guide
+            job.emit("auto_guide_start", {"title": v["title"]})
+            try:
+                g = write_guide(llm_text(last.findings) + self._sym_text(job) + "\n[안양대 사이트 비교]\n" + school.text(v),
+                                {"title": v["title"], "cause": v["cause"]}, self.llm)
+            except Exception:
+                g = None
+            if g:
+                g["model"] = getattr(self.llm, "model", "")
+                srep["ai_guide"] = g
+                job.emit("auto_guide", g)
+        rep = {"repair": rep_a, "speed": None, "mode": "S", "school": srep}
+        if last.run_id != run.run_id:
+            d = rule_diagnosis(last.findings)
+            self.sessions[last.run_id] = {"run": last, "final": d | {"rule": d, "ai": None, "prescriptions_source": "rule"},
+                                          "mode": p["mode"], "sim": p["sim"], "applied": False}
+        job.final = rep
+        self._save_auto(job, rep)
+        job.emit("done", {"kind": "auto", "report": rep, "run_id": last.run_id, "total_ms": job.elapsed_ms()})
+
+    # ---------------------------------------------------------- 캠퍼스 와이파이 지도
+    def start_campus(self, kind: str, place: str = "", run_mode: str = "live", sim: str | None = None,
+                     use_llm: bool = True, *, backend=None) -> Job:
+        """kind: record(여기 기록하기) / recommend(어디로 가면 잘 터질까)"""
+        place = " ".join(str(place or "").split())[:40]
+        if kind not in ("record", "recommend"):
+            raise ValueError("record 또는 recommend")
+        if kind == "record" and not place:
+            raise ValueError("장소 이름을 적어 주세요 (예: 아리관 3층 열람실)")
+        if run_mode == "sim" and (not sim or sim.upper() not in SCENARIOS):
+            raise ValueError(f"시나리오를 골라야 함: {', '.join(SCENARIOS)}")
+        with self._lock:
+            if self.current and not self.current.done:
+                raise Busy(self.current.id)
+            job = Job({"kind": "campus", "campus": kind, "place": place, "mode": run_mode,
+                       "sim": sim.upper() if sim else None, "use_llm": use_llm})
+            self.jobs[job.id] = job
+            self.current = job
+        threading.Thread(target=self._campus_work, args=(job, backend), name=f"campus-{job.id}", daemon=True).start()
+        return job
+
+    def _campus_work(self, job: Job, backend=None) -> None:
+        from modes import campus, roam
+        p = job.params
+        try:
+            job.emit("start", {"mode": p["mode"], "sim": p["sim"], "campus": p["campus"], "place": p["place"]})
+            sim = p["mode"] == "sim"
+            run = run_all(sim=p["sim"], only=["C02"], save=False) if sim else run_all(only=["C02"], save=False,
+                                                                                      gateway=Gateway())
+            if backend is None:
+                backend = roam.SimRoamBackend(p["sim"]) if sim else roam.LiveRoamBackend(run.context)
+            job.emit("campus_scan", {})
+            scan = backend.scan()
+            c2 = run.findings[0].metrics if run.findings else {}
+            cur = {"ssid": c2.get("ssid"), "bssid": c2.get("bssid"), "quality": c2.get("signal")}
+            if p["campus"] == "record":
+                job.emit("campus_measure", {})
+                m = backend.measure(False) if c2.get("connected") else {}
+                rec = campus.make_record(p["place"], scan, cur, m)
+                rec["id"] = self.store.save_place(rec)
+                n = sum(1 for r in self.store.places() if r["place"] == rec["place"])
+                rep = {"campus": "record", "record": {k: v for k, v in rec.items() if k != "fingerprint"},
+                       "place_records": n, "total": len(self.store.places())}
+            else:
+                llm = self.llm if p["use_llm"] and self.ai_status()["state"] not in ("off", "no_model") else None
+                if llm is not None:
+                    job.emit("campus_ai_start", {})
+                rep = {"campus": "recommend"} | campus.recommend(scan, self.store.places(), llm, emit=job.emit)
+            job.final = rep
+            job.emit("done", {"kind": "campus", "report": rep, "total_ms": job.elapsed_ms()})
+        except Exception as e:
+            job.emit("failed", {"message": f"{type(e).__name__}: {e}"})
+        finally:
+            job.done = True
+
     def _read_symptom_async(self, job: Job):
         """한 줄 증상을 AI가 읽어 A/B와 먼저 볼 추가 검사를 고른다 (검사 10가지와 동시에, AI가 없으면 낱말 규칙)"""
         text = job.params.get("symptom")
@@ -370,6 +493,9 @@ class Orchestrator:
             if sym_th is not None:
                 sym_th.join(timeout=150)
                 self._apply_symptom(job, run)
+            if p["auto"] == "S":       # 안양대 모드: 학교 사이트와 바깥 사이트 비교 (modes/school.py)
+                self._school_work(job, run, backend)
+                return
             if p["auto"] == "D":       # 실험 기능: 더 좋은 공유기로 옮기기 (modes/roam.py)
                 from modes import roam
                 if backend is None:
@@ -452,7 +578,7 @@ class Orchestrator:
 
     KEEP = ("auto_ai", "auto_probe_plan", "auto_probe", "auto_round", "auto_confirm", "speed_measure", "speed_plan",
             "speed_result", "speed_bottleneck", "speed_retry", "roam_start", "roam_measure", "roam_result",
-            "roam_release", "auto_symptom", "auto_probe_followup", "auto_ai_bg", "auto_ai_cancel", "auto_guide",
+            "roam_release", "auto_symptom", "school_compare", "school_fix", "auto_probe_followup", "auto_ai_bg", "auto_ai_cancel", "auto_guide",
             "failed")
 
     def _save_auto(self, job: Job, rep: dict) -> None:

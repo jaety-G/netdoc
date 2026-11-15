@@ -43,6 +43,20 @@ class AutoIn(BaseModel):
     symptom: str = ""           # auto: '유튜브만 안 열려요' 같은 한 줄 증상
 
 
+class AiSettingsIn(BaseModel):
+    gemini_key: str | None = None   # 빈 문자열이면 키 지우기
+    gemini_model: str | None = None
+    external: bool | None = None
+
+
+class CampusIn(BaseModel):
+    kind: str = "recommend"         # record 여기 기록하기 / recommend 어디로 가면 잘 터질까
+    place: str = ""
+    mode: str = "live"
+    sim: str | None = None
+    use_llm: bool = True
+
+
 class AnswerIn(BaseModel):
     key: str
     yes: bool
@@ -57,6 +71,10 @@ class DiagnoseIn(BaseModel):
 def create_app(*, store: Store | None = None, llm: OllamaClient | None = None, runs_dir=None,
                port: int = PORT, warmup: bool = True) -> FastAPI:
     store = store or Store()
+    if llm is None:
+        # 외부 AI(Gemini) 먼저, 인터넷이 안 되거나 실패하면 로컬 AI(Ollama netdoc)
+        from ai.gemini import HybridClient
+        llm = HybridClient(OllamaClient())
     orch = Orchestrator(store, llm=llm, runs_dir=runs_dir)
     orch.version = VERSION
     allowed_hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
@@ -92,6 +110,56 @@ def create_app(*, store: Store | None = None, llm: OllamaClient | None = None, r
     @app.get("/")
     def index():
         return FileResponse(WEB / "index.html")
+
+    @app.post("/api/campus")
+    def campus_start(body: CampusIn):
+        if body.mode == "live" and sys.platform != "win32":
+            raise HTTPException(400, "실제 기록은 Windows에서만 됩니다. 개발 도구에서 시뮬레이션을 고르세요")
+        try:
+            job = orch.start_campus(body.kind, body.place, body.mode, body.sim, body.use_llm)
+        except Busy as e:
+            raise HTTPException(409, {"message": "이미 진행 중입니다", "job_id": str(e)})
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        return {"job_id": job.id}
+
+    @app.get("/api/campus/places")
+    def campus_places():
+        from modes.campus import place_stats
+        recs = store.places()
+        return {"places": place_stats(recs), "records": [{k: v for k, v in r.items() if k != "fingerprint"} for r in recs]}
+
+    @app.delete("/api/campus/records/{rec_id}")
+    def campus_delete(rec_id: int):
+        if not store.delete_place_record(rec_id):
+            raise HTTPException(404, "기록이 없어요")
+        return {"ok": True}
+
+    @app.get("/api/ai/settings")
+    def ai_settings():
+        st = getattr(orch.llm, "status", None)
+        return st() if st else {"external": False, "has_key": False, "unsupported": True}
+
+    @app.post("/api/ai/settings")
+    def set_ai_settings(body: AiSettingsIn):
+        if not hasattr(orch.llm, "configure"):
+            raise HTTPException(400, "이 실행에서는 외부 AI 설정을 바꿀 수 없어요")
+        from ai.gemini import ExternalDown, GeminiClient, load_settings, save_settings
+        key = body.gemini_key.strip() if body.gemini_key is not None else None
+        test = None
+        if key:
+            try:   # 키가 맞는지 모델 목록으로 확인 (글을 보내지 않음)
+                names = GeminiClient(key).models()
+                test = {"ok": bool(names), "models": names[:5],
+                        "message": "키 확인됨" if names else "키는 맞지만 쓸 수 있는 글 생성 모델이 없음"}
+            except ExternalDown as e:
+                test = {"ok": False, "message": str(e)[:200], "kind": e.kind}
+                if e.kind == "auth":
+                    raise HTTPException(400, "Gemini 키가 맞지 않아요")
+        save_settings(gemini_key=key, gemini_model=body.gemini_model, external=body.external)
+        orch.llm.configure(load_settings())
+        orch.ai_status()
+        return orch.llm.status() | {"test": test}
 
     @app.get("/api/status")
     def status():
