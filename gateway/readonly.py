@@ -118,6 +118,16 @@ def v_list(item: Callable, max_items: int) -> Callable:
 
 
 # ---------------------------------------------------------------- 카탈로그
+# 작업 계획이 지켜볼 수 있는 프로그램 (프로세스 이름). 넷닥이 아는 이름만
+PROCS = ("Zoom", "ms-teams", "Teams", "Discord", "CiscoCollabHost", "webexmta", "obs64", "steam", "EpicGamesLauncher")
+
+
+def v_proc(x) -> str:
+    if x not in PROCS:
+        raise GatewayError(f"지켜볼 수 없는 프로그램: {x!r}")
+    return str(x)
+
+
 @dataclass(frozen=True)
 class PsCommand:
     script: str
@@ -166,7 +176,7 @@ CATALOG: dict[str, PsCommand | ExeCommand] = {
     # C09
     "wlanlog": PsCommand("wlanlog.ps1", {"Days": v_int(1, 7)}, timeout=60),
     # C02 주변 공유기(BSSID) 목록 (P24 후보 찾기)
-    "bssids": PsCommand("bssid.ps1", {"Scan": v_int(0, 1), "Guid": v_guid}, timeout=30),
+    "bssids": PsCommand("bssid.ps1", {"Scan": v_int(0, 1), "Guid": v_guid, "Ies": v_int(0, 1)}, timeout=30),
     # B 모드 속도 측정 (다운로드 주소는 스크립트 안에 고정: speed.cloudflare.com)
     "speed": PsCommand("speed.ps1", {"MaxMB": v_int(0, 60), "Seconds": v_int(2, 20), "Streams": v_int(1, 8),
                                      "Gateway": v_ipv4, "External": v_ipv4, "Index": v_int(0, 1_000_000)},
@@ -178,6 +188,8 @@ CATALOG: dict[str, PsCommand | ExeCommand] = {
     "probe_mtu": PsCommand("probe_mtu.ps1", {"Target": v_ipv4}, required=("Target",), timeout=40),
     "probe_ports": PsCommand("probe_ports.ps1", {"Targets": v_list(v_ipport, 6)}, required=("Targets",), timeout=30),
     # C10
+    # 비서 작업 계획: "줌 켜지면", "다운로드 끝날 때까지" (실행 중인 프로그램 이름, 와이파이 받은·보낸 바이트)
+    "activity": PsCommand("activity.ps1", {"Names": v_list(v_proc, 8)}, timeout=20),
     "power": PsCommand("power.ps1", {"Index": v_int(0, 1_000_000)}, required=("Index",), timeout=40),
 }
 

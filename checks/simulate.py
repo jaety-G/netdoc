@@ -180,7 +180,7 @@ def base_state() -> dict:
     }
 
 
-SCHOOL_URLS = ["https://www.anyang.ac.kr/", "https://portal.anyang.ac.kr/", "https://sims.anyang.ac.kr/"]
+SCHOOL_URLS = ["https://anyang.ac.kr/", "https://portal.anyang.ac.kr/"]
 
 
 def base_probes() -> dict:
@@ -416,7 +416,7 @@ def _school_dns(s):  # 받은 DNS가 안양대 주소만 못 찾음 (공용 DNS�
         s["probes"]["dns_fail"] = {"192.168.0.1": [u.split("//")[1].strip("/") for u in SCHOOL_URLS]}
 
 
-def _school_partial(s):  # 포털만 장애 (홈페이지·학사 시스템은 열림)
+def _school_partial(s):  # 포털만 장애 (홈페이지는 열림)
     if "probes" in s:
         u = SCHOOL_URLS[1]
         s["probes"]["school_web"][u] = web_result(u, ok=True, code=503, ms=900)

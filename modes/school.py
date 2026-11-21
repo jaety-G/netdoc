@@ -2,7 +2,7 @@
 
   바깥은 되는데 학교만 안 됨    → 학교 서버·학교 쪽 문제 (내 PC 문제 아님)
   학교 주소 찾기만 실패          → 받은 DNS가 학교 주소를 못 찾음 (공용 DNS로는 찾아지면 P19로 우회)
-  학교 일부 서비스만 안 됨        → 그 서비스만 장애 (예: 포털은 되는데 학사 시스템만)
+  학교 일부 서비스만 안 됨        → 그 서비스만 장애 (예: 홈페이지는 되는데 포털만)
   학교는 되는데 바깥이 안 됨      → 학교 인터넷 회선·로그인 문제 (학교 안 서비스는 됨)
   둘 다 안 됨                    → 내 연결 문제 → 연결 복구(A)로
 
@@ -16,9 +16,8 @@ DEFAULT = {
     "name": "안양대학교",
     "ssids": ["ANYANG_UNIV", "AYU_Guest"],
     "sites": [
-        {"name": "학교 홈페이지", "url": "https://www.anyang.ac.kr/"},
+        {"name": "학교 홈페이지", "url": "https://anyang.ac.kr/"},
         {"name": "포털", "url": "https://portal.anyang.ac.kr/"},
-        {"name": "학사 시스템", "url": "https://sims.anyang.ac.kr/"},
     ],
 }
 PUBLIC_DNS = "1.1.1.1"

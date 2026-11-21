@@ -29,7 +29,7 @@ const RX_DONE = {
 };
 
 const $ = (s) => document.querySelector(s);
-const aiWait = () => (status?.ai?.source === "gemini" ? "" : " (약 40초)");   // Gemini는 몇 초
+const aiWait = () => (status?.ai?.source === "gemini" ? "" : " (로컬 AI, 조금 걸려요)");   // Gemini는 몇 초
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const mbps = (x) => (x == null ? "-" : Number(x) >= 100 ? Math.round(x) : Number(x).toFixed(1).replace(/\.0$/, ""));
 
@@ -50,11 +50,6 @@ async function api(path, opts = {}) {
 }
 
 // ---------------------------------------------------------------- 맥박선
-function drawTrace() {
-  let d = "M0,50";
-  for (let i = 0; i < 6; i++) d += " h40 l8,-6 l8,6 h10 l6,14 l8,-48 l8,48 l6,-14 h56";
-  $("#trace").setAttribute("d", d);
-}
 
 // ---------------------------------------------------------------- 화면 전환
 function show(view) {
@@ -117,6 +112,7 @@ async function start(kind, symptom = "", place = "") {
   const body = { mode: mode === "live" ? "live" : "sim", sim: mode === "live" ? null : mode, use_llm: $("#use-llm").checked };
   if (symptom) body.symptom = symptom;
   S = { kind, step: 0, findings: {}, ai: [], checks: 0, report: null, final: null };
+  $("#cancel").disabled = false;
   show("session");
   $("#monitor").dataset.state = "running";
   $("#monitor").dataset.tone = "ok";
@@ -163,18 +159,18 @@ function follow(jobId) {
     S.checks += 1;
     renderRows();
     const n = Object.keys(S.findings).length;
-    if (S.rechecking) now(`다시 검사하고 있어요 (${Math.min(S.checks - S.recheckFrom, 10)}/10)`);
-    else now(`검사하고 있어요 (${n}/10): ${LABEL[f.id]}`);
+    if (S.rechecking) now(`다시 검사 중 (${Math.min(S.checks - S.recheckFrom, 10)}/10)`);
+    else now(`검사 중 ${n}/10: ${LABEL[f.id]}`);
   });
   on("checks_done", (d) => {
     $("#llm-input").textContent = `AI에 넘긴 입력\n${d.llm_input || "(없음)"}`;
-    if (S.kind === "B") { step(1); now("고장이 있는지 보고 있어요"); }
+    if (S.kind === "B") { step(1); now("고장 찾는 중"); }
     else { step(1); now("원인을 찾고 있어요"); }
   });
 
   // ---- 검사만
   on("rule", (r) => { S.final = r; });
-  on("ai_start", (d) => now(`AI가 결과를 살펴보고 있어요 (약 ${d.estimate_sec}초)`));
+  on("ai_start", (d) => now(`AI가 보는 중 (약 ${d.estimate_sec}초)`));
   on("ai", (d) => S.ai.push({ title: "AI 진단", text: `${d.result.title}: ${d.result.cause}` }));
   on("ai_fail", (d) => S.ai.push({ title: "AI 답을 받지 못함", text: d.error || "규칙 판정으로 보여 드려요" }));
 
@@ -191,17 +187,31 @@ function follow(jobId) {
   });
 
   // ---- 캠퍼스 와이파이 지도
-  on("campus_scan", () => { step(0); now("주변 공유기를 새로 찾고 있어요"); });
-  on("campus_measure", () => { step(1); now("이 자리에서 속도를 재고 있어요 (10MB)"); });
+  on("campus_scan", () => { step(0); now("주변 공유기 찾는 중"); });
+  on("campus_measure", () => { step(1); now("속도 재는 중"); });
   on("campus_locate", (d) => {
     step(1);
     logRow("campus-loc", "지금 위치 추정", d.known ? `${d.place} (닮은 정도 ${Math.round(d.sim * 100)}%)` : "기록이 없는 곳이에요", "", d.known ? "good" : "");
   });
-  on("campus_ai_start", () => { step(2); now(`AI가 갈 곳을 고르고 있어요${aiWait()}`); });
+  on("campus_ap", (d) => logRow("campus-ap", d.bssid ? `연결된 공유기: ${d.label || d.bssid.toUpperCase()}` : "와이파이에 연결되어 있지 않아요",
+    d.bssid ? [d.bssid.toUpperCase(), d.ssid, bandText(d), `신호 ${d.quality ?? "-"}%`, `주변 공유기 ${d.aps}개`].filter(Boolean).join(", ") : `주변 공유기 ${d.aps}개`,
+    d.bssid ? "수집" : "", d.bssid ? "good" : "warn"));
+  on("cancelled", () => {
+    clearInterval(clock);
+    es.close();
+    $("#monitor").dataset.state = "done";
+    $("#monitor").dataset.tone = "warn";
+    $("#f-log").appendChild($("#log"));
+    verdict("취소했어요", "설정은 바꾸지 않았어요.", "warn");
+    $("#report").hidden = false;
+    ["#b-changed", "#b-reverted", "#b-limits", "#b-advice", "#b-doc"].forEach((s) => { $(s).hidden = true; });
+    loadRuns();
+  });
+  on("campus_ai_start", () => { step(2); now(`AI가 갈 곳 고르는 중${aiWait()}`); });
   on("campus_pick", (d) => logRow("campus-pick", d.source === "ai" ? "AI가 고른 곳" : "가장 빠른 곳 (규칙)", `${d.go || "-"}: ${d.why}`, "", "good"));
 
   // ---- 안양대 사이트 비교
-  on("school_start", (d) => { step(1); now(`${d.school} 사이트와 바깥 사이트를 나란히 열어 보고 있어요`); });
+  on("school_start", (d) => { step(1); now(`${d.school} 사이트 여는 중`); });
   on("school_compare", (v) => {
     v.rows.forEach((r) => logRow(`school-${r.host}`, `안양대 ${r.name}`, r.host, r.kind === "ok" ? `열림 ${r.ms}ms` : r.kind_ko,
       r.kind === "ok" ? "good" : "bad"));
@@ -224,21 +234,21 @@ function follow(jobId) {
     step(1);
     if (d.background) logRow("ai-bg", "AI도 함께 원인을 따져 보는 중", "처방이 듣지 않아 미리 따져 둔 판단을 이어서 써요", d.waiting ? "마무리 중" : "바로 씀", "run");
     now(d.background ? "AI가 미리 따져 둔 판단으로 이어서 고쳐요"
-      : d.round > 1 ? "앞 처방이 듣지 않아 AI가 원인을 다시 따져 보고 있어요" : (d.why || `AI가 원인을 따져 보고 있어요${aiWait()}`));
+      : d.round > 1 ? "AI가 다시 따져 보는 중" : (d.why || `AI가 원인 찾는 중${aiWait()}`));
   });
   on("auto_probe_followup", (d) => {
     logRow(`follow-${d.stage}`, d.done ? "AI: 원인이 가려져 추가 검사는 여기까지" : "AI가 결과를 보고 이어서 고른 검사",
       d.done ? (d.finding || "") : `${d.names.join(", ")}. ${d.finding || ""}`, d.done ? "" : `${d.stage}단계`, "");
     S.ai.push(d.done ? { title: "추가 검사 마침", text: d.finding || "" }
       : { title: `${d.stage}단계 추가 검사`, text: d.finding || "", more: `이어서 볼 검사: ${d.names.join(", ")}` });
-    if (!d.done) now(`이어서 추가 검사 중: ${d.names.join(", ")}`);
+    if (!d.done) now(`추가 검사 중: ${d.names.join(", ")}`);
   });
-  on("auto_guide_start", () => now(`AI가 직접 고치는 방법을 쓰고 있어요${aiWait()}`));
+  on("auto_guide_start", () => now(`AI가 안내문 쓰는 중${aiWait()}`));
   on("auto_guide", (d) => {
     logRow("guide", "AI가 원인을 찾음", d.title, "안내", "good");
     S.ai.push({ title: `AI가 찾은 원인: ${d.title}`, text: d.cause, more: (d.evidence || []).join(" / ") });
   });
-  on("auto_probe_start", () => now(`AI가 원인 후보를 세우고 추가 검사를 고르고 있어요${aiWait()}`));
+  on("auto_probe_start", () => now(`AI가 원인 찾는 중${aiWait()}`));
   on("auto_probe_plan", (d) => {
     if (!d.ok) return;
     logRow("probe-plan", "AI가 고른 추가 검사", `${d.names.join(", ")}: ${d.why}`, "", "");
@@ -248,7 +258,7 @@ function follow(jobId) {
   on("auto_probe", (d) => {
     d.results.forEach((r) => logRow(`probe-${r.id}`, `추가 검사: ${r.name}`, r.text, d.stage > 1 ? `${d.stage}단계` : "완료", ""));
     S.ai.push({ title: d.stage > 1 ? `${d.stage}단계 추가 검사 결과` : "추가 검사 결과", text: d.results.map((r) => `${r.name}: ${r.text}`).join(" / ") });
-    now(`AI가 추가 검사 결과로 다시 판단하고 있어요${aiWait()}`);
+    now(`AI가 다시 판단 중${aiWait()}`);
   });
   on("auto_probe_decided", (d) => {
     logRow("probe-decided", "추가 검사로 원인 확인", d.title, "확정", "good");
@@ -307,7 +317,7 @@ function follow(jobId) {
     const names = d.names || d.order.map(rxName);
     now(names.length ? `하나씩 시도해요: ${names.join(", ")}` : "시도할 것이 없어요");
   });
-  on("speed_try", (d) => { logRow(`try-${d.key || d.rx}`, d.name, d.why, "시도 중", "run"); now(`${d.name}: 바꾸고 다시 재는 중`); });
+  on("speed_try", (d) => { logRow(`try-${d.key || d.rx}`, d.name, d.why, "시도 중", "run"); now(`${d.name} 시험 중`); });
   on("speed_result", (t) => {
     const map = { kept: ["남김", "good"], reverted: ["되돌림", "back"], skipped: ["필요 없음", ""], failed: ["실패", "bad"] };
     const [label, kind] = map[t.result] || [t.result, ""];
@@ -320,14 +330,14 @@ function follow(jobId) {
 
   // ---- D 더 좋은 공유기로 (실험)
   const apText = (a) => `${a.ssid || ""} ${a.bssid || ""} (${a.band || "?"}, 신호 ${a.quality ?? "-"}%)`;
-  on("roam_scan", () => { if (S.kind === "D") step(1); now("주변 공유기를 새로 찾고 있어요"); });
+  on("roam_scan", () => { if (S.kind === "D") step(1); now("주변 공유기 찾는 중"); });
   on("auto_detour_start", () => {
     logRow("detour", "다른 공유기로 우회", "이 PC로는 고칠 수 없는 문제라, 같은 와이파이의 다른 공유기에 붙어 봐요", "시도 중", "run");
-    now("다른 공유기로 우회해 보고 있어요");
+    now("다른 공유기로 옮겨 보는 중");
   });
   on("roam_start", (d) => {
     logRow("roam-cur", "지금 공유기", apText(d.current), `후보 ${d.candidates.length}곳`, "");
-    if (d.candidates.length) now(`후보 ${d.candidates.length}곳을 차례로 재 볼게요`);
+    if (d.candidates.length) now(`공유기 ${d.candidates.length}곳 재는 중`);
   });
   on("roam_measure", (d) => logRow("roam-base", "지금 공유기에서 측정",
     d.works ? `다운로드 ${mbps(d.down_mbps)}Mbps, 외부 응답 ${d.ext_ms ?? "-"}ms` : "인터넷이 안 됨", d.works ? `${mbps(d.down_mbps)}Mbps` : "안 됨", d.works ? "" : "bad"));
@@ -346,8 +356,11 @@ function follow(jobId) {
     if (d.kind === "auto") renderAuto(d.report);
     else if (d.kind === "campus") renderCampus(d.report);
     else renderCheck(d);
+    if (d.cancelled) verdict("취소했어요", $("#b-changed").hidden ? "설정은 바꾸지 않았어요." : "취소하기 전에 바꾼 설정은 확인을 마쳤어요. 아래에서 볼 수 있어요.", "warn");
+    if (d.kind === "campus" && !$("#campus-list").hidden) loadCampusList();
     loadRuns();
     refreshStatus();
+    loadAiUsage();
   });
   on("failed", (d) => {
     clearInterval(clock);
@@ -367,7 +380,7 @@ function ask(d) {
   box.hidden = false;
   now("확인이 필요해요");
   let left = d.timeout_sec || 120;
-  const tick = () => { $("#ask-left").textContent = `${left}초 안에 고르지 않으면 하지 않아요.`; left -= 1; if (left < 0) close(); };
+  const tick = () => { $("#ask-left").textContent = `${left}초 뒤 자동으로 건너뛰어요.`; left -= 1; if (left < 0) close(); };
   const timer = setInterval(tick, 1000);
   tick();
   const close = () => { clearInterval(timer); box.hidden = true; };
@@ -432,7 +445,7 @@ function renderGrade(g) {
   const was = g.before && g.before !== g.after
     ? `<strong class="was" data-level="${g.before}">${LEVEL[g.before]}</strong><span class="arrow">→</span>` : "";
   el.innerHTML = `${where}에서 ${was}<strong data-level="${g.after}">${LEVEL[g.after]}</strong>`
-    + `<small>이곳에서 잘 나올 때 약 ${mbps(g.ref_mbps)}Mbps 기준${g.usage ? ` · ${esc(g.usage)}` : ""}</small>`;
+    + `<small>이곳에서 잘 나올 때 약 ${mbps(g.ref_mbps)}Mbps 기준${g.usage ? `, ${esc(g.usage)}` : ""}</small>`;
 }
 
 function renderCampus(rep) {
@@ -442,25 +455,33 @@ function renderCampus(rep) {
   if (rep.campus === "record") {
     const r = rep.record;
     verdict(`기록했어요: ${r.place}`,
-      `다운로드 ${r.down_mbps != null ? mbps(r.down_mbps) + "Mbps" : "측정 못 함"} · 학교 와이파이 신호 ${r.school_quality ?? "-"}% · 주변 공유기 ${r.aps}개. `
-      + `이 장소 ${rep.place_records}번째 기록, 전체 ${rep.total}개. 같은 장소를 다른 시간에도 기록하면 더 정확해져요.`, "ok");
-    $("#b-doc").hidden = true;
+      `연결된 공유기: ${r.bssid ? `${rep.label || r.bssid.toUpperCase()}${bandText(r) ? ` (${bandText(r)})` : ""}` : "없음 (연결 안 됨)"}, `
+      + `다운로드 ${r.down_mbps != null ? mbps(r.down_mbps) + "Mbps" : "측정 못 함"}, 이 장소 ${rep.place_records}번째 기록`, "ok");
+    const near = rep.nearby || [];
+    $("#doc-title").textContent = `연결할 수 있는 와이파이 (${near.length}개)`;
+    $("#doc-hint").textContent = "";
+    $("#doc-text").textContent = [
+      "SSID  BSSID  (* 지금 연결된 공유기)",
+      ...near.map((a) => `${a.current ? "*" : "-"} ${a.ssid || "(숨긴 와이파이)"}  ${a.bssid.toUpperCase()}`),
+    ].join("\n");
+    $("#doc-copy .lbl").textContent = "복사"; $("#doc-copy").title = "복사";
+    $("#b-doc").hidden = !near.length && !r.bssid;
   } else {
     const p = rep.pick || {}, loc = rep.locate || {};
-    if (!rep.records) verdict("아직 기록이 없어요", "장소 이름을 적고 '여기 기록하기'를 눌러 몇 곳을 먼저 기록해 주세요.", "warn");
+    if (!rep.records) verdict("아직 기록이 없어요", "장소 이름을 적고 '여기 기록'을 눌러 주세요.", "warn");
     else if (rep.stay) verdict("지금 자리가 가장 좋아요", p.why, "ok");
     else verdict(`${p.go}(으)로 가 보세요`, p.why, "ok");
     const lines = [`지금 위치: ${loc.known ? `${loc.place} (닮은 정도 ${Math.round(loc.sim * 100)}%)` : "기록이 없는 곳"}`, "",
       "장소별 기록 (빠른 순)",
-      ...(rep.places || []).map((s) => `- ${s.place}: ${s.down_mbps != null ? mbps(s.down_mbps) + "Mbps" : "-"} · 신호 ${s.school_quality ?? "-"}% · ${s.n}번 기록 (${s.periods.join("/")})`
-        + (s.near != null ? ` · 가까움 ${Math.round(s.near * 100)}%` : ""))];
+      ...(rep.places || []).map((s) => `- ${s.place}: ${s.down_mbps != null ? mbps(s.down_mbps) + "Mbps" : "-"}, 신호 ${s.school_quality ?? "-"}%, ${s.n}번 기록 (${s.periods.join("/")})`
+        + (s.near != null ? `, 가까움 ${Math.round(s.near * 100)}%` : ""))];
     if ((p.tips || []).length) lines.push("", "조언", ...p.tips.map((x) => `- ${x}`));
     $("#doc-title").textContent = "캠퍼스 와이파이 지도";
     $("#doc-text").textContent = lines.join("\n");
     $("#doc-hint").textContent = p.source === "ai"
-      ? `${String(p.model || "").startsWith("gemini") ? "Gemini" : "AI"}가 기록을 보고 골랐어요. 가까움은 지금과 공유기가 겹치는 정도예요.`
-      : "AI 없이 기록 중 더 빠른 곳을 골랐어요. 가까움은 지금과 공유기가 겹치는 정도예요.";
-    $("#doc-copy").textContent = "복사";
+      ? `${String(p.model || "").startsWith("gemini") ? "Gemini" : "AI"}가 골랐어요.`
+      : "기록 중 가장 빠른 곳이에요.";
+    $("#doc-copy .lbl").textContent = "복사"; $("#doc-copy").title = "복사";
     $("#b-doc").hidden = !rep.records;
     if (p.source === "ai") S.ai.push({ title: `AI 추천: ${p.go}`, text: p.why });
   }
@@ -470,12 +491,59 @@ function renderCampus(rep) {
   $("#again").focus();
 }
 
+// 공유기 주파수·채널 ("5GHz 36채널")
+const bandText = (a) => [a?.band, a?.channel ? `${a.channel}채널` : ""].filter(Boolean).join(" ");
+
+// 모은 와이파이 기록 보기 (캠퍼스 지도): 장소, 공유기 이름, 속도, 신호, 주변 공유기 수, 지우기
+async function loadCampusList() {
+  try {
+    const d = await api("/api/campus/places");
+    const groups = d.groups || [];
+    $("#campus-empty").hidden = groups.length > 0;
+    const when = (s) => esc(String(s || "").replace("T", " ").slice(5, 16));
+    $("#campus-rows").innerHTML = groups.map((g) => `<tr class="place-row"><th colspan="5">${esc(g.place)}<small>마지막 기록 ${when(g.last_at)}</small></th></tr>`
+      + g.aps.map((a) => `<tr>
+        <td>${esc(a.label || (a.bssid ? "이름 없음" : "연결 안 됨"))}<small>${a.bssid ? esc(a.bssid.toUpperCase()) : "-"}${a.ssid ? `, ${esc(a.ssid)}` : ""}</small></td>
+        <td class="num">${a.down_mbps != null ? mbps(a.down_mbps) + "Mbps" : "-"}</td>
+        <td class="num">${a.quality != null ? a.quality + "%" : "-"}</td>
+        <td class="num">${a.n}번</td>
+        <td><button type="button" class="secondary del" data-ids="${a.ids.join(",")}" title="이 공유기 기록 ${a.n}개 지우기"><svg class="ic" width="18" height="18" aria-hidden="true"><use href="#i-trash"/></svg><span class="lbl">이 공유기 기록 ${a.n}개 지우기</span></button></td>
+      </tr>`).join("")).join("");
+    $("#campus-rows").querySelectorAll(".del").forEach((b) => { b.onclick = () => deleteRecord(b); });
+  } catch (e) { fail(e.message); }
+}
+
+async function deleteRecord(b) {
+  if (b.dataset.armed !== "1") {            // 한 번 더 눌러야 지움 (되돌릴 수 없음)
+    b.dataset.armed = "1";
+    const was = b.title;
+    b.title = "한 번 더 누르면 지워요";
+    b.querySelector(".lbl").textContent = "한 번 더 누르면 지워요";
+    setTimeout(() => { if (b.isConnected) { b.dataset.armed = ""; b.title = was; b.querySelector(".lbl").textContent = was; } }, 4000);
+    return;
+  }
+  try {
+    for (const id of b.dataset.ids.split(",").filter(Boolean)) await api(`/api/campus/records/${id}`, { method: "DELETE" });
+    await loadCampusList();
+    loadCampusCount();
+  } catch (e) { fail(e.message); }
+}
+
+async function cancelJob() {
+  if (!S?.job) return;
+  $("#cancel").disabled = true;
+  try {
+    const r = await api(`/api/jobs/${S.job}/cancel`, { method: "POST" });
+    now(r.changing ? "멈추는 중: 지금 바꾸는 설정은 확인까지 마치고 멈춰요" : "멈추는 중");
+  } catch (e) { $("#cancel").disabled = false; fail(e.message); }
+}
+
 async function loadCampusCount() {
   try {
     const d = await api("/api/campus/places");
     $("#campus-count").textContent = d.records.length
-      ? `기록 ${d.records.length}개 · 장소 ${d.places.length}곳 (${d.places.slice(0, 4).map((p) => p.place).join(", ")}${d.places.length > 4 ? " …" : ""})`
-      : "아직 기록이 없어요.";
+      ? `${d.places.length}곳 기록됨`
+      : "";
   } catch { /* 없어도 됨 */ }
 }
 
@@ -497,8 +565,8 @@ function renderSchool(rep) {
   else if (!fixed) lines.push("", v.advice);
   $("#doc-title").textContent = "안양대 사이트 비교";
   $("#doc-text").textContent = lines.join("\n");
-  $("#doc-hint").textContent = "학교 사이트와 바깥 사이트를 같은 순간에 열어 본 결과예요. 학교 전산실에 문의할 때 그대로 보여 줘도 돼요.";
-  $("#doc-copy").textContent = "복사";
+  $("#doc-hint").textContent = "전산실에 문의할 때 그대로 보여 주세요.";
+  $("#doc-copy .lbl").textContent = "복사"; $("#doc-copy").title = "복사";
   $("#b-doc").hidden = false;
   if (g) S.ai.push({ title: `AI가 쓴 안내: ${g.title}`, text: g.cause });
   renderAI(rep.repair, null);
@@ -531,8 +599,8 @@ function renderAuto(rep) {
   } else if (r && !sp) {
     title = "연결에 문제가 없어요";
     if (r.after.status === "주의") { sub = `참고: ${r.after.title}. ${r.after.explain || ""}`; tone = "warn"; }
-    else if (r.symptom) sub = `검사 10가지와 AI 추가 검사로는 문제를 찾지 못했어요.${r.ai_note ? ` AI 의견: ${r.ai_note.explain || r.ai_note.cause || ""}` : ""}`;
-    else sub = "검사 10가지가 모두 정상이에요. 느리다면 '인터넷이 느려요'를 눌러 보세요.";
+    else if (r.symptom) sub = `검사로는 문제를 못 찾았어요.${r.ai_note ? ` AI 의견: ${r.ai_note.explain || r.ai_note.cause || ""}` : ""}`;
+    else sub = "느리다면 '인터넷이 느려요'를 눌러 보세요.";
   }
   const speedEl = $("#v-speed");
   speedEl.hidden = true;
@@ -582,8 +650,8 @@ function renderAuto(rep) {
   if (doc) {
     $("#doc-title").textContent = doc.name;
     $("#doc-text").textContent = doc.text;
-    $("#doc-hint").textContent = r?.ai_guide ? "넷닥이 검사로 확인한 것만 근거로 썼어요. 순서대로 따라 해 주세요." : "순서대로 따라 해 주세요.";
-    $("#doc-copy").textContent = "복사";
+    $("#doc-hint").textContent = r?.ai_guide ? "검사로 확인한 것만 근거로 썼어요." : "";
+    $("#doc-copy .lbl").textContent = "복사"; $("#doc-copy").title = "복사";
   }
   renderAI(r, sp);
   $("#report").hidden = false;
@@ -592,7 +660,7 @@ function renderAuto(rep) {
 
 function renderCheck(d) {
   const tone = d.status === "정상" ? "ok" : d.status === "주의" ? "warn" : "bad";
-  verdict(d.status === "정상" ? "연결에 문제가 없어요" : d.title, d.status === "정상" ? "검사 10가지가 모두 정상이에요." : `${d.cause} ${d.explain || ""}`, tone);
+  verdict(d.status === "정상" ? "연결에 문제가 없어요" : d.title, d.status === "정상" ? "검사 10가지 모두 정상이에요." : `${d.cause} ${d.explain || ""}`, tone);
   $("#v-speed").hidden = true;
   renderGrade(null);
   list("#b-changed", []);
@@ -613,8 +681,8 @@ function renderAI(r, sp) {
   const items = [...S.ai];
   if (!items.length) {
     const why = r && r.rounds?.length && r.rounds.every((x) => x.source === "rule")
-      ? "원인이 검사값으로 분명해서 AI 없이 규칙으로 고쳤어요."
-      : "이번에는 AI가 판단할 일이 없었어요.";
+      ? "원인이 분명해서 규칙으로 고쳤어요."
+      : "AI가 판단할 일이 없었어요.";
     items.push({ title: why, text: "" });
   }
   $("#ai-list").innerHTML = items.map((x) =>
@@ -624,7 +692,7 @@ function renderAI(r, sp) {
 function renderRows() {
   $("#rows").innerHTML = Object.keys(S.findings).sort().map((id) => {
     const f = S.findings[id];
-    return `<tr><td>${esc(LABEL[id])}</td><td class="st ${f.status}">${ST_KO[f.status] || ""}</td><td>${esc(f.summary)}</td></tr>`;
+    return `<tr><td>${esc(LABEL[id])}</td><td><span class="st ${f.status}">${ST_KO[f.status] || ""}</span></td><td>${esc(f.summary)}</td></tr>`;
   }).join("");
 }
 
@@ -644,12 +712,32 @@ async function refreshStatus() {
     status = await api("/api/status");
     const a = status.ai || {};
     $("#ai").dataset.state = a.state || "unknown";
-    $("#ai-text").textContent = (AI_KO[a.state] || "AI") + (a.source === "gemini" ? " · Gemini" : "");
+    $("#ai-text").textContent = (AI_KO[a.state] || "AI") + (a.source === "gemini" ? " (Gemini)" : "");
     $("#ai-detail").textContent = a.detail || "";
     $("#privacy").textContent = a.source === "gemini"
-      ? "검사 기록은 이 PC에만 저장돼요. AI 판단을 위해 검사 요약(공유기 주소·IP·DNS 서버 포함)을 Google Gemini로 보내요. 인터넷이 안 되면 이 PC의 AI만 써요. 개발 도구에서 끌 수 있어요."
-      : "검사 기록은 이 PC에만 저장돼요. 속도를 잴 때만 speed.cloudflare.com에서 시험용 데이터를 받아요.";
+      ? "기록은 이 PC에만 남아요. AI 판단에는 검사 요약(공유기 주소, IP, DNS 포함)을 Gemini로 보내요."
+      : "기록은 이 PC에만 남아요. 속도 측정에만 speed.cloudflare.com을 써요.";
   } catch { /* 서버가 잠깐 바쁠 수 있음 */ }
+}
+
+async function loadAiUsage() {
+  try {
+    const u = await api("/api/ai/usage");
+    const g = u.by_source.gemini, l = u.by_source.local;
+    const sec = (ms) => ms != null ? `${(ms / 1000).toFixed(1)}초` : "-";
+    const line = (name, s) => `${name} ${s.ok}번${s.calls > s.ok ? ` (실패 ${s.calls - s.ok}번)` : ""}, 평균 ${sec(s.avg_ms)}`;
+    const fb = Object.entries(u.fallbacks || {}).map(([k, v]) => `${k} ${v}번`).join(", ");
+    $("#ai-usage-sum").textContent = !u.total ? "아직 AI를 쓴 기록이 없어요."
+      : `${line("Gemini", g)}. ${line("로컬", l)}.${u.gemini_share != null ? ` Gemini 비율 ${u.gemini_share}%.` : ""}${fb ? ` 로컬로 넘긴 이유: ${fb}.` : ""}`;
+    $("#ai-usage-table").hidden = !u.recent.length;
+    $("#ai-usage-rows").innerHTML = u.recent.map((r) => `<tr>
+      <td>${esc(String(r.created_at || "").slice(5, 16).replace("T", " "))}</td>
+      <td>${esc(u.purpose_ko[r.purpose] || r.purpose || "기타")}</td>
+      <td>${r.source === "gemini" ? "Gemini" : "로컬"}<small>${esc(r.model || "")}</small></td>
+      <td class="num">${sec(r.ms)}</td>
+      <td>${r.ok ? "성공" : "실패"}${r.fallback ? `<small>${esc(r.fallback)}</small>` : ""}${!r.ok && r.error ? `<small>${esc(r.error.slice(0, 60))}</small>` : ""}</td>
+    </tr>`).join("");
+  } catch { /* 집계를 못 읽어도 진단은 됨 */ }
 }
 
 async function loadExtAi() {
@@ -667,7 +755,13 @@ async function loadExtAi() {
 }
 
 async function init() {
-  drawTrace();
+  $("#cancel").onclick = cancelJob;
+  $("#campus-list-btn").onclick = () => {
+    const open = $("#campus-list").hidden;
+    $("#campus-list").hidden = !open;
+    $("#campus-list-btn").setAttribute("aria-expanded", String(open));
+    if (open) loadCampusList();
+  };
   try {
     const [st, cat] = await Promise.all([api("/api/status"), api("/api/catalog")]);
     status = st;
@@ -688,6 +782,7 @@ async function init() {
   document.querySelectorAll(".choice").forEach((b) => b.addEventListener("click", () => start(b.dataset.auto)));
   $("#check-only").addEventListener("click", () => start("check"));
   loadExtAi();
+  loadAiUsage();
   loadCampusCount();
   $("#campus-form").addEventListener("submit", (e) => {
     e.preventDefault();
@@ -718,7 +813,7 @@ async function init() {
   });
   $("#again").addEventListener("click", () => { show("home"); document.querySelector(".choice").focus(); });
   $("#doc-copy").addEventListener("click", async () => {
-    try { await navigator.clipboard.writeText($("#doc-text").textContent); $("#doc-copy").textContent = "복사했어요"; }
+    try { await navigator.clipboard.writeText($("#doc-text").textContent); $("#doc-copy .lbl").textContent = "복사했어요"; $("#doc-copy").title = "복사했어요"; }
     catch { fail("복사하지 못했어요. 글을 직접 선택해 복사해 주세요."); }
   });
 }

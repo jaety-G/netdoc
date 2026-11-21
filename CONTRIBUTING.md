@@ -19,7 +19,7 @@
    git config user.email "내 GitHub 이메일"
    git config --global --add safe.directory E:/netdoc
    ```
-4. AI 모델: `ollama pull qwen3.5:4b` (약 3GB, 한 번만). netdoc 모델은 넷닥이 처음 켜질 때 `ai\Modelfile`로 자동으로 만든다
+4. AI 모델: `ollama pull gemma4:e2b` (Ollama 0.20 이상, 한 번만). netdoc 모델은 넷닥이 처음 켜질 때 `ai\Modelfile`로 자동으로 만든다
 5. 확인: `python -m pip install -r requirements.txt` → `python -m pytest` (모두 통과해야 정상) → `시작.bat`
 
 ## 2. 매일 작업 흐름

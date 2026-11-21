@@ -18,6 +18,7 @@ from checks.c02_wifi import band_of, band_peer, bss_score, channel_of
 from checks.runner import run_all
 from prescriptions import engine
 from . import speed as speed_mode
+import netdoc_cancel
 
 MAX_TRIES = 3
 MIN_QUALITY = 30          # 이보다 약한 공유기는 붙어 보지도 않음
@@ -88,7 +89,7 @@ class SimRoamBackend(speed_mode.SimSpeedBackend):
         self.cur = (self.bss.get("current") or {}).get("bssid")
         self.speeds = speeds or {}
 
-    def scan(self) -> dict:
+    def scan(self, ies: bool = False) -> dict:
         return dict(self.bss, current=dict(self.bss.get("current") or {}, bssid=self.cur))
 
     def call(self, rx, action, args, chosen_by):
@@ -142,6 +143,8 @@ def run_roam(findings: list, *, backend, emit: Callable[[str, dict], None], max_
     best, best_ap = base, cur
     trials = []
     for c in cands:
+        if netdoc_cancel.requested():      # 취소: 남은 공유기는 시도하지 않고, 아래 묶음 풀기는 그대로 함
+            break
         args = {"Bssid": c["bssid"], "WifiProfile": c["profile"]}
         guid = (getattr(backend, "ctx", {}).get("adapter") or {}).get("guid")
         if guid:

@@ -28,7 +28,7 @@ from .orchestrator import Busy, Orchestrator
 HOST = "127.0.0.1"
 PORT = 8765
 WEB = netdoc_paths.WEB_DIR
-VERSION = "0.3.0"
+VERSION = "0.9.0"   # 버전 기록은 README의 "버전 기록" (0.기능.수정, 대회 제출판이 1.0.0)
 
 
 class ApplyIn(BaseModel):
@@ -50,7 +50,7 @@ class AiSettingsIn(BaseModel):
 
 
 class CampusIn(BaseModel):
-    kind: str = "recommend"         # record 여기 기록하기 / recommend 어디로 가면 잘 터질까
+    kind: str = "recommend"         # record 여기 기록 / recommend 잘 터지는 곳 찾기
     place: str = ""
     mode: str = "live"
     sim: str | None = None
@@ -69,27 +69,36 @@ class DiagnoseIn(BaseModel):
 
 
 def create_app(*, store: Store | None = None, llm: OllamaClient | None = None, runs_dir=None,
-               port: int = PORT, warmup: bool = True) -> FastAPI:
+               port: int = PORT, warmup: bool = True, assistant=None) -> FastAPI:
+    """warmup=False(테스트): AI 예열도, 비서의 배경 작업(수업 전 묻기·고정 지키기)도 띄우지 않음"""
     store = store or Store()
     if llm is None:
         # 외부 AI(Gemini) 먼저, 인터넷이 안 되거나 실패하면 로컬 AI(Ollama netdoc)
         from ai.gemini import HybridClient
         llm = HybridClient(OllamaClient())
+    if hasattr(llm, "on_call"):        # 모든 AI 호출을 기록 (모델, 걸린 시간, 성공 여부)
+        llm.on_call = store.save_ai_call
     orch = Orchestrator(store, llm=llm, runs_dir=runs_dir)
     orch.version = VERSION
     allowed_hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
     allowed_origins = {f"http://{h}" for h in allowed_hosts}
+
+    from .assist_api import make_assistant, make_router
+    asst = assistant or make_assistant(store, llm, orch, background=warmup)
 
     @asynccontextmanager
     async def lifespan(_app):
         if warmup:
             orch.warmup_async()
         yield
+        asst.stop()             # 넷닥을 끄면 고정한 공유기를 풀어 둠
 
     app = FastAPI(title="NetDoc", version=VERSION, docs_url=None, redoc_url=None, openapi_url=None,
                   lifespan=lifespan)
     app.state.orch = orch
     app.state.store = store
+    app.state.assistant = asst
+    app.include_router(make_router(lambda: asst))
 
     @app.middleware("http")
     async def local_only(request: Request, call_next):
@@ -126,14 +135,29 @@ def create_app(*, store: Store | None = None, llm: OllamaClient | None = None, r
     @app.get("/api/campus/places")
     def campus_places():
         from modes.campus import place_stats
+        from modes import apinfo
         recs = store.places()
-        return {"places": place_stats(recs), "records": [{k: v for k, v in r.items() if k != "fingerprint"} for r in recs]}
+        names = apinfo.labels(recs)
+        rows = []
+        for r in recs:
+            ann = ((r.get("aps_info") or {}).get(r.get("bssid") or "") or {}).get("name")
+            rows.append({k: v for k, v in r.items() if k not in ("fingerprint", "aps_info")}
+                        | {"label": apinfo.name_of(r.get("bssid"), names, ann),
+                           "nearby": len(r.get("aps_info") or {}) or r.get("aps")})
+        from modes.campus import ap_groups
+        return {"places": place_stats(recs), "records": rows, "groups": ap_groups(recs, names)}
 
     @app.delete("/api/campus/records/{rec_id}")
     def campus_delete(rec_id: int):
         if not store.delete_place_record(rec_id):
             raise HTTPException(404, "기록이 없어요")
         return {"ok": True}
+
+    @app.get("/api/ai/usage")
+    def ai_usage():
+        """개발 도구: Gemini 몇 번, 로컬 몇 번, 평균 몇 초, 로컬로 넘긴 이유"""
+        from ai.usage import PURPOSE_KO
+        return store.ai_usage() | {"purpose_ko": PURPOSE_KO}
 
     @app.get("/api/ai/settings")
     def ai_settings():
@@ -202,6 +226,14 @@ def create_app(*, store: Store | None = None, llm: OllamaClient | None = None, r
         except ValueError as e:
             raise HTTPException(400, str(e))
         return {"job_id": job.id}
+
+    @app.post("/api/jobs/{job_id}/cancel")
+    def cancel(job_id: str):
+        """취소 버튼: 설정을 바꾸기 전이면 바로, 바꾸는 중이면 지금 처방을 확인까지 마치고 멈춤"""
+        r = orch.cancel(job_id)
+        if r is None:
+            raise HTTPException(404, "작업이 없습니다")
+        return r
 
     @app.post("/api/jobs/{job_id}/answer")
     def answer(job_id: str, body: AnswerIn):

@@ -74,7 +74,7 @@ class _Handler(BaseHTTPRequestHandler):
         self.wfile.write(b)
 
     def do_GET(self):
-        self._send(200, {"models": [{"name": "netdoc:latest"}, {"name": "qwen3.5:4b"}]})
+        self._send(200, {"models": [{"name": "netdoc:latest"}, {"name": "gemma4:e2b"}]})
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -226,3 +226,18 @@ def test_guide_and_symptom_helpers():
     s = read_symptom("줌만 끊겨요", "sites: x", ["sites"], C({"mode": "A", "probes": ["sites", "nope"], "sites": ["줌"], "why": "w"}))
     assert s["mode"] == "A" and s["probes"] == ["sites"] and s["source"] == "ai"
     assert read_symptom("느려요", "", ["sites"], C({"mode": "Z", "probes": [], "sites": [], "why": ""}))["source"] == "rule"
+
+
+def test_base_model_change_rebuilds_netdoc(monkeypatch):
+    """Modelfile의 기반 모델을 바꾸면(qwen3.5:4b → gemma4:e2b) 지시문이 같아도 netdoc 모델을 다시 만든다"""
+    from ai import netdoc
+    c = netdoc.OllamaClient()
+    system = netdoc.modelfile_system(netdoc.MODELFILE.read_text(encoding="utf-8"))
+    info = {"system": system, "details": {"family": "qwen35", "families": ["qwen35"]}}
+    monkeypatch.setattr(c, "_request", lambda *a, **k: info)
+    assert netdoc.modelfile_base(netdoc.MODELFILE.read_text(encoding="utf-8")) == "gemma4:e2b"
+    assert c.model_up_to_date() is False
+    info["details"] = {"family": "gemma4", "families": ["gemma4"]}
+    assert c.model_up_to_date() is True
+    info["details"] = {}
+    assert c.model_up_to_date() is True        # 모르면 같다고 봄

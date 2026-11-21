@@ -145,3 +145,53 @@ def test_settings_api_saves_key_masked(tmp_path, monkeypatch):
     assert st["state"] == "ready" and st["source"] == "gemini"
     r = c.post("/api/ai/settings", json={"external": False}, headers=H).json()
     assert r["external"] is False and r["external_on"] is False
+
+
+def test_hybrid_records_every_call_with_model_time_result_and_fallback():
+    """모든 AI 호출 기록: Gemini 성공, Gemini 실패 → 로컬(넘긴 이유), 예상 못 한 오류도 로컬로"""
+    from ai import usage
+    calls = []
+    h = hybrid()
+    h.on_call = calls.append
+    with usage.purpose("guide"):
+        h.chat_custom("s", "x", {"type": "object"})
+    assert calls[-1]["source"] == "gemini" and calls[-1]["ok"] and calls[-1]["purpose"] == "guide"
+    assert calls[-1]["model"] == "gemini-test" and calls[-1]["ms"] >= 0
+    h.gemini.fail = ExternalDown("HTTP 429", "quota")
+    h.chat("x")
+    assert [(c["source"], c["ok"], c["fallback"]) for c in calls[-2:]] == [("gemini", False, ""),
+                                                                         ("local", True, "무료 사용량 초과")]
+    h.chat("x")                                                      # 쉬는 동안: Gemini는 부르지 않고 이유만
+    assert calls[-1]["source"] == "local" and calls[-1]["fallback"].startswith("잠시 쉬는 중")
+    h2 = hybrid()
+    h2.on_call = calls.append
+    h2.gemini.fail = ValueError("뜻밖의 오류")
+    assert h2.chat("x")["source"] == "local" and calls[-1]["fallback"] == "Gemini 처리 오류"
+    assert h2.rest_until == 0.0                                      # 예상 못 한 오류는 쉬지 않음
+    nokey = hybrid(key="")
+    nokey.on_call = calls.append
+    nokey.chat("x")
+    assert calls[-1]["fallback"] == "키 없음"
+
+
+def test_usage_api_counts_gemini_and_local(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    import netdoc_paths
+    from server.main import create_app
+    from storage import Store
+    monkeypatch.setattr(netdoc_paths, "DATA", tmp_path)
+    st = Store(tmp_path / "t.db")
+    for c in [{"purpose": "guide", "source": "gemini", "model": "gemini-3.5-flash-lite", "ms": 2000, "ok": True},
+              {"purpose": "diagnose", "source": "gemini", "model": "gemini-3.5-flash-lite", "ms": 900, "ok": False,
+               "error": "HTTP 429"},
+              {"purpose": "diagnose", "source": "local", "model": "netdoc", "ms": 40000, "ok": True,
+               "fallback": "무료 사용량 초과"}]:
+        st.save_ai_call(c)
+    h = hybrid()
+    c = TestClient(create_app(store=st, llm=h, runs_dir=tmp_path / "runs", warmup=False))
+    assert h.on_call is not None
+    u = c.get("/api/ai/usage", headers={"host": "127.0.0.1:8765"}).json()
+    assert u["by_source"]["gemini"] == {"calls": 2, "ok": 1, "avg_ms": 2000, "models": ["gemini-3.5-flash-lite"]}
+    assert u["by_source"]["local"]["avg_ms"] == 40000 and u["gemini_share"] == 50
+    assert u["fallbacks"] == {"무료 사용량 초과": 1} and u["recent"][0]["source"] == "local"
+    assert u["purpose_ko"]["guide"] == "직접 고치는 방법"

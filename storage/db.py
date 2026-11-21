@@ -45,7 +45,11 @@ CREATE TABLE IF NOT EXISTS speeds (
 );
 CREATE TABLE IF NOT EXISTS places (
     id INTEGER PRIMARY KEY AUTOINCREMENT, place TEXT, created_at TEXT, ssid TEXT, bssid TEXT, quality INTEGER,
-    down_mbps REAL, gw_ms REAL, school_quality INTEGER, aps INTEGER, fingerprint TEXT
+    down_mbps REAL, gw_ms REAL, school_quality INTEGER, aps INTEGER, fingerprint TEXT, aps_info TEXT
+);
+CREATE TABLE IF NOT EXISTS ai_calls (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT, purpose TEXT, source TEXT, model TEXT, ms INTEGER,
+    ok INTEGER, error TEXT, fallback TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_diag_run ON diagnoses(run_id);
 CREATE INDEX IF NOT EXISTS idx_speeds_ssid ON speeds(ssid, created_at);
@@ -64,6 +68,9 @@ class Store:
         self._db = sqlite3.connect(self.path, check_same_thread=False)
         self._db.row_factory = sqlite3.Row
         self._db.executescript(SCHEMA)
+        cols = {r[1] for r in self._db.execute("PRAGMA table_info(places)")}
+        if "aps_info" not in cols:           # 11/16 이전 기록: 주변 공유기 이름·채널 칸 추가
+            self._db.execute("ALTER TABLE places ADD COLUMN aps_info TEXT")
         self._db.commit()
 
     def close(self):
@@ -101,6 +108,36 @@ class Store:
                 (run_id, rx_id, int(approved), _j(backup), _j(result), int(rolled_back),
                  datetime.now().isoformat(timespec="seconds")))
 
+    def save_ai_call(self, c: dict) -> None:
+        """AI 호출 하나 (ai/gemini.py HybridClient → ai/usage.py): 어느 AI가, 무슨 일에, 몇 ms, 성공했는지"""
+        with self._lock, self._db:
+            self._db.execute(
+                "INSERT INTO ai_calls (created_at,purpose,source,model,ms,ok,error,fallback) VALUES (?,?,?,?,?,?,?,?)",
+                (datetime.now().isoformat(timespec="seconds"), c.get("purpose") or "", c.get("source") or "",
+                 c.get("model") or "", int(c.get("ms") or 0), 1 if c.get("ok") else 0, c.get("error") or "",
+                 c.get("fallback") or ""))
+
+    def ai_usage(self, recent: int = 10) -> dict:
+        """개발 도구의 'AI 사용 집계': Gemini·로컬 각각 횟수, 성공, 평균 시간, 로컬로 넘긴 이유, 최근 호출"""
+        with self._lock:
+            rows = [dict(r) for r in self._db.execute("SELECT * FROM ai_calls ORDER BY id").fetchall()]
+        out = {"total": len(rows), "by_source": {}, "fallbacks": {}, "by_purpose": {}, "recent": rows[-recent:][::-1]}
+        for src in ("gemini", "local"):
+            rs = [r for r in rows if r["source"] == src]
+            ok = [r for r in rs if r["ok"]]
+            out["by_source"][src] = {"calls": len(rs), "ok": len(ok),
+                                     "avg_ms": int(sum(r["ms"] for r in ok) / len(ok)) if ok else None,
+                                     "models": sorted({r["model"] for r in rs if r["model"]})}
+        for r in rows:
+            if r["source"] == "local" and r["fallback"]:
+                out["fallbacks"][r["fallback"]] = out["fallbacks"].get(r["fallback"], 0) + 1
+            p = out["by_purpose"].setdefault(r["purpose"] or "", {"gemini": 0, "local": 0})
+            if r["source"] in p and r["ok"]:
+                p[r["source"]] += 1
+        done = out["by_source"]["gemini"]["ok"] + out["by_source"]["local"]["ok"]
+        out["gemini_share"] = round(out["by_source"]["gemini"]["ok"] / done * 100) if done else None
+        return out
+
     def save_speeds(self, rows: list[dict], source: str) -> None:
         """이 와이파이에서 실제로 잰 다운로드 속도 (속도 등급의 기준, modes/grade.py)"""
         now = datetime.now().isoformat(timespec="seconds")
@@ -125,14 +162,15 @@ class Store:
         from modes.campus import to_row
         with self._lock, self._db:
             cur = self._db.execute(
-                "INSERT INTO places (place,created_at,ssid,bssid,quality,down_mbps,gw_ms,school_quality,aps,fingerprint) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?)", to_row(rec))
+                "INSERT INTO places (place,created_at,ssid,bssid,quality,down_mbps,gw_ms,school_quality,aps,fingerprint,"
+                "aps_info) VALUES (?,?,?,?,?,?,?,?,?,?,?)", to_row(rec))
             return int(cur.lastrowid)
 
     def places(self) -> list[dict]:
         with self._lock:
             rows = self._db.execute("SELECT * FROM places ORDER BY id").fetchall()
-        return [{k: r[k] for k in r.keys()} | {"fingerprint": json.loads(r["fingerprint"] or "{}")} for r in rows]
+        return [{k: r[k] for k in r.keys()} | {"fingerprint": json.loads(r["fingerprint"] or "{}"),
+                                               "aps_info": json.loads(r["aps_info"] or "{}")} for r in rows]
 
     def delete_place_record(self, rec_id: int) -> bool:
         with self._lock, self._db:

@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from typing import Callable
 
 import netdoc_paths
+import netdoc_cancel
 from checks.diagnose import rule_diagnosis
 from checks.models import Finding, Status
 from checks.runner import Run, run_all
@@ -350,6 +351,8 @@ def execute(rx_ids: list[str], *, run_id: str, findings: list[Finding], final: d
                 s.status, s.path, s.message = "report", str(p), "신고서를 만들었습니다"
             elif resolved_by:
                 s.status, s.message = "skipped", f"{resolved_by}로 해결되어 적용하지 않음"
+            elif netdoc_cancel.requested():
+                s.status, s.message = "skipped", "취소해서 하지 않음"
             else:
                 ok, why = applicable(s.rx, current)
                 if not ok:

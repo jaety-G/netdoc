@@ -21,6 +21,7 @@ import urllib.error
 import urllib.request
 
 import netdoc_paths
+from ai import usage
 from checks.models import Finding, Status
 from checks.summary import llm_text
 from prescriptions.catalog import CATALOG as RX
@@ -31,10 +32,21 @@ MODEL = "netdoc"
 KEEP_ALIVE = "30m"          # 모델을 메모리에 올려 둔다 (CPU에서 다시 올리는 데 수 초)
 TIMEOUT_SEC = 180
 RETRIES = 2                 # 형식 오류 시 재시도 횟수 (총 3번 시도)
-THINK = False               # qwen 계열 생각 모드 끔: CPU에서 답이 몇 배 길어짐
+THINK = False               # 생각 모드 끔 (Gemma 4·Qwen 등): CPU에서 답이 몇 배 길어짐
 
 SCHEMA = json.loads((netdoc_paths.AI_DIR / "schema.json").read_text(encoding="utf-8"))
 MODELFILE = netdoc_paths.AI_DIR / "Modelfile"
+
+
+def modelfile_base(text: str) -> str:
+    """Modelfile의 기반 모델 (FROM gemma4:e2b → 'gemma4:e2b')"""
+    m = re.search(r"^\s*FROM\s+(\S+)", text, re.M)
+    return m.group(1).strip() if m else ""
+
+
+def _family_key(name: str) -> str:
+    """'gemma4:e2b' → 'gemma', 'qwen3.5:4b' → 'qwen' (Ollama details.family와 비교용 글자만)"""
+    return re.sub(r"[^a-z]", "", name.split(":")[0].split("/")[-1].lower())
 
 
 def modelfile_system(text: str) -> str:
@@ -195,9 +207,17 @@ class OllamaClient:
             return False if e.code == 404 else None
         except Exception:
             return None
+        text = MODELFILE.read_text(encoding="utf-8")
         system = info.get("system") or modelfile_system(info.get("modelfile", ""))
-        want = modelfile_system(MODELFILE.read_text(encoding="utf-8"))
-        return _norm(system) == _norm(want)
+        if _norm(system) != _norm(modelfile_system(text)):
+            return False
+        # 기반 모델이 바뀌었는지 (예: qwen3.5:4b → gemma4:e2b). 알 수 없으면 같다고 봄
+        d = info.get("details") or {}
+        fams = [str(x).lower() for x in [d.get("family"), *(d.get("families") or [])] if x]
+        want = _family_key(modelfile_base(text))
+        if fams and want and not any(want in re.sub(r"[^a-z]", "", f) for f in fams):
+            return False
+        return True
 
     def sync_model(self) -> str:
         """Modelfile이 바뀌었으면 'ollama create'로 netdoc 모델을 다시 만든다 (새 원인·처방을 AI에 알려 주기)."""
@@ -210,7 +230,11 @@ class OllamaClient:
         p = subprocess.run([exe, "create", self.model, "-f", str(MODELFILE)], capture_output=True, timeout=600,
                            cwd=str(MODELFILE.parent), **kw)
         if p.returncode != 0:
-            raise RuntimeError((p.stderr or p.stdout).decode("utf-8", errors="replace")[-300:])
+            msg = (p.stderr or p.stdout).decode("utf-8", errors="replace")[-300:]
+            base = modelfile_base(MODELFILE.read_text(encoding="utf-8"))
+            if "not found" in msg.lower() or "pull" in msg.lower():
+                msg = f"기반 모델 {base}이(가) 없음: 'ollama pull {base}' 를 먼저 실행 ({msg.strip()[-120:]})"
+            raise RuntimeError(msg)
         return "updated"
 
     def warmup(self) -> float:
@@ -287,8 +311,9 @@ def plan_probes(text: str, catalog: str, ids: list[str], client: "OllamaClient",
         "probes": {"type": "array", "items": {"type": "string", "enum": ids}},
         "why": {"type": "string"}}, "required": ["hypotheses", "probes", "why"]}
     try:
-        resp = client.chat_custom(PROBE_SYSTEM, f"{text}\n\n[추가 검사 목록]\n{catalog}", schema,
-                                    **_kw(cancel, client.chat_custom))
+        with usage.purpose("probe_plan"):
+            resp = client.chat_custom(PROBE_SYSTEM, f"{text}\n\n[추가 검사 목록]\n{catalog}", schema,
+                                        **_kw(cancel, client.chat_custom))
         obj = extract_json((resp.get("message") or {}).get("content", ""))
     except Cancelled:
         raise
@@ -318,8 +343,9 @@ def plan_followup(text: str, catalog: str, ids: list[str], client: "OllamaClient
         "done": {"type": "boolean"}, "probes": {"type": "array", "items": {"type": "string", "enum": ids}},
         "finding": {"type": "string"}}, "required": ["done", "probes", "finding"]}
     try:
-        resp = client.chat_custom(FOLLOWUP_SYSTEM, f"{text}\n\n[아직 안 한 추가 검사]\n{catalog}", schema,
-                                    **_kw(cancel, client.chat_custom))
+        with usage.purpose("probe_followup"):
+            resp = client.chat_custom(FOLLOWUP_SYSTEM, f"{text}\n\n[아직 안 한 추가 검사]\n{catalog}", schema,
+                                        **_kw(cancel, client.chat_custom))
         obj = extract_json((resp.get("message") or {}).get("content", ""))
     except Cancelled:
         raise
@@ -349,8 +375,9 @@ def write_guide(text: str, diag: dict, client: "OllamaClient", cancel=None) -> d
         "required": ["title", "cause", "evidence", "steps"]}
     content = f"{text}\n\n[찾은 원인]\n{diag.get('title')}: {diag.get('cause')}"
     try:
-        resp = client.chat_custom(GUIDE_SYSTEM, content, schema,
-                                    **_kw(cancel, client.chat_custom))
+        with usage.purpose("guide"):
+            resp = client.chat_custom(GUIDE_SYSTEM, content, schema,
+                                        **_kw(cancel, client.chat_custom))
         obj = extract_json((resp.get("message") or {}).get("content", ""))
     except Cancelled:
         raise
@@ -397,7 +424,8 @@ def read_symptom(text: str, catalog: str, ids: list[str], client: "OllamaClient 
         "sites": {"type": "array", "items": {"type": "string"}}, "why": {"type": "string"}},
         "required": ["mode", "probes", "sites", "why"]}
     try:
-        resp = client.chat_custom(SYMPTOM_SYSTEM, f"[증상]\n{text}\n\n[추가 검사 목록]\n{catalog}", schema)
+        with usage.purpose("symptom"):
+            resp = client.chat_custom(SYMPTOM_SYSTEM, f"[증상]\n{text}\n\n[추가 검사 목록]\n{catalog}", schema)
         obj = extract_json((resp.get("message") or {}).get("content", ""))
     except Exception:
         return symptom_fallback(text)
@@ -420,7 +448,8 @@ def plan_speed(facts: str, cands: list[str], client: "OllamaClient") -> dict | N
                                                 "reason": {"type": "string"}}, "required": ["order", "reason"]}
     lines = [facts, "", "[후보]"] + [f"{c} {RX[c].name}" for c in cands]
     try:
-        resp = client.chat_custom(SPEED_SYSTEM, "\n".join(lines), schema)
+        with usage.purpose("speed_plan"):
+            resp = client.chat_custom(SPEED_SYSTEM, "\n".join(lines), schema)
         obj = extract_json((resp.get("message") or {}).get("content", ""))
     except Exception:
         return None
@@ -528,7 +557,8 @@ def diagnose(findings: list[Finding], client: OllamaClient | None = None, retrie
     raw = ""
     for attempt in range(1, retries + 2):
         try:
-            resp = client.chat(text, **_kw(cancel, client.chat))
+            with usage.purpose("diagnose"):
+                resp = client.chat(text, **_kw(cancel, client.chat))
         except Cancelled:
             return {"ok": False, "cancelled": True, "error": "규칙 처방으로 해결되어 AI 판단을 멈춤", "errors": errors,
                     "attempts": attempt, "duration_ms": int((time.perf_counter() - t0) * 1000), "raw": raw, "input": text}

@@ -20,6 +20,7 @@ from checks.models import Finding
 from checks.runner import Run
 from prescriptions import engine
 from prescriptions.catalog import CATALOG, applicable
+import netdoc_cancel
 
 MAX_ROUNDS = 3
 WORKAROUNDS = ("P19", "P22")   # 원인을 고치지 않는 우회·전부 초기화는 뒤로
@@ -130,6 +131,9 @@ def run_repair(run: Run, *, backend, emit: Callable[[str, dict], None], ai_fn: A
 
     try:
         for n in range(1, max_rounds + 1):
+            if netdoc_cancel.requested():
+                stop = "cancelled"
+                break
             findings = cur.findings
             rule = rule_diagnosis(findings)
             # 정상이거나, 남은 것이 '주의'인데 고칠 처방이 없으면 끝 (예: DNS를 고친 뒤 남은 끊김 기록 '주의')
@@ -309,6 +313,8 @@ def summarize(stop: str, first: dict, last: dict, guide: dict | None = None) -> 
         return f"고쳤어요: {first['title']}" + note
     if stop == "reboot":
         return "네트워크 설정을 초기화했어요. PC를 다시 시작하면 적용돼요."
+    if stop == "cancelled":
+        return "취소했어요."
     if not last.get("fixable", True):
         return f"PC에서는 고칠 수 없는 문제예요: {last['title']}"
     if stop == "guide" and last["status"] == "주의":

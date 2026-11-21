@@ -197,6 +197,7 @@ class HybridClient:
         self.disabled_reason = ""
         self.last_source = ""
         self.last_error = ""
+        self.on_call = None             # 호출 기록 받는 곳 (server/main.py가 저장소 save_ai_call을 연결)
         self.configure(settings or load_settings())
 
     # 설정 바꾸기 (화면에서 키를 넣거나 외부 AI를 끄면)
@@ -221,43 +222,96 @@ class HybridClient:
         from ai.netdoc import MODELFILE, modelfile_system
         return modelfile_system(MODELFILE.read_text(encoding="utf-8"))
 
+    def _record(self, source: str, model: str, t0: float, ok: bool, error: str = "", fallback: str = "") -> None:
+        if self.on_call is None:
+            return
+        from ai import usage
+        try:
+            self.on_call({"purpose": usage.current(), "source": source, "model": model,
+                          "ms": int((time.perf_counter() - t0) * 1000), "ok": ok, "error": error[:200],
+                          "fallback": fallback})
+        except Exception:
+            pass                        # 기록 실패가 진단을 막지 않게
+
+    def _skip_reason(self) -> str:
+        """Gemini를 건너뛰는 이유 (빈 문자열이면 Gemini를 씀)"""
+        if not self.gemini:
+            return "키 없음"
+        if not self.settings.get("external", True):
+            return "외부 AI 꺼짐"
+        if self.disabled_reason:
+            return self.disabled_reason
+        if time.monotonic() < self.rest_until:
+            return "잠시 쉬는 중 (" + (self.last_error or "앞 호출 실패")[:60] + ")"
+        return ""
+
     def _try_external(self, fn):
-        if not self.external_on or time.monotonic() < self.rest_until:
-            return None
+        """기본은 Gemini. 쓸 수 없으면 (None, 이유)를 돌려주고 부르는 쪽이 로컬로"""
+        from ai.netdoc import Cancelled
+        skip = self._skip_reason()
+        if skip:
+            return None, skip
+        t0 = time.perf_counter()
+        model = self.gemini.model or "gemini"
         try:
             r = fn()
             self.last_source, self.last_error = "gemini", ""
-            return r
+            self._record("gemini", (r or {}).get("model") or self.gemini.model or model, t0, True)
+            return r, ""
+        except Cancelled:
+            raise
         except ExternalDown as e:
             self.last_error = str(e)
             if e.kind == "auth":
                 self.disabled_reason = "Gemini 키가 맞지 않음"
             else:
                 self.rest_until = time.monotonic() + (CONNECT_FAIL_REST_SEC if e.kind == "net" else QUOTA_REST_SEC)
-            return None
+            why = {"net": "인터넷 연결 안 됨", "quota": "무료 사용량 초과", "auth": "키 오류",
+                   "server": "Gemini 서버 오류"}.get(e.kind, "Gemini 응답 오류")
+            self._record("gemini", model, t0, False, str(e), "")
+            return None, why
+        except Exception as e:          # 예상 못 한 오류도 로컬로 넘김 (쉬지는 않음)
+            self.last_error = f"{type(e).__name__}: {e}"
+            self._record("gemini", model, t0, False, self.last_error, "")
+            return None, "Gemini 처리 오류"
 
-    def _local(self, name: str, *a, cancel=None, **kw):
+    def _local(self, name: str, *a, cancel=None, why: str = "", **kw):
         from ai.netdoc import _kw
         f = getattr(self.local, name)
-        r = f(*a, **kw, **_kw(cancel, f))
+        t0 = time.perf_counter()
+        lm = getattr(self.local, "model", "netdoc")
+        try:
+            r = f(*a, **kw, **_kw(cancel, f))
+        except Exception as e:
+            self._record("local", lm, t0, False, f"{type(e).__name__}: {e}", why)
+            raise
         self.last_source = "local"
+        ok = not (isinstance(r, dict) and r.get("error"))
+        self._record("local", (r or {}).get("model") or lm if isinstance(r, dict) else lm, t0, ok,
+                     (r or {}).get("error", "") if isinstance(r, dict) else "", why)
         if isinstance(r, dict):
             r.setdefault("source", "local")
         return r
 
     def chat(self, content: str, num_predict: int | None = None, cancel=None) -> dict:
-        if num_predict is None:
-            from ai.netdoc import SCHEMA
-            r = self._try_external(lambda: self.gemini.generate(self._system(), content, SCHEMA, cancel))
-            if r is not None:
-                return r
-        return self._local("chat", content, num_predict=num_predict, cancel=cancel)
-
-    def chat_custom(self, system: str, content: str, schema: dict, cancel=None) -> dict:
-        r = self._try_external(lambda: self.gemini.generate(system, content, schema, cancel))
+        if num_predict is not None:      # 예열(1토큰)은 로컬만, 기록하지 않음
+            from ai.netdoc import _kw
+            f = self.local.chat
+            r = f(content, num_predict=num_predict, **_kw(cancel, f))
+            if isinstance(r, dict):
+                r.setdefault("source", "local")
+            return r
+        from ai.netdoc import SCHEMA
+        r, why = self._try_external(lambda: self.gemini.generate(self._system(), content, SCHEMA, cancel))
         if r is not None:
             return r
-        return self._local("chat_custom", system, content, schema, cancel=cancel)
+        return self._local("chat", content, num_predict=None, cancel=cancel, why=why)
+
+    def chat_custom(self, system: str, content: str, schema: dict, cancel=None) -> dict:
+        r, why = self._try_external(lambda: self.gemini.generate(system, content, schema, cancel))
+        if r is not None:
+            return r
+        return self._local("chat_custom", system, content, schema, cancel=cancel, why=why)
 
     # 로컬 AI 관리는 그대로 (인터넷이 끊겼을 때 바로 쓸 수 있게 미리 올려 둔다)
     def available(self) -> dict:

@@ -1,0 +1,46 @@
+# NetDoc (넷닥) — Claude Code 작업 안내
+
+## 대화
+- 모든 대답은 한국어로. 전문 용어보다 쉬운 말로 (예: "부품으로 조립" 같은 개발자 말투 피하기).
+- 글(발표자료·README 문장)은 고치기 전에 먼저 알려 주고, 요청받았을 때만 고친다.
+
+## 무엇인가
+2026 안양대학교 AI 경진대회 출품작. Windows 노트북용 와이파이 비서.
+- 메인 기능(0.9.0): 채팅으로 부탁하면 AI가 작업 계획(언제·무엇을·얼마 동안·우선순위·제한)을 만들고 실행.
+  정해진 모드는 없다. 부탁은 무궁무진하므로 AI가 when/steps/until/goal/limits 칸을 매번 채운다 (`assist/plan.py`).
+- 강의실별 최적 공유기(BSSID) 학습: 밴딧(톰슨 샘플링, `assist/bandit.py`) + 자동 연결·지키기(`assist/runner.py`).
+- 고장 고치기(진단 C01~C10 → 처방 P01~P13)와 속도 개선은 부가 기능 ("고치기" 탭).
+- 설계 원칙: 판정은 규칙, 추론은 AI. AI가 틀리거나 꺼져도 규칙(`quick_parse`)으로 동작.
+
+## 구조
+- `assist/` 채팅 비서 (agent, plan, runner, bandit, brain, net(LiveNet/SimNet), timetable, service, db)
+- `server/` FastAPI, 127.0.0.1:8765 전용 (`main.py` VERSION, `assist_api.py` /api/assist/*)
+- `ai/` Gemini(`gemini.py`, 메인) + Ollama `gemma4:e2b` 로컬 대체(`netdoc.py`, `Modelfile`)
+- `gateway/` 명령 화이트리스트·인자 검사, `checks/ps/*.ps1` PowerShell 스크립트
+- `web/` 화면 (index.html, app.js, chat.js/css), `eval/` 로컬 LLM 비교, `tests/`
+- 문서: `docs/설계_방향.md`, `docs/해야할_일.md`, `docs/목적과_목표.md`, `README.md`
+
+## 실행·확인
+- 테스트: `python -m pytest` (전부 통과해야 함, 마지막 기준 346개)
+- 실행: `시작.bat`, exe 빌드: `build.bat` (PyInstaller, `netdoc.spec` — 새 모듈·웹 파일은 spec에도 추가)
+- Windows가 아닌 곳에서는 SimNet(가상 캠퍼스)·SimClock으로 동작
+
+## 꼭 지킬 것
+- PowerShell 스크립트는 ASCII만 (PowerShell 5.1).
+- Gemini API 키는 절대 커밋 금지 (`ai_settings.json`은 gitignore). 키는 URL이 아니라 `x-goog-api-key` 헤더로.
+  exe에 키를 넣지 않는다. 설정 GET은 가린 키만 돌려준다. `dist/NetDoc_data/ai_settings.json`의 키 값을 출력·인용하지 않는다.
+- 모든 PC 변경 명령은 gateway(화이트리스트·인자 검사·승인·백업)를 거친다.
+- 개인정보: 저장/연결 가능한 SSID만 기록, 핫스팟 이름은 저장 안 함 (`modes/campus.py` keepable).
+- 커밋·푸시는 사용자가 직접 한다. Claude는 커밋 메시지를 `.git/NETDOC_MSG.txt`에 써 둔다.
+  사용자는 `git add -A` → `git commit -F .git\NETDOC_MSG.txt` → `git push`.
+
+## 일정
+- 11/23 본선 진출 발표 → 12/1 18:00 최종 제출 (PPT 15장, 소스+README, 2분 영상) → 12/3 본선 (발표 5분·시연 5분·질의 5분)
+- 데이터는 공개·직접 수집·시뮬레이션만. 생성형 AI 사용 내역 공개 필요.
+- 검증 방법(예선 자료 10장): 채팅으로 부탁 → 실행 결과 확인, 40개 중 36개 이상 해결이 목표.
+
+## 남은 일 (제안만 된 것, 사용자 확인 후 진행)
+- 개인정보 대책: 입력 마스킹, 첫 사용 안내, 외부 AI 끄기 스위치, 보내는 문맥 줄이기, 기록 지우기 버튼(30일 보관)
+- 공유기 옮길 때 API 끊김: advisor는 Gemini 전용 + 짧은 타임아웃, 옮기는 중엔 채팅 미루기, 연결 실패 시 60초 휴식(CONNECT_FAIL_REST_SEC) 대신 짧은 재시도
+- 시연용: 지키기 실시간 그래프, 데모 초기화 버튼, 팀 수집 데이터 내보내기
+- 채팅 시험 40개 세트 만들고 실행 (`eval/utterances.json` 참고, 규칙만은 20/40)

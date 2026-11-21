@@ -58,7 +58,7 @@ def selftest() -> int:
             check("처방 스크립트 실행 (P02 백업 단계)", bool(r.data and r.data.get("ok")), (r.stderr or "")[:200])
         except Exception as e:
             check("처방 스크립트 실행 (P02 백업 단계)", False, f"{type(e).__name__}: {e}")
-    for name in ("index.html", "app.js", "style.css", "fonts/barlow-semi-condensed-latin-600-normal.woff2"):
+    for name in ("index.html", "app.js", "style.css", "tokens.css", "base.css", "fonts/pretendard-400.woff2"):
         check(f"화면 {name}", (P.WEB_DIR / name).is_file())
     check("AI 출력 형식 schema.json", (P.AI_DIR / "schema.json").is_file())
 

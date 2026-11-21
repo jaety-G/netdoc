@@ -30,6 +30,41 @@ def fingerprint(scan: dict | None) -> dict[str, int]:
     return out
 
 
+def nearby(scan: dict | None, current_bssid: str | None = None, limit: int = 15,
+           names: dict[str, str] | None = None) -> list[dict]:
+    """주변 공유기 목록 (지금 공유기 먼저, 나머지는 센 순서, 같은 주소는 한 번)
+    [{bssid, ssid, quality, band, channel, name, label, current}]
+    name: 공유기가 스스로 알린 이름, label: 화면에 쓸 이름 (알린 이름 → 장소 별명 → 없음)"""
+    from checks.c02_wifi import band_of, channel_of
+    from . import apinfo
+    cur = str(current_bssid or "").lower()
+    saved = {str(p) for p in ((scan or {}).get("profiles") or [])}
+    seen: dict[str, dict] = {}
+    for b in (scan or {}).get("bss") or []:
+        k = str(b.get("bssid") or "").lower()
+        if not k:
+            continue
+        q = int(b.get("quality") or 0)
+        if k not in seen or q > seen[k]["quality"]:
+            ann = apinfo.parse_ies(b.get("ies"))["name"]
+            seen[k] = {"bssid": k, "ssid": b.get("ssid") or "", "quality": q, "band": band_of(b.get("freq_khz")),
+                       "channel": b.get("channel") or channel_of(b.get("freq_khz")), "name": ann,
+                       "label": apinfo.name_of(k, names or {}, ann), "current": k == cur,
+                       "connectable": bool(b.get("ssid")) and b.get("ssid") in saved}
+    out = sorted(seen.values(), key=lambda x: (not x["current"], -x["quality"]))
+    return out[:limit] if limit else out
+
+
+def connectable(near: list[dict]) -> list[dict]:
+    """이 PC가 연결할 수 있는 와이파이만 (저장된 와이파이 이름과 같은 SSID, 지금 공유기 포함)"""
+    return [a for a in near if a["current"] or a.get("connectable")]
+
+
+def aps_info(near: list[dict]) -> dict:
+    """기록에 남길 주변 공유기 정보 {bssid: {ssid, name, band, channel, quality}}"""
+    return {a["bssid"]: {k: a.get(k) for k in ("ssid", "name", "band", "channel", "quality")} for a in near}
+
+
 def similarity(a: dict[str, int], b: dict[str, int]) -> float:
     """가중 자카드: 겹치는 공유기의 신호가 비슷할수록 1에 가깝고, 하나도 안 겹치면 0"""
     keys = set(a) | set(b)
@@ -52,12 +87,20 @@ def school_best(scan: dict | None) -> dict | None:
 def make_record(place: str, scan: dict, current: dict | None, measure: dict | None, when: datetime | None = None) -> dict:
     when = when or datetime.now()
     sb = school_best(scan)
+    near = nearby(scan, (current or {}).get("bssid"))
+    me = next((a for a in near if a["current"]), {})
     return {"place": place.strip()[:40], "created_at": when.isoformat(timespec="seconds"),
             "ssid": (current or {}).get("ssid"), "bssid": str((current or {}).get("bssid") or "").lower(),
             "quality": (current or {}).get("quality"), "down_mbps": (measure or {}).get("down_mbps"),
             "gw_ms": ((measure or {}).get("idle_gw") or {}).get("median_ms"),
             "school_quality": sb["quality"] if sb else None, "aps": len(fingerprint(scan)),
-            "fingerprint": fingerprint(scan)}
+            "band": me.get("band"), "channel": me.get("channel"), "ap_name": me.get("name"),
+            "aps_info": aps_info(keepable(near)), "fingerprint": fingerprint(scan)}
+
+
+def keepable(near: list[dict]) -> list[dict]:
+    """기록에 이름을 남겨도 되는 공유기: 학교 와이파이와 이 PC에 저장된 와이파이 (주변 개인 핫스팟 이름은 남기지 않음)"""
+    return [a for a in near if a["current"] or a.get("connectable") or a.get("ssid") in SCHOOL_SSIDS]
 
 
 def locate(scan: dict, records: list[dict]) -> dict:
@@ -81,6 +124,35 @@ def _period(iso: str) -> str:
     except (TypeError, ValueError):
         return "?"
     return "아침" if h < 11 else "점심" if h < 14 else "오후" if h < 18 else "저녁"
+
+
+def ap_groups(records: list[dict], names: dict[str, str] | None = None) -> list[dict]:
+    """모은 기록 보기: 장소마다 연결했던 공유기(BSSID)를 한 줄씩 (같은 장소·같은 BSSID 기록은 합침)
+    신호는 평균, 속도는 잰 기록의 중앙값. 장소는 최근에 기록한 곳부터, 장소 안에서는 빠른 공유기부터.
+    반환 [{place, last_at, aps: [{bssid, ssid, label, quality, down_mbps, n, n_speed, last_at, ids}]}]"""
+    from . import apinfo
+    groups: dict[tuple[str, str], list[dict]] = {}
+    for r in records:
+        groups.setdefault((r.get("place") or "", str(r.get("bssid") or "").lower()), []).append(r)
+    places: dict[str, dict] = {}
+    for (place, bssid), rs in groups.items():
+        rs = sorted(rs, key=lambda x: (x.get("created_at") or "", x.get("id") or 0))
+        qs = [int(x["quality"]) for x in rs if x.get("quality") is not None]
+        downs = [float(x["down_mbps"]) for x in rs if x.get("down_mbps") is not None]
+        last = rs[-1]
+        ann = ((last.get("aps_info") or {}).get(bssid) or {}).get("name")
+        ap = {"bssid": bssid, "ssid": last.get("ssid"), "label": apinfo.name_of(bssid, names or {}, ann) if bssid else None,
+              "quality": round(sum(qs) / len(qs)) if qs else None,
+              "down_mbps": round(statistics.median(downs), 1) if downs else None,
+              "n": len(rs), "n_speed": len(downs), "last_at": last.get("created_at"),
+              "ids": [x.get("id") for x in rs if x.get("id") is not None]}
+        g = places.setdefault(place, {"place": place, "last_at": "", "aps": []})
+        g["aps"].append(ap)
+        g["last_at"] = max(g["last_at"], ap["last_at"] or "")
+    out = sorted(places.values(), key=lambda g: g["last_at"], reverse=True)
+    for g in out:
+        g["aps"].sort(key=lambda a: (a["down_mbps"] is None, -(a["down_mbps"] or 0), -(a["quality"] or 0)))
+    return out
 
 
 def place_stats(records: list[dict], scan: dict | None = None) -> list[dict]:
@@ -150,7 +222,9 @@ def ai_pick(loc: dict, stats: list[dict], client, now: datetime | None = None) -
                                                "tips": {"type": "array", "items": {"type": "string"}}},
               "required": ["go", "why", "tips"]}
     try:
-        resp = client.chat_custom(CAMPUS_SYSTEM, facts_text(loc, stats, now), schema)
+        from ai import usage
+        with usage.purpose("campus"):
+            resp = client.chat_custom(CAMPUS_SYSTEM, facts_text(loc, stats, now), schema)
         obj = extract_json((resp.get("message") or {}).get("content", ""))
     except Exception:
         return None
@@ -177,4 +251,5 @@ def recommend(scan: dict, records: list[dict], client=None, emit: Callable[[str,
 
 def to_row(r: dict) -> tuple:
     return (r["place"], r["created_at"], r.get("ssid"), r.get("bssid"), r.get("quality"), r.get("down_mbps"),
-            r.get("gw_ms"), r.get("school_quality"), r.get("aps"), json.dumps(r.get("fingerprint") or {}))
+            r.get("gw_ms"), r.get("school_quality"), r.get("aps"), json.dumps(r.get("fingerprint") or {}),
+            json.dumps(r.get("aps_info") or {}, ensure_ascii=False))

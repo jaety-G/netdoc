@@ -26,6 +26,7 @@ public class WlanConn {
 public class WlanBss {
     public string Ssid { get; set; } public string Bssid { get; set; } public int Rssi { get; set; }
     public int Quality { get; set; } public int FreqKhz { get; set; } public int Phy { get; set; } public int BssType { get; set; }
+    public string Ies { get; set; }                          // raw information elements (base64), only when asked
 }
 public static class Wlan {
     [DllImport("wlanapi.dll")] static extern int WlanOpenHandle(uint ver, IntPtr res, out uint neg, out IntPtr h);
@@ -96,7 +97,9 @@ public static class Wlan {
 
     public static void Scan(IntPtr h, Guid g) { Check(WlanScan(h, ref g, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero), "WlanScan"); }
 
-    public static List<WlanBss> BssList(IntPtr h, Guid g) {
+    public static List<WlanBss> BssList(IntPtr h, Guid g) { return BssList(h, g, false); }
+
+    public static List<WlanBss> BssList(IntPtr h, Guid g, bool withIes) {
         IntPtr list; Check(WlanGetNetworkBssList(h, ref g, IntPtr.Zero, 1, false, IntPtr.Zero, out list), "WlanGetNetworkBssList");
         List<WlanBss> r = new List<WlanBss>();
         try {
@@ -107,6 +110,13 @@ public static class Wlan {
                 b.Ssid = Ssid(e); b.Bssid = Mac(IntPtr.Add(e, 40)); b.BssType = Marshal.ReadInt32(e, 48);
                 b.Phy = Marshal.ReadInt32(e, 52); b.Rssi = Marshal.ReadInt32(e, 56); b.Quality = Marshal.ReadInt32(e, 60);
                 b.FreqKhz = Marshal.ReadInt32(e, 92);
+                if (withIes) {                               // ulIeOffset at 352, ulIeSize at 356 (from the entry start)
+                    int ieOff = Marshal.ReadInt32(e, 352); int ieLen = Marshal.ReadInt32(e, 356);
+                    if (ieOff > 0 && ieLen > 0 && ieLen <= 2048) {
+                        byte[] ie = new byte[ieLen]; Marshal.Copy(IntPtr.Add(e, ieOff), ie, 0, ieLen);
+                        b.Ies = Convert.ToBase64String(ie);
+                    }
+                }
                 r.Add(b);
             }
         } finally { WlanFreeMemory(list); }

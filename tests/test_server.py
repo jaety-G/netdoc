@@ -210,12 +210,14 @@ def test_job_ask_waits_for_answer_and_defaults_to_no():
 
 
 def test_screen_files_and_number_font_are_served(make):
-    """새 화면: 처음 화면 버튼 A·B, 숫자 글꼴은 web/fonts에 포함 (오프라인)"""
+    """새 화면: 처음 화면 버튼 A·B, 한글 글꼴(Pretendard)은 web/fonts에 포함 (오프라인)"""
     c = make()
     html = c.get("/").text
     assert 'data-auto="A"' in html and 'data-auto="B"' in html and 'id="monitor"' in html
-    r = c.get("/static/fonts/barlow-semi-condensed-latin-600-normal.woff2")
+    r = c.get("/static/fonts/pretendard-400.woff2")
     assert r.status_code == 200 and len(r.content) > 10000
+    for name in ("tokens.css", "base.css", "style.css"):
+        assert c.get(f"/static/{name}").status_code == 200
     assert "speed.cloudflare.com" in html          # 밖으로 나가는 통신은 속도 측정뿐이라고 화면에 밝힘
 
 
@@ -410,7 +412,7 @@ def test_school_mode_dns_fixed(make, monkeypatch):
     c = make()
     r = c.post("/api/auto", json={"auto": "S", "mode": "sim", "sim": "S02", "use_llm": False}, headers=H)
     s = events(c, r.json()["job_id"])[-1][1]["report"]["school"]
-    assert s["fix"]["result"] == "kept" and s["after"]["school_ok"] == 3
+    assert s["fix"]["result"] == "kept" and s["after"]["school_ok"] == 2
 
 
 def test_symptom_about_portal_goes_to_school_mode(make, monkeypatch):
@@ -421,3 +423,56 @@ def test_symptom_about_portal_goes_to_school_mode(make, monkeypatch):
     ev = events(c, r.json()["job_id"])
     assert next(d for t, d in ev if t == "auto_symptom")["mode"] == "S"
     assert ev[-1][1]["report"]["school"]["after"]["kind"] == "school_partial"
+
+
+def test_cancel_before_any_change_stops_right_away(make, monkeypatch):
+    """취소 버튼: 검사 중(설정을 바꾸기 전)이면 바로 멈추고 처방은 하지 않음"""
+    monkeypatch.setattr("server.orchestrator.SIM_DELAY_SEC", 0.2)
+    c = make()
+    jid = c.post("/api/auto", json={"mode": "sim", "sim": "F05", "auto": "A", "use_llm": False}, headers=H).json()["job_id"]
+    r = c.post(f"/api/jobs/{jid}/cancel", headers=H).json()
+    assert r["ok"] and r["changing"] is False
+    types = [t for t, _ in events(c, jid)]
+    assert "cancelled" in types and "done" not in types and "apply_start" not in types and "rx" not in types
+    assert c.post("/api/jobs/nope/cancel", headers=H).status_code == 404
+
+
+def test_cancel_while_changing_finishes_the_step_then_skips_the_rest(tmp_path, monkeypatch):
+    """설정을 바꾸기 시작한 뒤에는 끊지 않음: 이벤트로 멈추지 않고, 남은 처방은 '취소해서 하지 않음'"""
+    import threading
+    import netdoc_cancel
+    import netdoc_paths
+    from checks.diagnose import rule_diagnosis
+    from checks.runner import run_all
+    from prescriptions.engine import SimBackend, execute
+    from server.orchestrator import Job
+    monkeypatch.setattr(netdoc_paths, "DATA", tmp_path)
+    job = Job({})
+    job.emit("apply_start", {})
+    job.cancel()
+    job.emit("rx", {})                       # 바꾸는 중에는 던지지 않음
+    run = run_all(sim="F01", save=False)
+    d = rule_diagnosis(run.findings)
+    ev = threading.Event()
+    ev.set()
+    netdoc_cancel.bind(ev)
+    try:
+        out = execute(["P02", "P01"], run_id="r1", findings=run.findings, final=d | {"rule": d},
+                      backend=SimBackend("F01", delay=0), emit=job.emit)
+    finally:
+        netdoc_cancel.bind(None)
+    assert [(s["rx"], s["status"], s["message"]) for s in out["steps"]] == [
+        ("P02", "skipped", "취소해서 하지 않음"), ("P01", "skipped", "취소해서 하지 않음")]
+    assert out["compare"]["rechecked"] is False
+
+
+def test_cancel_before_change_raises_once_and_done_says_cancelled():
+    from netdoc_cancel import JobCancelled
+    from server.orchestrator import Job
+    job = Job({})
+    job.cancel()
+    with pytest.raises(JobCancelled):
+        job.emit("check", {})
+    job.emit("auto_ai_cancel", {})           # 뒷정리에서 내는 이벤트는 기록됨
+    job.emit("done", {"kind": "auto"})
+    assert job.events[-1]["data"]["cancelled"] is True

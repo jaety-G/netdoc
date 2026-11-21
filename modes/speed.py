@@ -19,6 +19,7 @@ from prescriptions import engine
 
 from . import grade
 from prescriptions.catalog import CATALOG
+import netdoc_cancel
 
 MEASURE_MB = 25                 # 첫 측정에 받는 양 (MB)
 MAX_MB = 60                     # 빠른 회선: 2.5초쯤 걸리는 양까지 늘리되 이 이상은 받지 않음 (실제 PC: 25MB가 0.8초)
@@ -150,9 +151,9 @@ class LiveSpeedBackend(engine.LiveBackend):
         # 기준 정보는 처음 것을 다시 씀 (어댑터는 그대로, 실제 PC 11/9: 측정마다 기준 정보를 다시 모아 약 9초씩 더 걸림)
         return {f.id: f for f in run_all(only=list(only), save=False, gateway=self.gw, context=self.ctx).findings}
 
-    def scan(self) -> dict:
-        """주변 공유기 새로 스캔 (약 5초). 측정 중이 아닐 때만 부른다"""
-        return self.gw.run("bssids", Scan=1).data or {}
+    def scan(self, ies: bool = False) -> dict:
+        """주변 공유기 새로 스캔 (약 5초). 측정 중이 아닐 때만 부른다. ies=True면 공유기가 알리는 이름도 (modes/apinfo.py)"""
+        return self.gw.run("bssids", Scan=1, Ies=1 if ies else 0).data or {}
 
 
 class SimSpeedBackend(engine.SimBackend):
@@ -202,7 +203,7 @@ class SimSpeedBackend(engine.SimBackend):
             f *= 3.0 if b1 in ("5GHz", "6GHz") else 1 / 3
         return round(f, 2)
 
-    def scan(self) -> dict:
+    def scan(self, ies: bool = False) -> dict:
         cur = dict(self.bss.get("current") or {}, bssid=self.ap)
         return dict(self.bss, current=cur)
 
@@ -367,6 +368,9 @@ def run_speed(findings: list, *, backend, emit: Callable[[str, dict], None], pla
         def rec(result, message, **more):
             trials.append({"rx": rx, "key": key, "name": name, "result": result, "message": message,
                            "sec": round(time.monotonic() - ts, 1), **more})
+        if netdoc_cancel.requested():
+            rec("skipped", "취소")
+            continue
         if time.monotonic() - t0 > time_limit:
             rec("skipped", "시간 제한")
             continue
@@ -425,7 +429,8 @@ def run_speed(findings: list, *, backend, emit: Callable[[str, dict], None], pla
             moved_by_windows = True
     where.clear()
     where.update(here)
-    final = take("마지막 측정") if any(t["result"] == "kept" for t in trials) or moved_by_windows else best
+    final = (take("마지막 측정") if (any(t["result"] == "kept" for t in trials) or moved_by_windows)
+             and not netdoc_cancel.requested() else best)
     rep = {
         "mode": "B", "metered": metered,
         "before": {k: base.get(k) for k in ("down_mbps", "idle_gw", "idle_ext", "load_ext", "bloat_ms", "link_mbps")},

@@ -12,6 +12,9 @@ import time
 import uuid
 from pathlib import Path
 
+import netdoc_cancel
+from netdoc_cancel import JobCancelled
+
 from ai.netdoc import Cancelled, LLMUnavailable, OllamaClient, diagnose
 from gateway import Gateway
 from checks.diagnose import rule_diagnosis
@@ -46,6 +49,21 @@ class Job:
         self._asks: dict[str, dict] = {}
         self.net_lock = threading.Lock()     # 설정을 바꾸는 처방과 AI 추가 검사가 겹치지 않게
         self.symptom: dict | None = None     # 한 줄 증상을 AI가 읽은 결과
+        self.cancel_ev = threading.Event()   # 화면의 취소 버튼 (netdoc_cancel)
+        self.changing = False                # 설정을 바꾸기 시작했는지: 그 뒤로는 끊지 않고 처방 사이에서 멈춤
+        self._cancel_raised = False
+
+    CHANGE_EVENTS = ("apply_start", "speed_try", "roam_try", "school_fix", "rx")
+    NO_RAISE = ("done", "failed", "cancelled", "cancel_request")
+
+    def cancel(self) -> dict:
+        """취소 요청: 기다리는 확인 요청은 '하지 않기'로 답하고, 작업은 안전한 지점에서 멈춘다"""
+        self.cancel_ev.set()
+        for a in list(self._asks.values()):
+            a["answer"] = False
+            a["event"].set()
+        self.emit("cancel_request", {"changing": self.changing})
+        return {"ok": True, "changing": self.changing, "done": self.done}
 
     def ask(self, key: str, payload: dict, timeout: float = CONFIRM_WAIT_SEC) -> bool:
         """화면에 확인을 요청하고 답을 기다린다. 답이 없으면 False (사람이 없으면 위험한 일은 하지 않음)."""
@@ -65,6 +83,14 @@ class Job:
         return True
 
     def emit(self, kind: str, data) -> None:
+        if kind in self.CHANGE_EVENTS:
+            self.changing = True
+        if (self.cancel_ev.is_set() and not self.changing and not self._cancel_raised
+                and kind not in self.NO_RAISE):
+            self._cancel_raised = True       # 한 번만: 뒷정리(finally)에서 내는 이벤트는 그대로 기록
+            raise JobCancelled()
+        if kind == "done" and isinstance(data, dict):
+            data = data | {"cancelled": self.cancel_ev.is_set()}
         with self._lock:
             self.events.append({"seq": len(self.events), "type": kind, "t_ms": self.elapsed_ms(), "data": data})
 
@@ -211,6 +237,14 @@ class Orchestrator:
             self.current = job
         threading.Thread(target=self._auto_work, args=(job, backend), name=f"auto-{job.id}", daemon=True).start()
         return job
+
+    def cancel(self, job_id: str) -> dict | None:
+        job = self.jobs.get(job_id)
+        if job is None:
+            return None
+        if job.done:
+            return {"ok": False, "changing": False, "done": True}
+        return job.cancel()
 
     def answer(self, job_id: str, key: str, yes: bool) -> bool:
         job = self.jobs.get(job_id)
@@ -384,7 +418,7 @@ class Orchestrator:
     # ---------------------------------------------------------- 캠퍼스 와이파이 지도
     def start_campus(self, kind: str, place: str = "", run_mode: str = "live", sim: str | None = None,
                      use_llm: bool = True, *, backend=None) -> Job:
-        """kind: record(여기 기록하기) / recommend(어디로 가면 잘 터질까)"""
+        """kind: record(여기 기록) / recommend(잘 터지는 곳 찾기)"""
         place = " ".join(str(place or "").split())[:40]
         if kind not in ("record", "recommend"):
             raise ValueError("record 또는 recommend")
@@ -403,8 +437,9 @@ class Orchestrator:
         return job
 
     def _campus_work(self, job: Job, backend=None) -> None:
-        from modes import campus, roam
+        from modes import apinfo, campus, roam
         p = job.params
+        netdoc_cancel.bind(job.cancel_ev)
         try:
             job.emit("start", {"mode": p["mode"], "sim": p["sim"], "campus": p["campus"], "place": p["place"]})
             sim = p["mode"] == "sim"
@@ -413,17 +448,27 @@ class Orchestrator:
             if backend is None:
                 backend = roam.SimRoamBackend(p["sim"]) if sim else roam.LiveRoamBackend(run.context)
             job.emit("campus_scan", {})
-            scan = backend.scan()
+            scan = backend.scan(ies=True)            # 공유기가 알리는 이름도 받음 (modes/apinfo.py)
             c2 = run.findings[0].metrics if run.findings else {}
-            cur = {"ssid": c2.get("ssid"), "bssid": c2.get("bssid"), "quality": c2.get("signal")}
+            cur = {"ssid": c2.get("ssid"), "bssid": str(c2.get("bssid") or "").lower(), "quality": c2.get("signal")}
+            pending = ([{"place": p["place"], "bssid": cur["bssid"], "created_at": "9999"}]
+                       if p["campus"] == "record" and cur["bssid"] else [])
+            names = apinfo.labels(self.store.places() + pending)
+            near = campus.nearby(scan, cur["bssid"], names=names)
+            me = next((a for a in near if a["current"]), {})
+            job.emit("campus_ap", {"ssid": cur["ssid"], "bssid": cur["bssid"], "label": me.get("label"),
+                                   "band": me.get("band"), "channel": me.get("channel"),
+                                   "quality": cur["quality"], "aps": len(campus.fingerprint(scan))})
             if p["campus"] == "record":
                 job.emit("campus_measure", {})
                 m = backend.measure(False) if c2.get("connected") else {}
                 rec = campus.make_record(p["place"], scan, cur, m)
                 rec["id"] = self.store.save_place(rec)
                 n = sum(1 for r in self.store.places() if r["place"] == rec["place"])
-                rep = {"campus": "record", "record": {k: v for k, v in rec.items() if k != "fingerprint"},
-                       "place_records": n, "total": len(self.store.places())}
+                rep = {"campus": "record", "record": {k: v for k, v in rec.items() if k not in ("fingerprint", "aps_info")},
+                       "place_records": n, "total": len(self.store.places()),
+                       "label": me.get("label"),
+                       "nearby": campus.connectable(campus.nearby(scan, cur["bssid"], limit=0, names=names))}
             else:
                 llm = self.llm if p["use_llm"] and self.ai_status()["state"] not in ("off", "no_model") else None
                 if llm is not None:
@@ -431,6 +476,8 @@ class Orchestrator:
                 rep = {"campus": "recommend"} | campus.recommend(scan, self.store.places(), llm, emit=job.emit)
             job.final = rep
             job.emit("done", {"kind": "campus", "report": rep, "total_ms": job.elapsed_ms()})
+        except JobCancelled:
+            job.emit("cancelled", {"changing": job.changing})
         except Exception as e:
             job.emit("failed", {"message": f"{type(e).__name__}: {e}"})
         finally:
@@ -485,6 +532,7 @@ class Orchestrator:
 
     def _auto_work(self, job: Job, backend=None) -> None:
         p = job.params
+        netdoc_cancel.bind(job.cancel_ev)
         try:
             job.emit("start", {"mode": p["mode"], "sim": p["sim"], "use_llm": p["use_llm"], "auto": p["auto"],
                                "checks": [{"id": c.ID, "name": c.NAME} for c in CHECKS]})
@@ -537,7 +585,8 @@ class Orchestrator:
                 from modes import roam
                 # B는 속도 모드가 다른 공유기를 직접 재 보므로, 인터넷이 아예 안 될 때만 우회
                 last_web_ok = all(f.status.value not in ("problem", "error") for f in last.findings if f.id == "C07")
-                if roam.should_detour(rep, last.findings) and (p["auto"] == "A" or not last_web_ok):
+                if (roam.should_detour(rep, last.findings) and (p["auto"] == "A" or not last_web_ok)
+                        and not netdoc_cancel.requested()):
                     rb = (roam.SimRoamBackend(p["sim"], delay=engine.SIM_DELAY) if p["mode"] == "sim"
                           else roam.LiveRoamBackend(last.context))
                     rep["detour"] = roam.detour(last.findings, backend=rb, emit=job.emit, store=self.store)
@@ -547,7 +596,7 @@ class Orchestrator:
                         last = run_all(sim="F10" if p["mode"] == "sim" else None, save=False,
                                        gateway=None if p["mode"] == "sim" else Gateway())
             speed_rep = None
-            if p["auto"] == "B":
+            if p["auto"] == "B" and not netdoc_cancel.requested():
                 # 인터넷이 되는지는 웹 접속(C07)으로 본다. 외부 ping(C05) 손실만으로는 막지 않음
                 # (학교 실제 PC 11/9: 8.8.8.8 ping 6% 손실로 건너뛰었지만 웹 정상, 다운로드 72Mbps)
                 internet = all(f.status.value not in ("problem", "error") for f in last.findings if f.id == "C07")
@@ -571,6 +620,8 @@ class Orchestrator:
             job.final = rep
             self._save_auto(job, rep)
             job.emit("done", {"kind": "auto", "report": rep, "run_id": last.run_id, "total_ms": job.elapsed_ms()})
+        except JobCancelled:
+            job.emit("cancelled", {"changing": job.changing})
         except Exception as e:
             job.emit("failed", {"message": f"{type(e).__name__}: {e}"})
         finally:
@@ -579,7 +630,7 @@ class Orchestrator:
     KEEP = ("auto_ai", "auto_probe_plan", "auto_probe", "auto_round", "auto_confirm", "speed_measure", "speed_plan",
             "speed_result", "speed_bottleneck", "speed_retry", "roam_start", "roam_measure", "roam_result",
             "roam_release", "auto_symptom", "school_compare", "school_fix", "auto_probe_followup", "auto_ai_bg", "auto_ai_cancel", "auto_guide",
-            "failed")
+            "failed", "cancel_request", "cancelled")
 
     def _save_auto(self, job: Job, rep: dict) -> None:
         """자동 모드 결과를 auto/auto_<시각>.json으로 (화면에서 돌린 것도 나중에 확인할 수 있게)"""
@@ -642,6 +693,7 @@ class Orchestrator:
         return job
 
     def _apply_work(self, job: Job, sess: dict, backend) -> None:
+        netdoc_cancel.bind(job.cancel_ev)
         try:
             run = sess["run"]
             out = engine.execute(job.params["rx"], run_id=run.run_id, findings=run.findings, final=sess["final"],
@@ -655,6 +707,8 @@ class Orchestrator:
                                                "mode": sess["mode"], "sim": sess["sim"], "applied": False}
             job.emit("done", {"kind": "apply", "steps": out["steps"], "compare": out["compare"],
                               "after_run_id": after.run_id, "total_ms": job.elapsed_ms()})
+        except JobCancelled:
+            job.emit("cancelled", {"changing": job.changing})
         except Exception as e:
             job.emit("failed", {"message": f"{type(e).__name__}: {e}"})
         finally:
@@ -662,6 +716,7 @@ class Orchestrator:
 
     def _work(self, job: Job) -> None:
         p = job.params
+        netdoc_cancel.bind(job.cancel_ev)
         try:
             job.emit("start", {"mode": p["mode"], "sim": p["sim"], "use_llm": p["use_llm"],
                                "checks": [{"id": c.ID, "name": c.NAME} for c in CHECKS]})
@@ -705,6 +760,8 @@ class Orchestrator:
             self.sessions[run.run_id] = {"run": run, "final": final, "mode": p["mode"], "sim": p["sim"],
                                          "applied": False}
             job.emit("done", final | {"run_id": run.run_id, "total_ms": job.elapsed_ms()})
+        except JobCancelled:
+            job.emit("cancelled", {"changing": job.changing})
         except Exception as e:
             job.emit("failed", {"message": f"{type(e).__name__}: {e}"})
         finally:
