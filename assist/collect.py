@@ -181,6 +181,110 @@ def ranking(place: str, path: Path | None = None) -> list[dict]:
     return sorted(out, key=lambda x: -x["score"])
 
 
+def _num(x) -> float | None:
+    if x is None or str(x).strip() == "":
+        return None
+    try:
+        return float(x)
+    except ValueError:
+        return None
+
+
+def trials(path: Path) -> list[dict]:
+    """CSV → 시행(공유기 하나를 1분 잰 묶음) 목록. 같은 날짜·장소·시행·공유기·PC에서 틱 번호가 늘어나는 동안 한 묶음,
+    틱이 1로 돌아가면(다음 사이클) 새 묶음. 실패 줄(틱 빈칸)은 혼자 한 묶음.
+    overlap: 다른 묶음과 줄이 번갈아 섞임 = 수집 둘이 동시에 돌며 서로 공유기를 바꿈 (11/24 07:13 실제로 있었음)"""
+    out: list[dict] = []
+    open_: dict[tuple, dict] = {}
+    with path.open(encoding="utf-8-sig", newline="") as f:
+        for i, r in enumerate(csv.DictReader(f)):
+            k = (r.get("날짜"), r.get("장소"), r.get("시행"), (r.get("bssid") or "").lower(), r.get("PC") or "")
+            tick = _num(r.get("틱"))
+            g = open_.get(k)
+            if g is None or tick is None or g["last"] is None or tick <= g["last"]:
+                g = {"date": k[0], "time": r.get("시각") or "00:00", "place": k[1], "trial": k[2], "bssid": k[3],
+                     "pc": k[4], "rows": [], "first": i, "last": None, "end": i}
+                out.append(g)
+                open_[k] = g
+            g["rows"].append(r)
+            g["last"], g["end"] = tick, i
+    by_run: dict[tuple, list[dict]] = {}
+    for g in out:
+        by_run.setdefault((g["date"], g["place"], g["pc"]), []).append(g)
+    for gs in by_run.values():
+        gs.sort(key=lambda g: g["first"])
+        for a, b in zip(gs, gs[1:]):
+            if b["first"] < a["end"]:       # 앞 묶음이 끝나기 전에 다음 묶음이 시작됨
+                a["overlap"] = b["overlap"] = True
+    for g in out:
+        g.setdefault("overlap", False)
+        g.pop("last")
+    return out
+
+
+def trial_scores(t: dict) -> dict:
+    """시행 하나 → 밴딧 점수. 안정 = 지연·흔들림·손실 점수(assist/quality.py) x 연결 유지 비율
+    (지연을 안 잰 11/25 전 기록은 연결 유지 비율만), 속도 = 성공 틱 평균 Mbps (점수는 밴딧이 강의실 최고 대비로 계산)"""
+    from . import quality
+    rows = t["rows"]
+    ticks = [r for r in rows if (r.get("틱") or "").strip()]
+    ok = [r for r in ticks if r.get("연결") == "성공"]
+    if not ticks:                        # 연결 실패 줄만 있음
+        return {"stable": 0.0, "down": None, "ticks": 0, "ok": 0}
+    keep = len(ok) / len(ticks)
+    rtts = [v for v in (_num(r.get("지연(ms)")) for r in ok) if v is not None]
+    if rtts:
+        jit = [v for v in (_num(r.get("흔들림(ms)")) for r in ok) if v is not None]
+        loss = [v for v in (_num(r.get("손실(%)")) for r in ok) if v is not None]
+        q = {"connected": True, "rtt_ms": statistics.median(rtts), "jitter_ms": statistics.median(jit) if jit else 0.0,
+             "loss": statistics.mean(loss) / 100 if loss else 0.0}
+        stable = quality.reward(q, "stable") * keep
+    else:
+        stable = keep
+    speeds = [v for v in (_num(r.get("속도(Mbps)")) for r in ok) if v is not None]
+    return {"stable": round(stable, 3), "down": round(statistics.mean(speeds), 1) if speeds else None,
+            "ticks": len(ticks), "ok": len(ok)}
+
+
+def import_csv(path: Path, db_path: Path | None = None, log=print) -> dict:
+    """수집 CSV를 넷닥 DB의 밴딧 기록(bandit_obs)으로. 시행 하나 = 안정 1줄 + 속도 1줄 (무게 1, 직접 붙어 잰 기록 한 번과 같음).
+    틱 12개를 따로 넣지 않는 이유: 같은 1분의 틱은 거의 같은 상황이라 밴딧이 지나치게 확신하고 실제 사용 기록이 묻힘.
+    같은 시행을 두 번 넣지 않는다 (source로 확인). 장소는 강의실 표에 없으면 만든다"""
+    import math
+    from storage import Store
+    from . import bandit
+    from .db import AssistStore
+    db = AssistStore(Store(db_path or netdoc_paths.DB_PATH))
+    added = skipped = mixed = 0
+    rooms: dict[str, int] = {}
+    for t in trials(Path(path)):
+        if not t["place"] or not t["bssid"]:
+            continue
+        if t["overlap"]:                 # 수집 둘이 동시에 돈 구간: 값을 믿을 수 없어 넣지 않음
+            mixed += 1
+            continue
+        src = f"collect:{t['pc']}:{t['date']} {t['time']}:{t['trial']}:{t['bssid']}"
+        if db.has_source(src):
+            skipped += 1
+            continue
+        try:
+            when = datetime.fromisoformat(f"{t['date']}T{t['time']}")
+        except ValueError:
+            continue
+        if t["place"] not in rooms:
+            rooms[t["place"]] = db.add_room(t["place"], when)["id"]
+        rid, s, per = rooms[t["place"]], trial_scores(t), bandit.period_of(when)
+        db.add_obs(rid, t["bssid"], SSID, "stable", s["stable"], per, when, 1.0, src)
+        if s["down"] is not None:
+            db.add_obs(rid, t["bssid"], SSID, "fast", round(1 - math.exp(-s["down"] / 40.0), 3), per, when, 1.0, src,
+                       down=s["down"])
+        db.ap_number(t["bssid"])
+        added += 1
+    log(f"가져오기: 시행 {added}개 넣음, 이미 있던 {skipped}개 건너뜀"
+        + (f", 수집이 둘 겹친 {mixed}개 뺌" if mixed else "") + f" → {db_path or netdoc_paths.DB_PATH}")
+    return {"added": added, "skipped": skipped, "mixed": mixed, "rooms": sorted(rooms)}
+
+
 def show_ranking(rank: list[dict], log=print) -> None:
     for n, x in enumerate(rank, 1):
         mark = "  <- 수집 대상" if n <= TRIALS else ""
@@ -205,11 +309,9 @@ def main(place: str, fixed: bool = False, *, net=None, log=print, stop: threadin
         net = open_net()
     OUT.parent.mkdir(parents=True, exist_ok=True)
     new = not OUT.exists()
-    if not new:
-        with OUT.open(encoding="utf-8-sig", newline="") as f:
-            if next(csv.reader(f), []) != HEAD:      # 칸이 다른 옛 파일에 이어 쓰면 칸이 어긋남
-                log(f"{OUT}의 칸이 지금 형식과 다릅니다. 파일 이름을 바꿔 두고 다시 실행해 주세요")
-                return 1
+    if not new and not upgrade(OUT):        # 칸이 다른 옛 파일에 이어 쓰면 칸이 어긋남
+        log(f"{OUT}의 칸이 지금 형식과 다릅니다. 파일 이름을 바꿔 두고 다시 실행해 주세요")
+        return 1
     total = 0
     done: set[str] = set()
     with OUT.open("a", newline="", encoding="utf-8-sig") as f:
@@ -217,10 +319,13 @@ def main(place: str, fixed: bool = False, *, net=None, log=print, stop: threadin
         if new:
             w.writerow(HEAD)
 
-        def write(trial, bssid, signal, rssi, mbps, freq, util, sta, tick, nbytes, result):
+        def write(trial, bssid, signal, rssi, mbps, freq, util, sta, tick, nbytes, result, q=None):
             now = datetime.now()
+            q = q or {}
+            loss = q.get("loss")
             w.writerow([now.strftime("%Y-%m-%d"), now.strftime("%H:%M"), place, trial, bssid, signal, rssi, mbps,
-                        channel_of(freq), band_of(freq), util, sta, tick, round(nbytes / 1e6, 1), result, pc])
+                        channel_of(freq), band_of(freq), util, sta, tick, round(nbytes / 1e6, 1), result, pc,
+                        q.get("rtt_ms"), q.get("jitter_ms"), None if loss is None else round(loss * 100)])
             f.flush()
             return now.strftime("%H:%M")
 
@@ -228,7 +333,16 @@ def main(place: str, fixed: bool = False, *, net=None, log=print, stop: threadin
             for trial in range(1, (len(targets) if fixed else TRIALS) + 1):
                 if stop.is_set():
                     break
-                aps = school_aps(net)
+                aps = None
+                for attempt in range(2):        # 공유기 목록 읽기가 한 번 실패해도 멈추지 않게 (11/25 팀원 PC)
+                    try:
+                        aps = school_aps(net)
+                        break
+                    except Exception as e:
+                        log(f"[{trial}] 공유기 목록을 읽지 못함: {str(e)[:120]}")
+                        stop.wait(2)
+                if aps is None:
+                    continue
                 if fixed:      # 정해 둔 공유기만. 안 보이면 주소만으로 시도 (실패로 기록됨)
                     cand = [a for a in aps if a["bssid"] == targets[trial - 1]] or [{"bssid": targets[trial - 1]}]
                 else:          # 고르는 기준(11/24 실측): 신호 50% 미만 제외 → 5GHz 먼저 → 같은 대역은 신호 센 순서
@@ -251,36 +365,61 @@ def main(place: str, fixed: bool = False, *, net=None, log=print, stop: threadin
                         continue
                     stop.wait(SETTLE_SEC)
                     log(f"[{trial}] {bssid} 연결 (스캔 신호 {ap.get('quality')}%), {MEASURE_SEC}초 측정")
-                    kept = 0
+                    kept = no_net = 0
                     for tick in range(1, MEASURE_SEC // TICK_SEC + 1):
                         if stop.is_set():
                             break
                         t = time.monotonic()
+                        q = ping(net)               # 받기 전에 (내 다운로드가 지연을 늘리기 전)
                         mbps, nbytes = speed_mbps()
                         total += nbytes
                         if mbps is None:
                             log(f"  속도 측정 실패: {SPEED_ERR[0] or '받은 데이터 없음'}")
-                        d = read(net, False)
+                        try:
+                            d = read(net, False)
+                        except Exception as e:      # 목록 읽기 실패: 이 틱만 건너뜀
+                            log(f"  틱{tick:>2}  연결 정보를 읽지 못해 건너뜀: {str(e)[:120]}")
+                            stop.wait(max(0.0, TICK_SEC - (time.monotonic() - t)))
+                            continue
                         cur = d.get("current") or {}
                         now_bssid = str(cur.get("bssid") or "").lower()
                         me = next((b for b in d.get("bss") or [] if str(b.get("bssid") or "").lower() == bssid), ap)
                         sta, util = bss_load(me.get("ies"))
+                        lat = (f"  지연 {q['rtt_ms']:.0f}ms 손실 {q['loss'] * 100:.0f}%"
+                               if q.get("connected") and q.get("rtt_ms") is not None else "")
                         if now_bssid != bssid:      # 측정 중 옮겨짐: 두 공유기 값이 섞이므로 측정값은 비움
                             hm = write(trial, bssid, None, None, None, me.get("freq_khz"), None, None, tick, nbytes,
                                        "옮겨짐")
                             log(f"  {hm} 틱{tick:>2}  연결이 {now_bssid or '끊김'}으로 바뀜")
+                            no_net = 0
+                        elif mbps is None:          # 붙었는데 인터넷이 안 됨 (팀원 PC 11/25: DNS 실패가 계속)
+                            no_net += 1
+                            hm = write(trial, bssid, cur.get("quality"), me.get("rssi"), None, me.get("freq_khz"),
+                                       util, sta, tick, nbytes, "인터넷 안 됨", q)
+                            log(f"  {hm} 틱{tick:>2}  신호 {cur.get('quality')}%  인터넷 안 됨{lat}")
+                            if no_net >= NO_NET_STOP:
+                                log(f"  인터넷이 {no_net}틱 연속 안 돼서 이 공유기는 그만 재요")
+                                break
                         else:
                             kept += 1
+                            no_net = 0
                             hm = write(trial, bssid, cur.get("quality"), me.get("rssi"), mbps, me.get("freq_khz"),
-                                       util, sta, tick, nbytes, "성공")
+                                       util, sta, tick, nbytes, "성공", q)
                             log(f"  {hm} 틱{tick:>2}  신호 {cur.get('quality')}%  속도 {mbps} Mbps  "
-                                f"채널 {channel_of(me.get('freq_khz'))}  사용률 {util}%  기기 {sta}")
+                                f"채널 {channel_of(me.get('freq_khz'))}  사용률 {util}%  기기 {sta}{lat}")
                         stop.wait(max(0.0, TICK_SEC - (time.monotonic() - t)))
                     if kept:            # 1분 내내 다른 공유기로 옮겨져 있었으면 연결이 안 된 것으로 보고 다음 순위
                         break
         finally:
-            rel = net.release(SSID)
-            log(f"고정 풀기: {'됨' if rel['ok'] else '실패 ' + rel.get('error', '')}  (지금 {rel.get('bssid')})")
+            try:
+                rel = net.release(SSID)
+            except Exception as e:
+                rel = {"ok": False, "error": str(e), "bssid": None}
+            if rel.get("ok"):
+                log(f"고정 풀기: 됨  (지금 {rel.get('bssid')})")
+            else:
+                log(f"고정 풀기: 실패 {str(rel.get('error', ''))[:120]}")
+                log("  ※ 와이파이가 아직 한 공유기에 묶여 있을 수 있어요. 작업 표시줄에서 와이파이를 껐다 켜 주세요")
     log(f"기록: {OUT}  (받은 데이터 {total / 1e6:.0f}MB)")
     return 0
 
@@ -335,11 +474,18 @@ if __name__ == "__main__":
     import argparse
     ap = argparse.ArgumentParser(prog="python -m assist.collect", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("place")
+    ap.add_argument("place", nargs="?")
     ap.add_argument("--fixed", action="store_true")
     ap.add_argument("--rank", action="store_true")
     ap.add_argument("--pc", default=PC_DEFAULT)
+    ap.add_argument("--import", dest="imp", metavar="CSV", help="수집 CSV를 넷닥 DB의 밴딧 기록으로 넣기")
+    ap.add_argument("--db", help="넣을 DB (기본: 이 폴더의 기록 DB. exe로 시연하면 dist\\NetDoc_data\\netdoc.db)")
     a = ap.parse_args()
+    if a.imp:
+        import_csv(Path(a.imp), Path(a.db) if a.db else None)
+        sys.exit(0)
+    if not a.place:
+        ap.error("장소 이름을 적어 주세요 (예: python -m assist.collect 아리관303호)")
     if a.rank:
         r = ranking(a.place)
         print(f"{a.place}: 기록 {sum(x['rows'] for x in r)}줄" if r else f"{a.place} 기록이 없습니다")

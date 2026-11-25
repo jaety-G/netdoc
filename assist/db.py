@@ -40,6 +40,9 @@ CREATE TABLE IF NOT EXISTS chat (
 CREATE TABLE IF NOT EXISTS timetable (
     id INTEGER PRIMARY KEY AUTOINCREMENT, day INTEGER, start TEXT, end TEXT, subject TEXT, room TEXT
 );
+CREATE TABLE IF NOT EXISTS ap_names (
+    bssid TEXT PRIMARY KEY, n INTEGER UNIQUE, created_at TEXT
+);
 CREATE INDEX IF NOT EXISTS idx_obs_room ON bandit_obs(room_id, goal);
 CREATE INDEX IF NOT EXISTS idx_samples_t ON samples(created_at);
 CREATE INDEX IF NOT EXISTS idx_events_t ON net_events(created_at);
@@ -66,6 +69,11 @@ class AssistStore:
             cols = {r[1] for r in self._db.execute("PRAGMA table_info(bandit_obs)")}
             if "down_mbps" not in cols:
                 self._db.execute("ALTER TABLE bandit_obs ADD COLUMN down_mbps REAL")
+            # 공유기 번호 표가 새로 생긴 DB: 지금까지 배운 순서로 번호를 매겨 두어 이름이 바뀌지 않게
+            if not self._db.execute("SELECT 1 FROM ap_names LIMIT 1").fetchone():
+                for i, (b,) in enumerate(self._db.execute(
+                        "SELECT bssid FROM bandit_obs GROUP BY bssid ORDER BY MIN(id)").fetchall(), 1):
+                    self._db.execute("INSERT OR IGNORE INTO ap_names (bssid, n, created_at) VALUES (?, ?, '')", (b, i))
 
     def _all(self, sql: str, args=()) -> list[dict]:
         with self._lock:
@@ -137,9 +145,20 @@ class AssistStore:
     def obs(self, room_id: int) -> list[dict]:
         return self._all("SELECT * FROM bandit_obs WHERE room_id = ? ORDER BY id", (room_id,))
 
-    def ap_order(self) -> list[str]:
-        """처음 배운 순서의 공유기 주소 (화면에서 '1번 공유기'처럼 부를 번호)"""
-        return [r["bssid"] for r in self._all("SELECT bssid FROM bandit_obs GROUP BY bssid ORDER BY MIN(id)")]
+    def ap_number(self, bssid: str) -> int:
+        """공유기 번호 ('3번 공유기'). 처음 본 순간 정해서 저장 → 넷닥을 다시 켜도 같은 번호 (11/25)"""
+        b = str(bssid).lower()
+        with self._lock, self._db:
+            row = self._db.execute("SELECT n FROM ap_names WHERE bssid = ?", (b,)).fetchone()
+            if row:
+                return int(row[0])
+            n = int(self._db.execute("SELECT COALESCE(MAX(n), 0) + 1 FROM ap_names").fetchone()[0])
+            self._db.execute("INSERT INTO ap_names (bssid, n, created_at) VALUES (?, ?, ?)",
+                             (b, n, _iso(datetime.now())))
+            return n
+
+    def has_source(self, source: str) -> bool:
+        return bool(self._all("SELECT 1 FROM bandit_obs WHERE source = ? LIMIT 1", (source,)))
 
     def room_bssids(self, room_id: int) -> set[str]:
         return {r["bssid"] for r in self._all("SELECT DISTINCT bssid FROM bandit_obs WHERE room_id = ?", (room_id,))}

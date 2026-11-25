@@ -118,8 +118,9 @@ class LiveNet:
                 return {"ok": False, "error": str(e)}
             return r.data or {"ok": False, "error": "출력 없음"}
 
-    def connect(self, bssid: str, profile: str) -> dict:
-        r = self._p24(Action="apply", Bssid=bssid, WifiProfile=profile)
+    def connect(self, bssid: str, profile: str, fresh: bool = False) -> dict:
+        """fresh: 방금 새로 스캔했으면 P24가 다시 스캔하지 않음 (약 4초)"""
+        r = self._p24(Action="apply", Bssid=bssid, WifiProfile=profile, **({"Fresh": 1} if fresh else {}))
         now = str(((r.get("data") or {}).get("bssid")) or "").lower()
         return {"ok": bool(r.get("ok")) and (not now or now == bssid.lower()), "bssid": now or None,
                 "error": r.get("error") or ""}
@@ -287,7 +288,7 @@ class SimNet:
                 d *= max(0.05, 1 - self.forced[self.cur] * 2)
             return round(max(0.3, d - self.download_mbps * 0.8), 1)
 
-    def connect(self, bssid: str, profile: str) -> dict:
+    def connect(self, bssid: str, profile: str, fresh: bool = False) -> dict:
         with self.lock:
             self.calls.append(("connect", bssid))
             b = bssid.lower()

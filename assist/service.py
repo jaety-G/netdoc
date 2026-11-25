@@ -401,6 +401,7 @@ class Assistant:
         last = pts[-1] if pts else None
         act = self.runner.active()
         return {"points": pts, "events": list(self._live_events)[-12:], "now": last,
+                "moving": bool(getattr(self, "_live_moving", False)),
                 "here": self._here_name(), "pinned": bool(self.brain.pinned_by),
                 "guarding": bool(self.brain.guard_owner), "tasks": [planlib.describe(t.plan) for t in act][:3],
                 "ai": self._ai_state(), "sim": bool(getattr(self.net, "sim", False)), "fix_job": self.fix_job}
@@ -413,7 +414,13 @@ class Assistant:
                 pass
             self._stop.wait(LIVE_SEC)
 
-    def live_sample(self) -> dict:
+    def live_sample(self) -> dict | None:
+        # 넷닥이 공유기를 옮기는 중이면 재지 않음: 같은 와이파이 잠금을 번갈아 잡아 옮기기가 늦어짐 (11/25 실제 PC 40초)
+        if not self.brain.lock.acquire(blocking=False):
+            self._live_moving = True
+            return None
+        self.brain.lock.release()
+        self._live_moving = False
         cur = self.net.current()
         q = self.net.probe(count=5) if cur.get("connected") else {"connected": False, "loss": 1.0}
         now = self.clock.now()

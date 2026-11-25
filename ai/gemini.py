@@ -26,6 +26,7 @@ TIMEOUT_SEC = 40
 CHAT_TIMEOUT_SEC = 12           # 채팅 비서: 연결은 됐지만 나쁠 때 오래 기다리지 않고 로컬 AI로 (11/25)
 CONNECT_FAIL_REST_SEC = 20      # 연결 실패: 20초 동안 로컬만 (끊긴 동안 매번 기다리지 않게, 다시 붙으면 곧 Gemini로)
 QUOTA_REST_SEC = 600            # 한도 초과: 10분 쉬기
+BUSY_REST_SEC = 60              # 모델 하나가 붐빔(503): 1분 동안 그 모델은 건너뛰고 다음 모델
 SETTINGS = "ai_settings.json"
 # 무료로 쓰기 좋은 가벼운 모델부터 (실제 이름은 키로 목록을 받아 고른다)
 PREFER = (r"flash-lite", r"flash")
@@ -115,7 +116,7 @@ class GeminiClient:
         except urllib.error.HTTPError as e:
             detail = e.read().decode("utf-8", errors="replace")[:400]
             kind = ("auth" if e.code in (401, 403) else "quota" if e.code == 429 else "notfound" if e.code == 404
-                    else "bad" if e.code == 400 else "server")
+                    else "bad" if e.code == 400 else "busy" if e.code == 503 else "server")
             raise ExternalDown(f"Gemini HTTP {e.code}: {detail}", kind)
         except (urllib.error.URLError, ConnectionError, TimeoutError, OSError) as e:
             raise ExternalDown(f"Gemini에 연결할 수 없음: {e}", "net")
@@ -167,8 +168,9 @@ class GeminiClient:
                     d = self._call("POST", f"models/{m}:generateContent", b2, timeout)
             except ExternalDown as e:
                 last = e
-                if e.kind in ("quota", "notfound"):      # 이 모델만 막힘 → 다음 모델
-                    self._bad_models[m] = time.monotonic() + QUOTA_REST_SEC
+                if e.kind in ("quota", "notfound", "busy"):      # 이 모델만 막힘·붐빔 → 다음 모델
+                    # 붐빔(503)은 잠깐만 피함 (11/25 채팅 40개 점검: flash-lite가 '수요가 많음'으로 18번 실패)
+                    self._bad_models[m] = time.monotonic() + (BUSY_REST_SEC if e.kind == "busy" else QUOTA_REST_SEC)
                     continue
                 raise
             if cancel is not None and cancel.is_set():
@@ -266,9 +268,10 @@ class HybridClient:
             if e.kind == "auth":
                 self.disabled_reason = "Gemini 키가 맞지 않음"
             else:
-                self.rest_until = time.monotonic() + (CONNECT_FAIL_REST_SEC if e.kind == "net" else QUOTA_REST_SEC)
+                rest = {"net": CONNECT_FAIL_REST_SEC, "busy": BUSY_REST_SEC}.get(e.kind, QUOTA_REST_SEC)
+                self.rest_until = time.monotonic() + rest
             why = {"net": "인터넷 연결 안 됨", "quota": "무료 사용량 초과", "auth": "키 오류",
-                   "server": "Gemini 서버 오류"}.get(e.kind, "Gemini 응답 오류")
+                   "server": "Gemini 서버 오류", "busy": "Gemini 서버 붐빔"}.get(e.kind, "Gemini 응답 오류")
             self._record("gemini", model, t0, False, str(e), "")
             return None, why
         except Exception as e:          # 예상 못 한 오류도 로컬로 넘김 (쉬지는 않음)

@@ -12,7 +12,8 @@ param(
     [Parameter(Mandatory = $true)][ValidateSet('backup', 'apply', 'restore', 'release')][string]$Action,
     [string]$Bssid = '',
     [string]$WifiProfile = '',
-    [string]$Guid = ''
+    [string]$Guid = '',
+    [int]$Fresh = 0   # 1: the caller scanned a moment ago, use that list instead of scanning again (saves about 4 s)
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '_common.ps1')   # Done, New-BackupFile, Read-BackupFile
@@ -80,7 +81,7 @@ try {
     # apply: the list C02 used may be a minute old, so look again before moving
     $seen = $null
     try {
-        [NetDoc.Wlan]::Scan($h, $ig); Start-Sleep -Milliseconds 4000
+        if ($Fresh -ne 1) { [NetDoc.Wlan]::Scan($h, $ig); Start-Sleep -Milliseconds 4000 }
         $seen = @([NetDoc.Wlan]::BssList($h, $ig) | Where-Object { $_.Bssid -eq $target }) | Select-Object -First 1
     } catch { $seen = $null }
     if (-not $seen) { Done $false ([ordered]@{ from = $from; to = $target; heard = $false }) 'target access point not heard any more' }

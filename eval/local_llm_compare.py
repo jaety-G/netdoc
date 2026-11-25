@@ -10,6 +10,7 @@ Ollama에 직접 묻는다 (netdoc 모델이 아니라 기반 모델 이름으�
 
 준비: ollama pull gemma4:e2b / ollama pull qwen3.5:4b / ollama pull exaone3.5:2.4b
 결과: eval/results/llm_<시각>/  summary.md, answers.jsonl
+Gemini도 같이: --models gemini gemma4:e2b (키는 --settings의 ai_settings.json, 기본 dist/NetDoc_data. 키는 출력하지 않음)
 """
 from __future__ import annotations
 
@@ -36,17 +37,32 @@ TASKS = [{"id": "a1b2c3d4", "status": "waiting"}]
 CAT_KO = {"common": "흔한 말", "mixed": "조건이 겹침", "slang": "줄임말", "dialect": "사투리", "foreign": "유학생 말투",
           "question": "질문", "cannot": "못 하는 일", "control": "취소·시간표"}
 
-# 넷닥이 AI에게 주는 기록 (service.context()와 같은 모양, 숫자는 고정된 예시)
+# 넷닥이 AI에게 주는 기록 (service.context()와 같은 모양, 숫자는 고정된 예시. 11/25부터 공유기는 주소 대신 이름)
 CONTEXT = """[지금] 2026-11-17(화) 10:48
-[지금 연결] ANYANG_UNIV 5GHz …06:02, 신호 74%, 최근 품질 좋음 (지연 4ms, 손실 0%), 고정 안 함
+[지금 연결] ANYANG_UNIV 2번 공유기 (5GHz), 신호 74%, 최근 품질 좋음 (지연 4ms, 손실 0%), 고정 안 함
 [지금 강의실] 아리관306호
 [강의실] 아리관306호(기록 12), 아리관305호(기록 3), 도서관3층(기록 0)
-[아리관306호 공유기 학습 (안정 점수 0~100, 기록 수)] …06:02 95점 6번; …06:01 30점 6번
+[아리관306호 공유기 학습 (안정 점수 0~100, 기록 수)] 2번 공유기 95점 6번; 1번 공유기 30점 6번
+[공유기 이름] 1번 공유기 (2.4GHz), 2번 공유기 (5GHz)
 [오늘 시간표] 11:00~12:15 리눅스(아리관306호)
 [다음 수업] 11/17 11:00 리눅스 아리관306호
 [진행 중인 작업] a1b2c3d4: 15:00에 도서관3층에서 가장 안정적인 공유기에 연결 (waiting)
-[최근 3시간 사건] 09:52 끊김 …06:01; 09:53 옮김 …06:02(연결이 나빠짐)
+[최근 3시간 사건] 09:52 끊김 1번 공유기; 09:53 옮김 2번 공유기(연결이 나빠짐)
 [최근 측정] 최근 1시간: 측정 30번, 끊김 1번, 나쁨 2번, 지연 중앙값 5ms"""
+GEMINI = {}         # 키는 여기에만 (출력·저장하지 않음)
+AP_NAMES = {"1번 공유기": "70:5d:cc:30:06:01", "1번 공유기 (2.4GHz)": "70:5d:cc:30:06:01",
+            "2번 공유기": "70:5d:cc:30:06:02", "2번 공유기 (5GHz)": "70:5d:cc:30:06:02"}
+
+
+def ask_gemini(text: str) -> dict:
+    """넷닥 비서와 같은 지시문·답 모양·12초 제한으로 Gemini에 묻기"""
+    from ai.gemini import CHAT_TIMEOUT_SEC, GeminiClient
+    c = GEMINI.setdefault("client", GeminiClient(GEMINI["key"], GEMINI.get("model") or ""))
+    content = f"{CONTEXT}\n\n[최근 대화]\n(없음)\n\n[학생]\n{text}"
+    t0 = time.perf_counter()
+    r = c.generate(AGENT_SYSTEM, content, AGENT_SCHEMA, timeout=CHAT_TIMEOUT_SEC)
+    return {"raw": (r.get("message") or {}).get("content") or "", "sec": round(time.perf_counter() - t0, 2),
+            "load_sec": 0.0}
 
 
 def ask(model: str, text: str, timeout: int = 300) -> dict:
@@ -132,6 +148,9 @@ def judge(out: dict | None) -> tuple[dict | None, str]:
     """계획이면 넷닥 검사기를 통과시킨다. 반환: (깨끗한 계획, 위반 내용)"""
     if not out or out.get("action") != "plan":
         return None, ""
+    for s in (out.get("plan") or {}).get("steps") or []:     # 앱처럼 공유기 이름 → 주소 (assist/agent.py respond)
+        if isinstance(s, dict) and s.get("do") == "connect" and str(s.get("bssid") or "").strip() in AP_NAMES:
+            s["bssid"] = AP_NAMES[str(s["bssid"]).strip()]
     try:
         return planlib.validate(out.get("plan") or {}, ROOMS), ""
     except planlib.PlanError as e:
@@ -143,7 +162,7 @@ def run_model(model: str, items: list[dict], log) -> list[dict]:
     for it in items:
         r = {"model": model, "id": it["id"], "cat": it["cat"], "text": it["text"]}
         try:
-            a = ask(model, it["text"])
+            a = ask_gemini(it["text"]) if model == "gemini" else ask(model, it["text"])
             r.update(sec=a["sec"], load_sec=a["load_sec"], raw=a["raw"][:2000])
             try:
                 out = parse(a["raw"])
@@ -226,6 +245,8 @@ def main() -> None:
     ap.add_argument("--models", nargs="+", default=DEFAULT_MODELS)
     ap.add_argument("--limit", type=int, default=0, help="앞에서 몇 개만")
     ap.add_argument("--dry", action="store_true", help="Ollama 없이 규칙만 (스크립트 점검)")
+    ap.add_argument("--settings", default=str(ROOT / "dist" / "NetDoc_data" / "ai_settings.json"),
+                    help="Gemini 키가 든 ai_settings.json (키는 출력하지 않음)")
     a = ap.parse_args()
     items = json.loads((ROOT / "eval" / "utterances.json").read_text(encoding="utf-8"))["items"]
     if a.limit:
@@ -240,14 +261,24 @@ def main() -> None:
         logf.flush()
 
     models = [] if a.dry else a.models
-    if models:
+    if "gemini" in models:
+        try:
+            st = json.loads(Path(a.settings).read_text(encoding="utf-8"))
+            GEMINI["key"], GEMINI["model"] = (st.get("gemini_key") or "").strip(), (st.get("gemini_model") or "").strip()
+        except (OSError, ValueError):
+            GEMINI["key"] = ""
+        if not GEMINI["key"]:
+            log(f"[!] Gemini 키를 찾지 못했어요 ({a.settings}) → gemini는 건너뜀")
+            models = [m for m in models if m != "gemini"]
+    local = [m for m in models if m != "gemini"]
+    if local:
         try:
             with urllib.request.urlopen(OLLAMA + "/api/tags", timeout=5) as r:
                 have = {m["name"] for m in json.loads(r.read().decode("utf-8")).get("models", [])}
         except Exception as e:
             log(f"[!] Ollama에 연결할 수 없어요 ({e}). Ollama를 켜고 다시 실행하세요. (--dry 로 규칙만 점검 가능)")
             sys.exit(1)
-        missing = [m for m in models if m not in have and m + ":latest" not in have]
+        missing = [m for m in local if m not in have and m + ":latest" not in have]
         for m in missing:
             log(f"[!] {m} 이(가) 없어요: ollama pull {m}  → 이 모델은 건너뜀")
         models = [m for m in models if m not in missing]
@@ -257,7 +288,8 @@ def main() -> None:
     for m in models:
         log(f"\n{m}: 모델을 메모리에 올리는 중 (첫 답은 느림)")
         try:
-            ask(m, "지금 와이파이 상태 한번 재 줘")            # 예열 (시간은 결과에서 뺌)
+            if m != "gemini":
+                ask(m, "지금 와이파이 상태 한번 재 줘")            # 예열 (시간은 결과에서 뺌)
         except Exception as e:
             log(f"[!] {m} 예열 실패: {e}")
         rows += run_model(m, items, log)

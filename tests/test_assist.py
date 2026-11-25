@@ -574,7 +574,8 @@ def test_collect_pc_column_and_header(tmp_path, monkeypatch):
     logs = []
     assert m.main("R", net=Net(), log=logs.append, pc="팀원1") == 0
     rows = list(csv.DictReader(m.OUT.open(encoding="utf-8-sig")))
-    assert rows and all(r["PC"] == "팀원1" and r["bssid"] == "aa" and r["연결"] == "성공" for r in rows)
+    # 속도를 못 받는 가짜 와이파이라 '인터넷 안 됨' (11/25)
+    assert rows and all(r["PC"] == "팀원1" and r["bssid"] == "aa" and r["연결"] == "인터넷 안 됨" for r in rows)
     assert any("속도 측정 실패" in x for x in logs)
     m.OUT.write_text("날짜,시각\n", encoding="utf-8-sig")
     assert m.main("R", net=Net(), log=logs.append) == 1 and "칸이 지금 형식과 다릅니다" in logs[-1]
@@ -663,3 +664,162 @@ def test_old_db_gets_speed_column_and_keeps_rows(tmp_path):
     assert len(rows) == 1 and rows[0]["reward"] == 0.7 and rows[0]["down_mbps"] is None
     db.add_obs(1, "bb", "S", "fast", 0.9, "오전", datetime(2026, 11, 25, 10), down=120.5)
     assert db.obs(1)[-1]["down_mbps"] == 120.5
+
+
+def test_collect_ping_no_internet_and_old_file(tmp_path, monkeypatch):
+    """수집 (11/25): 틱마다 지연·흔들림·손실, 붙었는데 속도를 못 받으면 '인터넷 안 됨'(2틱 연속이면 다음 공유기),
+    목록 읽기가 한 번 실패해도 계속, 11/25 전 칸의 파일은 백업 뒤 빈칸 3개를 붙여 이어 씀"""
+    import csv
+    import types
+    from assist import collect as m
+    out = tmp_path / "log.csv"
+    with out.open("w", newline="", encoding="utf-8-sig") as f:
+        csv.writer(f).writerows([m.OLD_HEAD, ["2026-11-23", "18:00", "R", "1", "zz"] + [""] * 11])
+    monkeypatch.setattr(m, "OUT", out)
+    monkeypatch.setattr(m, "MEASURE_SEC", 4)
+    monkeypatch.setattr(m, "TICK_SEC", 1)
+    monkeypatch.setattr(m, "SETTLE_SEC", 0)
+    speeds = {"aa": None, "bb": 80.0}
+    aps = [{"ssid": "ANYANG_UNIV", "bssid": b, "quality": q, "freq_khz": 5180000} for b, q in (("aa", 90), ("bb", 85))]
+    calls = {"read": 0}
+
+    class Net:
+        cur = None
+
+        def __init__(self):
+            def run(name, **k):
+                calls["read"] += 1
+                if calls["read"] == 3:
+                    raise RuntimeError("bssids: 출력 없음")
+                return types.SimpleNamespace(data={"bss": aps, "current": {"bssid": Net.cur, "quality": 70}})
+            self.gw = types.SimpleNamespace(run=run)
+
+        def probe(self, count=10):
+            return {"connected": True, "rtt_ms": 4.0, "jitter_ms": 1.5, "loss": 0.0, "sent": count}
+
+        def connect(self, b, p):
+            Net.cur = b
+            monkeypatch.setattr(m, "speed_mbps", lambda: (speeds[b], 0 if speeds[b] is None else 10**6))
+            return {"ok": True}
+
+        def release(self, p):
+            return {"ok": False, "error": "P24 없음"}
+
+    logs = []
+    assert m.main("R", net=Net(), log=logs.append) == 0
+    assert (tmp_path / "log.csv.bak").exists()
+    rows = list(csv.DictReader(out.open(encoding="utf-8-sig")))
+    assert rows[0]["bssid"] == "zz" and rows[0]["지연(ms)"] == ""                  # 옛 줄은 빈칸으로 맞춤
+    aa = [r for r in rows if r["bssid"] == "aa"]
+    assert [r["연결"] for r in aa] == ["인터넷 안 됨", "인터넷 안 됨"]              # 2틱 연속이면 그만
+    bb = [r for r in rows if r["bssid"] == "bb" and r["연결"] == "성공"]
+    assert bb and bb[0]["지연(ms)"] == "4.0" and bb[0]["흔들림(ms)"] == "1.5" and bb[0]["손실(%)"] == "0"
+    assert any("읽지 못해 건너뜀" in x for x in logs) and any("껐다 켜 주세요" in x for x in logs)
+    r = {x["bssid"]: x for x in m.ranking("R", out)}
+    assert r["aa"]["keep"] == 0 and r["bb"]["keep"] > 0
+
+
+def test_import_csv_to_bandit(tmp_path):
+    """수집 CSV → 밴딧 기록 (11/25): 시행 하나 = 안정 1줄 + 속도 1줄, 두 번 넣어도 한 번만, 강의실은 자동으로"""
+    import csv
+    from assist import collect as m
+    f = tmp_path / "log.csv"
+    rows = []
+    def tick(b, n, mbps, res="성공", rtt="5", jit="2", loss="0", trial="1", t="10:01"):
+        rows.append(["2026-11-25", t, "아리관303호", trial, b, "80", "-60", mbps, "36", "5GHz", "", "", n, "1.0", res,
+                     "jw", rtt, jit, loss])
+    for n in range(1, 5):
+        tick("aa", n, "300")                                          # 빠르고 안정
+    for n in range(1, 5):
+        tick("bb", n, "150" if n < 4 else "", res="성공" if n < 4 else "옮겨짐", rtt="40", jit="30", loss="10", trial="2")
+    rows.append(["2026-11-25", "10:03", "아리관303호", "3", "cc", "55", "", "", "1", "2.4GHz", "", "", "", "0", "실패",
+                 "jw", "", "", ""])
+    with f.open("w", newline="", encoding="utf-8-sig") as fh:
+        w = csv.writer(fh)
+        w.writerow(m.HEAD)
+        w.writerows(rows)
+    db_path = tmp_path / "n.db"
+    r = m.import_csv(f, db_path, log=lambda *_: None)
+    assert r == {"added": 3, "skipped": 0, "mixed": 0, "rooms": ["아리관303호"]}
+    assert m.import_csv(f, db_path, log=lambda *_: None)["skipped"] == 3
+    db = AssistStore(Store(db_path))
+    room = db.room_by_name("아리관303호")
+    obs = db.obs(room["id"])
+    assert len(obs) == 5                                               # aa 2줄, bb 2줄, cc(실패) 안정 1줄
+    st = {o["bssid"]: o["reward"] for o in obs if o["goal"] == "stable"}
+    assert st["aa"] > 0.95 and st["cc"] == 0.0 and st["bb"] < st["aa"] * 0.75       # bb: 지연·손실 + 연결 유지 3/4
+    fast = bandit.posterior(obs, "fast", datetime(2026, 11, 25, 10))
+    assert fast["aa"]["mean"] > fast["bb"]["mean"]                     # 300 vs 150Mbps가 구분됨
+    # 지연 칸이 없는 11/25 전 기록: 안정 = 연결 유지 비율
+    old = {"rows": [{"틱": "1", "연결": "성공", "속도(Mbps)": "100"}, {"틱": "2", "연결": "옮겨짐", "속도(Mbps)": ""}]}
+    assert m.trial_scores(old) == {"stable": 0.5, "down": 100.0, "ticks": 2, "ok": 1}
+
+
+def test_ap_numbers_survive_restart_and_5ghz_first(tmp_path):
+    """공유기 번호는 DB에 저장되어 다시 켜도 같음. 기록 없는 강의실에서는 같은 신호면 5GHz부터 (11/25 실제 PC에서 2.4GHz를 골랐음)"""
+    from assist.clock import FakeClock
+    st = Store(tmp_path / "a.db")
+    c = FakeClock(datetime(2026, 11, 25, 10))
+    b1 = Brain(SimNet(c), AssistStore(st), c)
+    assert b1.ap_name(A2) == "1번 공유기" and b1.ap_name(A1) == "2번 공유기"
+    b2 = Brain(SimNet(c), AssistStore(Store(tmp_path / "a.db")), c)
+    assert b2.ap_name(A1) == "2번 공유기" and b2.ap_name(B1) == "3번 공유기"
+    vis = [{"bssid": A1, "quality": 86, "band": "2.4GHz", "connectable": True},
+           {"bssid": A2, "quality": 85, "band": "5GHz", "connectable": True}]
+    assert bandit.rank([], vis, "stable", c.now(), explore=False)[0]["bssid"] == A2
+
+
+def test_import_skips_two_collectors_at_once(tmp_path):
+    """수집 둘이 동시에 돌아 줄이 섞인 구간은 빼고, 다음 사이클(틱이 1로 돌아감)은 새 시행으로 (11/24 07:13 실제 기록)"""
+    import csv
+    from assist import collect as m
+    f = tmp_path / "log.csv"
+    def row(trial, b, tick, t="07:13"):
+        return ["2026-11-24", t, "R", trial, b, "80", "", "100", "36", "5GHz", "", "", tick, "1", "성공", "Windows",
+                "", "", ""]
+    rows = [row("1", "aa", "1"), row("4", "bb", "1"), row("1", "aa", "2"), row("4", "bb", "2"),   # 섞임
+            row("1", "cc", "1", "07:20"), row("1", "cc", "2", "07:20"),                          # 사이클 1
+            row("1", "cc", "1", "07:30"), row("1", "cc", "2", "07:30")]                          # 사이클 2
+    with f.open("w", newline="", encoding="utf-8-sig") as fh:
+        csv.writer(fh).writerows([m.HEAD] + rows)
+    ts = m.trials(f)
+    assert [(t["bssid"], len(t["rows"]), t["overlap"]) for t in ts] == [
+        ("aa", 2, True), ("bb", 2, True), ("cc", 2, False), ("cc", 2, False)]
+    r = m.import_csv(f, tmp_path / "n.db", log=lambda *_: None)
+    assert r["added"] == 2 and r["mixed"] == 2
+
+
+def test_faster_switch_fresh_scan_and_monitor_pause():
+    """연결 줄이기 (11/25): 방금 스캔했으면 P24가 다시 스캔하지 않게 Fresh=1 (게이트웨이가 받는 인자),
+    넷닥이 옮기는 동안 실시간 모니터는 재지 않고 '옮기는 중'"""
+    import threading
+    from assist.net import LiveNet
+    from gateway.write import WRITE_CATALOG
+    sent = []
+
+    class GW:
+        audit = []
+        def run(self, name, **k):
+            sent.append((name, k))
+            import types
+            return types.SimpleNamespace(data={"ok": True, "data": {"bssid": "aa:bb:cc:dd:ee:ff"}})
+    net = LiveNet(gateway=GW())
+    net._ctx = {}
+    net.connect("aa:bb:cc:dd:ee:ff", "ANYANG_UNIV", fresh=True)
+    net.connect("aa:bb:cc:dd:ee:ff", "ANYANG_UNIV")
+    assert sent[0][1].get("Fresh") == 1 and "Fresh" not in sent[1][1]
+    assert "Fresh" in WRITE_CATALOG["rx_P24"].params
+    a, net2, c = make_asst(None, here="아리관306호")
+    held = threading.Event()
+    done = threading.Event()
+    def hold():
+        with a.brain.lock:
+            held.set()
+            done.wait(5)
+    threading.Thread(target=hold, daemon=True).start()
+    held.wait(5)
+    assert a.live_sample() is None and a._live_moving
+    done.set()
+    import time
+    time.sleep(0.1)
+    assert a.live_sample() is not None and not a._live_moving

@@ -128,6 +128,7 @@
 }
 .vitals[data-state="좋음"] .v-state { background: var(--color-accent-on-ink); border-color: var(--color-accent-on-ink); color: var(--color-ink); }
 .vitals[data-state="보통"] .v-state { background: var(--color-accent-2); border-color: var(--color-accent-2); color: var(--color-ink); }
+.vitals[data-state="옮기는 중"] .v-state { background: transparent; border-color: var(--color-accent-on-ink); color: var(--color-accent-on-ink); font-size: var(--text-xl); }
 .vitals[data-state="나쁨"] .v-state, .vitals[data-state="끊김"] .v-state { background: var(--color-error-on-ink); border-color: var(--color-error-on-ink); color: var(--color-ink); }
 
 .trace { position: relative; margin: var(--space-lg) 0 0; height: 220px; border-top: var(--rule-bar) solid var(--color-paper); border-bottom: var(--rule-hair) solid var(--color-ink-rule); }

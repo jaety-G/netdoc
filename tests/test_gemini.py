@@ -196,3 +196,16 @@ def test_usage_api_counts_gemini_and_local(tmp_path, monkeypatch):
     assert u["by_source"]["local"]["avg_ms"] == 40000 and u["gemini_share"] == 50
     assert u["fallbacks"] == {"무료 사용량 초과": 1} and u["recent"][0]["source"] == "local"
     assert u["purpose_ko"]["guide"] == "직접 고치는 방법"
+
+
+def test_busy_model_moves_to_next_model():
+    """11/25 채팅 40개 점검: flash-lite가 503(수요 많음)으로 자주 실패 → 다음 모델로, 그 모델은 1분만 피함"""
+    import time as _t
+    from ai import gemini
+    op = FakeOpener({":generateContent": [http_err(503, "high demand"), answer(GOOD_F01)]})
+    c = GeminiClient("K", opener=op)
+    c._listed = ["gemini-lite", "gemini-flash"]
+    r = c.generate("s", "c", {"type": "object"})
+    assert r["model"] == "gemini-flash"
+    left = c._bad_models["gemini-lite"] - _t.monotonic()
+    assert 0 < left <= gemini.BUSY_REST_SEC

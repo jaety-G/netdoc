@@ -310,7 +310,8 @@ function drawTrace(pts, events) {
 function renderLive(v) {
   CH.live = v;
   const p = v.now || {};
-  $("#vitals").dataset.state = v.now ? p.state : "wait";
+  const st = v.moving ? "옮기는 중" : v.now ? p.state : "wait";      // 넷닥이 공유기를 바꾸는 동안은 재지 않음
+  $("#vitals").dataset.state = st;
   $("#v-ap").textContent = !v.now ? "재는 중" : p.on ? p.ap : "와이파이 연결 안 됨";
   const meta = [];
   if (p.on && p.band) meta.push(esc(p.band));
@@ -318,7 +319,7 @@ function renderLive(v) {
   if (v.guarding) meta.push(`<span class="tag" data-on>넷닥이 지키는 중</span>`);
   else if (v.pinned) meta.push(`<span class="tag" data-on>이 공유기에 고정</span>`);
   $("#v-meta").innerHTML = meta.join(" · ");
-  $("#v-state").textContent = v.now ? p.state : "-";
+  $("#v-state").textContent = st === "wait" ? "-" : st;
   $("#n-signal").textContent = num(p.signal);
   $("#n-rtt").textContent = num(p.rtt);
   $("#n-jitter").textContent = num(p.jitter);

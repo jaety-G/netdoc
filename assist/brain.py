@@ -34,10 +34,8 @@ class Brain:
         b = str(bssid or "").lower()
         if not b:
             return "공유기"
-        if b not in self._names:
-            for x in self.db.ap_order():
-                self._names.setdefault(x, len(self._names) + 1)
-            self._names.setdefault(b, len(self._names) + 1)
+        if b not in self._names:            # 번호는 DB에 저장 (assist/db.py ap_number), 여기는 다시 묻지 않으려는 기억
+            self._names[b] = self.db.ap_number(b)
         return f"{self._names[b]}번 공유기" + (f" ({band})" if band else "")
 
     # 지금 강의실
@@ -82,8 +80,8 @@ class Brain:
             self.learn(room_id, ap, q, goal, down, learn_weight, "measure")
         return {"q": q, "down": down, "ap": ap, "state": quality.state(q)}
 
-    def _connect(self, ap: dict, room_id, task_id, why: str) -> dict:
-        r = self.net.connect(ap["bssid"], ap.get("profile") or ap.get("ssid"))
+    def _connect(self, ap: dict, room_id, task_id, why: str, fresh: bool = False) -> dict:
+        r = self.net.connect(ap["bssid"], ap.get("profile") or ap.get("ssid"), fresh=fresh)
         self.db.add_event(self.clock.now(), "connect" if r["ok"] else "connect_fail", room_id, ap["bssid"],
                           {"why": why, "error": r.get("error"), "quality": ap.get("quality")}, task_id)
         return r
@@ -104,7 +102,7 @@ class Brain:
                     break
                 moved = False
                 if not (cur.get("connected") and cur.get("bssid") == ap["bssid"]):
-                    r = self._connect(ap, room_id, task_id, "밴딧 " + bandit.why(ap, goal))
+                    r = self._connect(ap, room_id, task_id, "밴딧 " + bandit.why(ap, goal), fresh=True)
                     if not r["ok"]:
                         tried.append({"ap": ap, "ok": False, "error": r.get("error")})
                         continue
@@ -138,7 +136,7 @@ class Brain:
             ap = next((a for a in scan["aps"] if a["bssid"] == bssid.lower()), None)
             if not ap:
                 return {"ok": False, "text": "그 공유기가 지금 안 보여요"}
-            r = self._connect(ap, room_id, task_id, "부탁받은 공유기")
+            r = self._connect(ap, room_id, task_id, "부탁받은 공유기", fresh=True)
             if r["ok"]:
                 self.pinned_by = task_id or "button"
             return {"ok": r["ok"], "ap": ap, "text": "연결했어요" if r["ok"] else "연결하지 못했어요"}

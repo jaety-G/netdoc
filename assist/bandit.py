@@ -22,6 +22,7 @@ MIN_QUALITY = 25            # 이보다 약한 공유기는 후보에서 뺌
 WEAK_QUALITY = 45           # 기록이 없으면 이보다 약한 공유기는 시험하지 않음
 PRIOR_STRENGTH = 1.0        # 신호로 정하는 처음 믿음의 크기 (관측 1번어치)
 SAFE_PENALTY = 0.35         # explore=False일 때 불확실성에 매기는 벌점
+BAND_BONUS = 15             # 기록이 없을 때 5·6GHz는 신호 +15%로 시작 (11/25: 같은 신호면 5GHz가 빨랐음, 수집 기준과 같음)
 
 
 def period_of(t: datetime) -> str:
@@ -96,7 +97,10 @@ def rank(obs: list[dict], visible: list[dict], goal: str = "stable", now: dateti
     strong = [a for a in cands if int(a.get("quality") or 0) >= WEAK_QUALITY or str(a["bssid"]).lower() in known]
     if strong:
         cands = strong
-    post = posterior(obs, goal, now, {str(a["bssid"]).lower(): int(a.get("quality") or 0) for a in cands})
+    def prior_q(a: dict) -> int:
+        q = int(a.get("quality") or 0)
+        return min(100, q + BAND_BONUS) if str(a.get("band") or "").startswith(("5", "6")) else q
+    post = posterior(obs, goal, now, {str(a["bssid"]).lower(): prior_q(a) for a in cands})
     out = []
     for a in cands:
         e = post[str(a["bssid"]).lower()]
@@ -112,5 +116,5 @@ def rank(obs: list[dict], visible: list[dict], goal: str = "stable", now: dateti
 def why(top: dict, goal: str) -> str:
     """고른 이유 한 줄 (숫자는 기록에서 온 것만)"""
     if not top.get("raw"):
-        return "아직 이 강의실 기록이 없어 신호가 센 공유기부터 시험해요"
+        return "아직 이 강의실 기록이 없어 5GHz와 신호가 센 공유기부터 시험해요"
     return f"이 강의실 기록 {top['raw']}번 중 {'안정' if goal != 'fast' else '속도'} 점수 평균 {top['mean'] * 100:.0f}점"
