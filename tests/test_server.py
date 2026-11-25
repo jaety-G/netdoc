@@ -128,8 +128,9 @@ def test_live_rejected_off_windows(make):
 def test_pages_served(make):
     c = make()
     home = c.get("/").text
-    assert "무엇이 불편하세요" in home and 'id="roam"' not in home   # D모드 링크는 뺌 (A·B 안에 들어감)
-    assert 'id="symptom-form"' in home                             # 한 줄 증상 (AI가 읽고 고름)
+    # 11/25: 탭 없이 왼쪽 대화 + 오른쪽 실시간 모니터. 고치기는 말로 ('인터넷이 안 돼'), 진행은 오른쪽 종이
+    assert 'id="composer"' in home and 'id="trace"' in home and 'id="session"' in home
+    assert 'id="tab-fix"' not in home and 'data-auto=' not in home and 'id="campus-form"' not in home
     assert c.get("/static/app.js").status_code == 200
     assert c.get("/api/catalog").json()["P13"]["kind"] == "report"
 
@@ -210,13 +211,13 @@ def test_job_ask_waits_for_answer_and_defaults_to_no():
 
 
 def test_screen_files_and_number_font_are_served(make):
-    """새 화면: 처음 화면 버튼 A·B, 한글 글꼴(Pretendard)은 web/fonts에 포함 (오프라인)"""
+    """화면: 고치는 중 진행(monitor)과 실시간 모니터(vitals), 한글 글꼴(IBM Plex Sans KR)은 web/fonts에 포함 (오프라인)"""
     c = make()
     html = c.get("/").text
-    assert 'data-auto="A"' in html and 'data-auto="B"' in html and 'id="monitor"' in html
-    r = c.get("/static/fonts/pretendard-400.woff2")
+    assert 'id="monitor"' in html and 'id="vitals"' in html
+    r = c.get("/static/fonts/plex-sans-kr-400.woff2")
     assert r.status_code == 200 and len(r.content) > 10000
-    for name in ("tokens.css", "base.css", "style.css"):
+    for name in ("style.css", "chat.css"):
         assert c.get(f"/static/{name}").status_code == 200
     assert "speed.cloudflare.com" in html          # 밖으로 나가는 통신은 속도 측정뿐이라고 화면에 밝힘
 

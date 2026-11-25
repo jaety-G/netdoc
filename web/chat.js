@@ -1,16 +1,8 @@
-// 넷닥 비서 화면: 강의실 버튼, 진행 중인 작업, 대화. ($, esc, api는 app.js)
-const CH = { last: 0, sending: false, status: null, seen: new Set(), timer: null, simPlaces: "" };
+// 넷닥 비서 화면: 왼쪽 대화(강의실 버튼, 진행 중인 작업, 대화), 오른쪽 실시간 연결 모니터. ($, esc, api, watch, S는 app.js)
+const CH = { last: 0, sending: false, status: null, seen: new Set(), timer: null, simPlaces: "", live: null, evSeen: new Set() };
 const SRC_KO = { gemini: "Gemini", local: "로컬 AI", rule: "규칙", ai: "AI" };
 const NOTE_KINDS = new Set(["step", "warn", "done", "notify", "log", "release"]);
 const DAY = "월화수목금토일";
-
-function showView(v) {
-  $("#view-chat").hidden = v !== "chat";
-  $("#view-fix").hidden = v !== "fix";
-  $("#tab-chat").setAttribute("aria-pressed", String(v === "chat"));
-  $("#tab-fix").setAttribute("aria-pressed", String(v === "fix"));
-  try { localStorage.setItem("netdoc.view", v); } catch { /* 저장 못 해도 됨 */ }
-}
 
 // ---------------------------------------------------------------- 강의실
 function renderRooms(rooms) {
@@ -38,22 +30,7 @@ async function pressRoom(r, b) {
   setTimeout(() => { b.disabled = false; }, 2500);
 }
 
-// ---------------------------------------------------------------- 지금 연결, 작업
-function renderConn(st) {
-  const c = st.current || {};
-  const parts = [];
-  if (c.connected) {
-    parts.push(`${esc(c.ssid)} ${esc(c.band || "")} …${esc(String(c.bssid || "").slice(-5).toUpperCase())}`);
-    parts.push(`<span class="tag">신호 ${esc(c.quality ?? "-")}%</span>`);
-    if (st.pinned) parts.push(`<span class="tag" data-tone="ok">고정</span>`);
-    if (st.guarding) parts.push(`<span class="tag" data-tone="ok">지키는 중</span>`);
-  } else {
-    parts.push(`와이파이 연결 안 됨`);
-  }
-  if (st.here) parts.unshift(`<b>${esc(st.here)}</b>`);
-  $("#conn").innerHTML = parts.join(" ");
-}
-
+// ---------------------------------------------------------------- 진행 중인 작업
 function renderTasks(tasks) {
   const ul = $("#tasks");
   const act = (tasks || []).filter((t) => t.status === "waiting" || t.status === "running");
@@ -74,7 +51,7 @@ function meta(d) {
   if (!d || !d.source) return "";
   const s = SRC_KO[d.source] || d.source;
   const sec = d.ms != null && d.source !== "rule" ? `, ${(d.ms / 1000).toFixed(1)}초` : "";
-  return `<p class="meta">${esc(s)}${sec}</p>`;
+  return `<p class="meta" data-src="${esc(d.source)}">${esc(s)}${sec}</p>`;
 }
 
 function msgEl(m) {
@@ -147,7 +124,7 @@ function addMessages(ms) {
     added = true;
   }
   if (added) {
-    $("#starters").classList.toggle("few", CH.seen.size > 0);
+    $("#intro").hidden = true;
     th.lastElementChild?.scrollIntoView({ block: "nearest" });
   }
 }
@@ -196,8 +173,9 @@ async function refreshAssist() {
     const st = await api("/api/assist/status");
     CH.status = st;
     renderRooms(st.rooms || []);
-    renderConn(st);
     renderTasks(st.tasks || []);
+    $("#here").hidden = !st.here;
+    $("#here").textContent = st.here ? `지금 ${st.here}` : "";
     renderSim(st);
   } catch { /* 다음에 다시 */ }
 }
@@ -215,12 +193,157 @@ function renderSim(st) {
   }
   if (document.activeElement !== $("#sim-here")) $("#sim-here").value = s.here || "";
   $("#sim-zoom").checked = (s.apps || []).includes("Zoom");
-  $("#sim-state").textContent = `가상 시각 ${String(s.now || "").slice(11, 16)}, 지금 공유기 ${s.cur ? "…" + s.cur.slice(-5).toUpperCase() : "없음"}${s.pinned ? " (고정)" : ""}`;
+  $("#sim-state").textContent = `가상 시각 ${String(s.now || "").slice(11, 16)}, 공유기 ${s.cur ? "연결됨" : "없음"}${s.pinned ? " (고정)" : ""}`;
 }
 
 async function sim(body) {
   try { await api("/api/assist/sim", { method: "POST", body: JSON.stringify(body) }); } catch (e) { note(e.message); }
   refreshAssist();
+}
+
+// ---------------------------------------------------------------- 공유기 데이터 모으기 (assist/collect.py)
+const COL = { running: false };
+
+function renderCollect(v) {
+  COL.running = v.running;
+  $("#col-find").disabled = $("#col-fixed").disabled = v.running;
+  $("#col-stop").disabled = !v.running || v.stopping;
+  $("#col-place").disabled = v.running;
+  if (v.running && document.activeElement !== $("#col-place")) $("#col-place").value = v.place;
+  const what = v.fixed ? "상위 5개 쌓기" : "상위 5개 찾기";
+  $("#col-state").textContent = v.running
+    ? `${v.place}: ${what} 사이클 ${v.cycle}${v.stopping ? ", 멈추는 중 (지금 틱을 끝내고 고정을 풉니다)" : " 진행 중"}`
+    : (v.cycle ? `${v.place}: ${what} ${v.cycle}사이클 하고 멈춤` : "");
+  const log = $("#col-log");
+  log.hidden = !v.lines.length;
+  log.textContent = v.lines.slice(-14).join("\n");
+  log.scrollTop = log.scrollHeight;
+  const rows = v.ranking || [];
+  $("#col-rank").hidden = !rows.length;
+  $("#col-rows").innerHTML = rows.map((x, i) => `<tr${i < v.top ? ' class="col-top"' : ""}>
+    <td>${i + 1}</td><td>${esc(x.bssid)}</td><td>${esc(x.band)} · ${esc(x.channel)}</td>
+    <td class="num"><b>${x.score.toFixed(1)}</b></td><td class="num">${x.speed.toFixed(1)} Mbps</td>
+    <td class="num">${Math.round(x.signal)}%</td><td class="num">${Math.round(x.keep * 100)}%</td><td class="num">${x.rows}줄</td></tr>`).join("");
+}
+
+async function refreshCollect() {
+  if (!$("#collect").open && !COL.running) return;
+  const place = $("#col-place").value.trim();
+  try { renderCollect(await api(`/api/assist/collect?place=${encodeURIComponent(place)}`)); } catch { /* 다음에 다시 */ }
+}
+
+async function startCollect(fixed) {
+  const place = $("#col-place").value.trim();
+  if (!place) { $("#col-place").focus(); return; }
+  try { localStorage.setItem("netdoc.colPlace", place); } catch { /* 저장 못 해도 됨 */ }
+  try {
+    renderCollect(await api("/api/assist/collect", { method: "POST", body: JSON.stringify({ place, fixed }) }));
+  } catch (e) { note(e.message, "warn"); }
+}
+
+function initCollect() {
+  try { $("#col-place").value = localStorage.getItem("netdoc.colPlace") || ""; } catch { /* 기본 */ }
+  $("#col-find").addEventListener("click", () => startCollect(false));
+  $("#col-fixed").addEventListener("click", () => startCollect(true));
+  $("#col-stop").addEventListener("click", async () => {
+    try { renderCollect(await api("/api/assist/collect/stop", { method: "POST" })); } catch (e) { note(e.message, "warn"); }
+  });
+  $("#col-place").addEventListener("change", refreshCollect);
+  $("#collect").addEventListener("toggle", refreshCollect);
+  setInterval(refreshCollect, 2000);
+}
+
+// ---------------------------------------------------------------- 오른쪽: 실시간 연결 모니터 (/api/assist/live)
+const AI_BADGE = { gemini: ["Gemini로 대화", "ready"], ai: ["AI로 대화", "ready"], local: ["로컬 AI로 대화 (인터넷 없이)", "local"], rule: ["규칙으로 대화", "off"] };
+const TW = 600, TH = 200;
+const yOf = (ms) => TH - (Math.sqrt(Math.max(0, Math.min(ms ?? 0, 300))) / Math.sqrt(300)) * (TH - 8);   // 0~300ms, 낮은 쪽을 넓게
+const num = (x, d = 0) => (x == null ? "-" : Number(x).toFixed(d));
+
+function drawTrace(pts, events) {
+  const svg = $("#trace");
+  const fig = svg.parentElement;
+  fig.querySelector(".trace-tags")?.remove();
+  fig.querySelector(".trace-empty")?.remove();
+  const n = Math.max(pts.length, 30);
+  const xOf = (i) => (i / (n - 1)) * TW;
+  let g = [10, 30, 100].map((ms) => `<line class="grid" x1="0" x2="${TW}" y1="${yOf(ms).toFixed(1)}" y2="${yOf(ms).toFixed(1)}"/>`).join("");
+  // 끊긴 구간: 붉은 띠, 손실: 아래쪽 막대
+  pts.forEach((p, i) => {
+    const x = xOf(i), w = TW / (n - 1);
+    if (!p.on) g += `<rect class="off" x="${(x - w / 2).toFixed(1)}" y="0" width="${w.toFixed(1)}" height="${TH}"/>`;
+    else if (p.loss > 0) g += `<rect class="loss" x="${(x - 1.5).toFixed(1)}" y="${(TH - p.loss * 40).toFixed(1)}" width="3" height="${(p.loss * 40).toFixed(1)}"/>`;
+  });
+  // 응답 시간 선: 상태가 바뀌는 곳마다 색이 바뀌고, 끊긴 곳에서 끊김
+  let seg = [], segState = null;
+  const flush = () => { if (seg.length > 1) g += `<polyline class="line" data-s="${segState}" points="${seg.join(" ")}"/>`; };
+  pts.forEach((p, i) => {
+    if (!p.on || p.rtt == null) { flush(); seg = []; segState = null; return; }
+    const pt = `${xOf(i).toFixed(1)},${yOf(p.rtt).toFixed(1)}`;
+    if (segState && p.state !== segState) { seg.push(pt); flush(); seg = [pt]; }
+    else seg.push(pt);
+    segState = p.state;
+  });
+  flush();
+  // 공유기가 바뀐 순간: 세로 점선 + 위쪽 꼬리표
+  const tags = [];
+  for (const e of events) {
+    const i = pts.findIndex((p) => p.t >= e.t);
+    if (i < 0) continue;
+    const x = xOf(i);
+    g += `<line class="mark" data-by="${esc(e.by || "")}" data-kind="${esc(e.kind)}" x1="${x.toFixed(1)}" x2="${x.toFixed(1)}" y1="0" y2="${TH}"/>`;
+    const to = ((e.text.match(/→ (.+?)로 옮겼/) || [])[1] || "").replace(/ \(.+\)$/, "");
+    const label = e.kind === "drop" ? "끊김" : `${e.by === "넷닥" ? "넷닥" : "Windows"} → ${to}`;
+    tags.push(`<span data-by="${esc(e.by || "")}" data-kind="${esc(e.kind)}" style="left:${(x / TW * 100).toFixed(2)}%">${esc(label)}</span>`);
+  }
+  const last = pts[pts.length - 1];
+  if (last?.on && last.rtt != null) {
+    const x = xOf(pts.length - 1), y = yOf(last.rtt);
+    g += `<rect class="now-dot" x="${(x - 3.5).toFixed(1)}" y="${(y - 3.5).toFixed(1)}" width="7" height="7"/>`;
+  }
+  svg.innerHTML = g;
+  // 꼬리표가 겹치면 나중 것만 (점선은 모두 남김)
+  const keep = tags.filter((t, i) => i === tags.length - 1 || parseFloat(tags[i + 1].match(/left:([\d.]+)%/)[1]) - parseFloat(t.match(/left:([\d.]+)%/)[1]) > 26);
+  if (keep.length) fig.insertAdjacentHTML("beforeend", `<div class="trace-tags" aria-hidden="true">${keep.join("")}</div>`);
+  if (!pts.length) fig.insertAdjacentHTML("beforeend", `<p class="trace-empty">처음 재는 중이에요</p>`);
+}
+
+function renderLive(v) {
+  CH.live = v;
+  const p = v.now || {};
+  $("#vitals").dataset.state = v.now ? p.state : "wait";
+  $("#v-ap").textContent = !v.now ? "재는 중" : p.on ? p.ap : "와이파이 연결 안 됨";
+  const meta = [];
+  if (p.on && p.band) meta.push(esc(p.band));
+  if (v.here) meta.push(esc(v.here));
+  if (v.guarding) meta.push(`<span class="tag" data-on>넷닥이 지키는 중</span>`);
+  else if (v.pinned) meta.push(`<span class="tag" data-on>이 공유기에 고정</span>`);
+  $("#v-meta").innerHTML = meta.join(" · ");
+  $("#v-state").textContent = v.now ? p.state : "-";
+  $("#n-signal").textContent = num(p.signal);
+  $("#n-rtt").textContent = num(p.rtt);
+  $("#n-jitter").textContent = num(p.jitter);
+  $("#n-loss").textContent = p.loss == null ? "-" : Math.round(p.loss * 100);
+  const pts = (v.points || []).slice(-90);
+  drawTrace(pts, (v.events || []).filter((e) => pts.length && e.t >= pts[0].t));
+  const first = CH.evSeen.size === 0;
+  $("#v-events").innerHTML = (v.events || []).slice(-6).reverse().map((e) => {
+    const key = `${e.t}|${e.text}`;
+    const fresh = !first && !CH.evSeen.has(key);
+    CH.evSeen.add(key);
+    return `<li class="${fresh ? "fresh" : ""}" data-by="${esc(e.by || "")}" data-kind="${esc(e.kind)}"><time>${esc(e.t)}</time><span>${esc(e.text)}</span></li>`;
+  }).join("");
+  const [label, state] = AI_BADGE[v.ai] || AI_BADGE.rule;
+  $("#ai").dataset.state = state;
+  $("#ai-text").textContent = label;
+  $("#v-brain").innerHTML = v.ai === "local" ? "<b>인터넷이 없어도</b> 이 노트북 안의 AI가 알아듣고, 규칙과 학습 기록으로 고쳐요."
+    : v.ai === "rule" ? "AI 없이 <b>규칙과 학습 기록</b>으로 움직여요. 흔한 부탁은 알아들어요."
+    : "대화는 Gemini가 알아듣고, <b>연결을 바꾸는 판단은 이 노트북 안에서</b> 규칙과 학습 기록으로 해요.";
+  const fj = v.fix_job;
+  if (fj && fj.id && (!S || S.job !== fj.id)) watch(fj.id, fj.kind || "A");
+}
+
+async function pollLive() {
+  try { renderLive(await api("/api/assist/live")); } catch { /* 서버가 잠깐 바쁨 */ }
 }
 
 function grow() {
@@ -230,12 +353,6 @@ function grow() {
 }
 
 function initChat() {
-  $("#tab-chat").addEventListener("click", () => showView("chat"));
-  $("#tab-fix").addEventListener("click", () => showView("fix"));
-  let v = "chat";
-  try { v = localStorage.getItem("netdoc.view") || "chat"; } catch { /* 기본 */ }
-  showView(v === "fix" ? "fix" : "chat");
-
   $("#composer").addEventListener("submit", (e) => { e.preventDefault(); send($("#say").value); });
   $("#say").addEventListener("input", grow);
   $("#say").addEventListener("keydown", (e) => {
@@ -270,10 +387,13 @@ function initChat() {
   $("#sim-bad").addEventListener("click", () => { const cur = CH.status?.sim_state?.cur; if (cur) sim({ degrade: cur, loss: 0.6 }); });
   $("#sim-tick").addEventListener("click", async () => { try { await api("/api/assist/tick", { method: "POST" }); } catch { /* 무시 */ } pollSoon(); });
 
+  initCollect();
   pollMessages();
   refreshAssist();
   setInterval(pollMessages, 1500);
   setInterval(refreshAssist, 3000);
+  pollLive();
+  setInterval(pollLive, 2000);
 }
 
 initChat();

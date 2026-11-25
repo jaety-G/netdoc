@@ -24,6 +24,21 @@ class Brain:
         self.pinned_by: str | None = None       # 공유기를 고정한 작업 (None = 고정 안 함 / 강의실 버튼)
         self.guard_owner: str | None = None     # 지금 연결을 지키는 작업
         self.lock = threading.RLock()
+        self._names: dict[str, int] = {}
+
+    def ap_name(self, bssid: str | None, band: str | None = None, label: str | None = None) -> str:
+        """사람이 부를 공유기 이름 (MAC 주소는 외우기 어려워서 화면·대화에 쓰지 않음, 11/25).
+        공유기가 알린 이름이 있으면 그것, 없으면 처음 배운 순서의 번호 ('3번 공유기 (5GHz)')"""
+        if label:
+            return label
+        b = str(bssid or "").lower()
+        if not b:
+            return "공유기"
+        if b not in self._names:
+            for x in self.db.ap_order():
+                self._names.setdefault(x, len(self._names) + 1)
+            self._names.setdefault(b, len(self._names) + 1)
+        return f"{self._names[b]}번 공유기" + (f" ({band})" if band else "")
 
     # 지금 강의실
     def set_room(self, room_id: int | None) -> None:
@@ -49,7 +64,8 @@ class Brain:
         now = self.clock.now()
         g = "stable" if goal == "low_latency" else goal
         r = quality.reward(q, g, down)
-        self.db.add_obs(room_id, ap["bssid"], ap.get("ssid") or "", g, r, bandit.period_of(now), now, weight, source)
+        self.db.add_obs(room_id, ap["bssid"], ap.get("ssid") or "", g, r, bandit.period_of(now), now, weight, source,
+                        down if g == "fast" and q.get("connected") else None)
         if g == "fast":         # 속도를 쟀으면 안정 점수도 같이 (같은 연결의 품질)
             self.db.add_obs(room_id, ap["bssid"], ap.get("ssid") or "", "stable", quality.reward(q, "stable"),
                             bandit.period_of(now), now, weight * 0.5, source)
@@ -146,9 +162,8 @@ class Brain:
         self.db.add_event(self.clock.now(), "release", room_id, r.get("bssid"), {"ok": r["ok"]}, task_id)
         return {"ok": r["ok"], "text": "고정을 풀었어요. 이제 Windows가 공유기를 고릅니다" if r["ok"] else "고정을 풀지 못했어요"}
 
-    @staticmethod
-    def connect_text(ap: dict, q: dict, down, moved: bool, goal: str) -> str:
-        name = ap.get("label") or f"{ap.get('ssid')} {ap.get('band') or ''} …{ap['bssid'][-5:].upper()}"
+    def connect_text(self, ap: dict, q: dict, down, moved: bool, goal: str) -> str:
+        name = self.ap_name(ap.get("bssid"), ap.get("band"), ap.get("label"))
         head = f"{name}에 연결했어요" if moved else f"지금 공유기({name})가 가장 알맞아 그대로 둬요"
         tail = quality.text(q)
         if down is not None:

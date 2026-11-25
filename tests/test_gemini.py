@@ -78,8 +78,9 @@ class FakeGemini:
     def __init__(self, key, model=""):
         self.key, self.want, self.model, self.calls, self.fail = key, model, "gemini-test", [], None
 
-    def generate(self, system, content, schema, cancel=None):
+    def generate(self, system, content, schema, cancel=None, timeout=None):
         self.calls.append((system[:20], content))
+        self.timeout = timeout
         if self.fail:
             raise self.fail
         return {"message": {"content": json.dumps(GOOD_F01, ensure_ascii=False)}, "model": "gemini-test",

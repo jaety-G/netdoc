@@ -52,7 +52,7 @@ def main(argv=None) -> int:
         return 1
 
     app = create_app(port=a.port, warmup=not a.no_warmup)
-    print(f"넷닥 {VERSION}", flush=True)
+    print(f"넷닥 {VERSION}" + ("  [가상 캠퍼스: 이 PC 와이파이를 건드리지 않음]" if netdoc_paths.SIM else ""), flush=True)
     print(f"  화면:  {url}")
     print(f"  기록:  {netdoc_paths.DATA}")
     print("  이 창을 닫거나 Ctrl+C를 누르면 넷닥이 꺼집니다.", flush=True)

@@ -6,10 +6,11 @@
 
 ## 무엇인가
 2026 안양대학교 AI 경진대회 출품작. Windows 노트북용 와이파이 비서.
-- 메인 기능(0.9.0): 채팅으로 부탁하면 AI가 작업 계획(언제·무엇을·얼마 동안·우선순위·제한)을 만들고 실행.
+- 메인 기능(0.10.0): 채팅으로 부탁하면 AI가 작업 계획(언제·무엇을·얼마 동안·우선순위·제한)을 만들고 실행.
   정해진 모드는 없다. 부탁은 무궁무진하므로 AI가 when/steps/until/goal/limits 칸을 매번 채운다 (`assist/plan.py`).
 - 강의실별 최적 공유기(BSSID) 학습: 밴딧(톰슨 샘플링, `assist/bandit.py`) + 자동 연결·지키기(`assist/runner.py`).
-- 고장 고치기(진단 C01~C10 → 처방 P01~P13)와 속도 개선은 부가 기능 ("고치기" 탭).
+- 화면(0.10.0): 탭 없이 왼쪽 대화 + 오른쪽 실시간 모니터(`/api/assist/live`, 공유기가 바뀐 순간 표시). 공유기는 MAC 대신 이름('3번 공유기', `Brain.ap_name`), AI에도 이름만.
+- 고장 고치기(진단 C01~C10 → 처방 P01~P25)와 속도 개선은 부가 기능. 대화로 부탁("인터넷이 안 돼")하고 진행은 오른쪽 칸.
 - 설계 원칙: 판정은 규칙, 추론은 AI. AI가 틀리거나 꺼져도 규칙(`quick_parse`)으로 동작.
 
 ## 구조
@@ -17,13 +18,14 @@
 - `server/` FastAPI, 127.0.0.1:8765 전용 (`main.py` VERSION, `assist_api.py` /api/assist/*)
 - `ai/` Gemini(`gemini.py`, 메인) + Ollama `gemma4:e2b` 로컬 대체(`netdoc.py`, `Modelfile`)
 - `gateway/` 명령 화이트리스트·인자 검사, `checks/ps/*.ps1` PowerShell 스크립트
-- `web/` 화면 (index.html, app.js, chat.js/css), `eval/` 로컬 LLM 비교, `tests/`
+- `web/` 화면 (index.html, chat.js/css 대화·실시간 모니터, app.js 공통 함수·고치는 중, style.css 바탕), `eval/` 로컬 LLM 비교, `tests/`
+- `assist/collect.py` 강의실 공유기 데이터 모으기 (Windows 전용, `python -m assist.collect 장소`)
 - 문서: `docs/설계_방향.md`, `docs/해야할_일.md`, `docs/목적과_목표.md`, `README.md`
 
 ## 실행·확인
-- 테스트: `python -m pytest` (전부 통과해야 함, 마지막 기준 346개)
+- 테스트: `python -m pytest` (전부 통과해야 함, 마지막 기준 356개 통과·1개 건너뜀)
 - 실행: `시작.bat`, exe 빌드: `build.bat` (PyInstaller, `netdoc.spec` — 새 모듈·웹 파일은 spec에도 추가)
-- Windows가 아닌 곳에서는 SimNet(가상 캠퍼스)·SimClock으로 동작
+- Windows가 아닌 곳이나 `--sim`(`tools\가상캠퍼스.bat`, 8766번 포트)에서는 SimNet(가상 캠퍼스)·SimClock으로 동작
 
 ## 꼭 지킬 것
 - PowerShell 스크립트는 ASCII만 (PowerShell 5.1).
@@ -41,6 +43,6 @@
 
 ## 남은 일 (제안만 된 것, 사용자 확인 후 진행)
 - 개인정보 대책: 입력 마스킹, 첫 사용 안내, 외부 AI 끄기 스위치, 보내는 문맥 줄이기, 기록 지우기 버튼(30일 보관)
-- 공유기 옮길 때 API 끊김: advisor는 Gemini 전용 + 짧은 타임아웃, 옮기는 중엔 채팅 미루기, 연결 실패 시 60초 휴식(CONNECT_FAIL_REST_SEC) 대신 짧은 재시도
-- 시연용: 지키기 실시간 그래프, 데모 초기화 버튼, 팀 수집 데이터 내보내기
+- 공유기 옮길 때 API 끊김: 채팅 Gemini 12초·실패 뒤 20초 휴식은 11/25에 함. 남은 것: 옮기는 중엔 채팅 미루기
+- 시연용: 데모 초기화 버튼, 팀 수집 데이터 합치기 (실시간 그래프는 11/25 실시간 모니터로 함)
 - 채팅 시험 40개 세트 만들고 실행 (`eval/utterances.json` 참고, 규칙만은 20/40)

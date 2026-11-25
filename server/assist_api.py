@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import sys
+import threading
+import time
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
@@ -40,8 +42,15 @@ class SimIn(BaseModel):
     speed: float | None = None      # 시뮬레이션 시계 배속
 
 
+class CollectIn(BaseModel):
+    place: str
+    fixed: bool = False             # False: 상위 5개 찾기, True: 상위 5개 쌓기
+
+
 def make_router(get_assistant) -> APIRouter:
+    from assist.collect import Collector
     r = APIRouter(prefix="/api/assist")
+    col = Collector()
 
     def A():
         a = get_assistant()
@@ -49,10 +58,40 @@ def make_router(get_assistant) -> APIRouter:
             raise HTTPException(503, "비서를 아직 준비하지 못했어요")
         return a
 
+    # ---------------------------------------------------------------- 공유기 데이터 모으기 (assist/collect.py)
+    @r.get("/collect")
+    def collect_view(place: str = ""):
+        return col.view(place.strip() or None)
+
+    @r.post("/collect")
+    def collect_start(body: CollectIn):
+        a = A()
+        place = body.place.strip()
+        if not place or len(place) > 30:
+            raise HTTPException(400, "장소 이름을 30자 안으로 적어 주세요")
+        if getattr(a.net, "sim", False):
+            raise HTTPException(400, "실제 PC에서만 모을 수 있어요 (가상 캠퍼스에서는 안 됨)")
+        if a.runner.active():       # 지키기 작업과 수집이 서로 공유기를 바꾸지 않게
+            raise HTTPException(409, "진행 중인 작업이 있어요. 끝나거나 취소한 뒤 모아 주세요")
+        try:
+            col.start(a.net, place, body.fixed)
+        except RuntimeError as e:
+            raise HTTPException(409, str(e))
+        return col.view()
+
+    @r.post("/collect/stop")
+    def collect_stop():
+        col.stop()
+        return col.view()
+
     @r.get("/status")
     def status():
         a = A()
         return a.status() | {"tasks": a.runner.views()[:8], "rooms": a.rooms()}
+
+    @r.get("/live")
+    def live():
+        return A().live()
 
     @r.get("/messages")
     def messages(after: int = 0):
@@ -164,28 +203,61 @@ def make_router(get_assistant) -> APIRouter:
     return r
 
 
+def fix_summary(rep: dict | None) -> str:
+    """고장 고치기·속도 개선 결과 → 대화 한 줄 (화면 renderAuto의 제목과 같은 기준)"""
+    if not rep:
+        return "고장 고치기가 끝났어요. 결과는 오른쪽에 있어요."
+    r, sp = rep.get("repair") or {}, rep.get("speed") or {}
+    after = r.get("after") or {}
+    head = {"resolved": "고쳤어요", "normal": "노트북 쪽 고장은 없었어요", "detour": "다른 공유기로 옮겨 다시 연결했어요",
+            "reboot": "네트워크 설정을 초기화했어요. PC를 다시 시작하면 끝나요"}.get(r.get("outcome") or "normal",
+                                                                         "직접 확인이 필요한 부분이 있어요")
+    if r.get("outcome") == "resolved" and (r.get("before") or {}).get("title"):
+        head += f" ({r['before']['title']})"
+    elif r.get("outcome") not in (None, "normal", "resolved", "detour", "reboot") and after.get("title"):
+        head += f": {after['title']}"
+    if sp:
+        b, a = (sp.get("before") or {}).get("down_mbps"), (sp.get("after") or {}).get("down_mbps")
+        if sp.get("kept") and b and a:
+            head += f". 속도 {b:.0f} → {a:.0f}Mbps"
+        elif a:
+            head += f". 지금 속도 {a:.0f}Mbps"
+    return head + ". 자세한 결과는 오른쪽에 있어요."
+
+
 def make_assistant(store, llm, orch, *, background: bool):
-    """서버가 쓸 비서. Windows가 아니면 시뮬레이션 캠퍼스 (30배 빠른 시계)"""
+    """서버가 쓸 비서. Windows가 아니거나 --sim이면 시뮬레이션 캠퍼스 (30배 빠른 시계)"""
+    import netdoc_paths
     from assist.clock import RealClock, SimClock
     from assist.net import LiveNet, SimNet
     from assist.service import Assistant
-    live = sys.platform == "win32"
+    live = netdoc_paths.LIVE
     clock = RealClock() if live else SimClock(30)
     net = LiveNet() if live else SimNet(clock)
 
-    def repair() -> str:
-        try:
-            job = orch.start_auto("A", "live" if live else "sim", None if live else "F06", True)
-            return f"고장 고치기를 시작했어요 (작업 {job.id}). '고치기' 화면에서 진행을 볼 수 있어요"
-        except Exception as e:
-            return f"고장 고치기를 시작하지 못했어요: {e}"
+    box = {}
 
-    def speedup() -> str:
+    def start(mode: str, sim: str, what: str) -> str:
         try:
-            job = orch.start_auto("B", "live" if live else "sim", None if live else "F10", True)
-            return f"속도 개선을 시작했어요 (작업 {job.id}). '고치기' 화면에서 진행을 볼 수 있어요"
+            job = orch.start_auto(mode, "live" if live else "sim", None if live else sim, True)
         except Exception as e:
-            return f"속도 개선을 시작하지 못했어요: {e}"
+            return f"{what} 시작하지 못했어요: {e}"
+        box["a"].fix_job = {"id": job.id, "kind": mode}       # 화면이 오른쪽에 진행을 그린다
+        threading.Thread(target=tell_when_done, args=(job,), daemon=True).start()
+        return f"{what} 시작했어요. 오른쪽에서 진행을 볼 수 있어요"
 
-    return Assistant(store, llm, net=net, clock=clock, hooks={"repair": repair, "speedup": speedup},
-                     autostart=background)
+    def tell_when_done(job) -> None:
+        """끝나면 결과 한 줄을 대화에 (자세한 결과는 오른쪽 칸)"""
+        for _ in range(1800):
+            if getattr(job, "done", True):
+                break
+            time.sleep(1)
+        rep = next((e["data"].get("report") for e in reversed(getattr(job, "events", []))
+                    if e.get("type") == "done" and isinstance(e.get("data"), dict)), None)
+        box["a"].say(fix_summary(rep), {"kind": "done", "job": getattr(job, "id", None)})
+
+    asst = Assistant(store, llm, net=net, clock=clock, autostart=background,
+                     hooks={"repair": lambda: start("A", "F06", "고장 고치기를"),
+                            "speedup": lambda: start("B", "F10", "속도 개선을")})
+    box["a"] = asst
+    return asst

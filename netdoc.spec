@@ -15,8 +15,6 @@ datas = [
     ("web/index.html", "web"),
     ("web/app.js", "web"),
     ("web/style.css", "web"),
-    ("web/tokens.css", "web"),
-    ("web/base.css", "web"),
     ("web/chat.js", "web"),
     ("web/chat.css", "web"),
     ("web/fonts/*", "web/fonts"),

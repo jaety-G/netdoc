@@ -39,9 +39,14 @@ def _data_dir() -> Path:
     return Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "NetDoc"
 
 
+# NetDoc.exe --sim (환경 변수 NETDOC_SIM=1): Windows에서도 가상 캠퍼스로만 동작, PC 와이파이를 건드리지 않음
+SIM = os.environ.get("NETDOC_SIM") == "1"
+LIVE = sys.platform == "win32" and not SIM
+
 DATA = _data_dir()
 RUNS_DIR = DATA / "runs"
-DB_PATH = DATA / "netdoc.db" if (FROZEN or os.environ.get("NETDOC_DATA")) else DATA / "storage" / "netdoc.db"
+_DB = "netdoc_sim.db" if SIM else "netdoc.db"     # 가상 캠퍼스 기록이 실제 강의실·공유기 기록에 섞이지 않게
+DB_PATH = DATA / _DB if (FROZEN or os.environ.get("NETDOC_DATA")) else DATA / "storage" / _DB
 
 PS_DIR = RES / "checks" / "ps"
 WEB_DIR = RES / "web"

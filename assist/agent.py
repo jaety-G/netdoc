@@ -45,7 +45,7 @@ AGENT_SYSTEM = """너는 '넷닥', 대학생 노트북의 와이파이 비서다
 - repeat: true면 조건이 올 때마다 다시
 [무엇을 steps.do] (순서대로, 최대 6개)
 - connect_best: 그 강의실 기록(학습)으로 가장 알맞은 공유기에 연결
-- connect: bssid 공유기에 연결 (학생이 공유기를 콕 집었을 때만)
+- connect: bssid 공유기에 연결 (학생이 공유기를 콕 집었을 때만. bssid 칸에는 [공유기 이름]의 이름을 그대로, 예: "3번 공유기")
 - pin: 지금 공유기에 고정 / release: 고정 풀기
 - measure: 연결 품질 재기 (speed=true면 속도도)
 - notify: text 알리기 (연결은 안 바꿈)
@@ -66,7 +66,7 @@ max_moves: 지키는 동안 옮기는 최대 횟수 (기본 3, 0이면 안 옮�
 - 넷닥 부품으로 안 되는 일(학교 공유기·회선 고치기, 다른 사람 끊기, 와이파이 비밀번호 알아내기 등)은 action="cannot": 이유와 대신 할 수 있는 것.
 - "절대 안 끊기게"는 학교 회선 장애까지는 막지 못한다고 reply에 짧게 말한다.
 - 무엇을 원하는지 정말 모르겠을 때만 action="ask": 한 가지만 묻고 quick에 고를 답 2~3개.
-- reply는 2문장 이내, 존댓말(~요). 공유기 주소 전체를 읽어 주지 말고 끝 다섯 글자만.
+- reply는 2문장 이내, 존댓말(~요). 공유기는 '3번 공유기'처럼 이름으로 부르고 주소(MAC)는 말하지 않는다.
 
 예시 (부탁은 이것 말고도 끝이 없다)
 "5분 뒤 강의실 도착하니까 세팅해 줘" → when after minutes 5, steps [connect_best]
@@ -139,6 +139,14 @@ def quick_parse(text: str, rooms: list[str], here: str | None = None, pending: d
         return {"action": "answer", "reply": "알겠어요. 오늘은 그대로 둘게요."}
     if re.search(r"고정.*(풀|해제)|풀어", s):
         return _plan({"when": {"type": "now"}, "steps": [{"do": "release"}]}, "고정을 풀게요.")
+    # 고장: 고치기 탭 대신 말로 (11/25). 원인은 규칙 검사 C01~C10이 찾고 처방이 고친다
+    if re.search(r"(인터넷|와이파이|wifi|네트워크|사이트|웹).{0,8}(안 ?돼|안 ?됨|안 ?되|먹통|안 ?열|안 ?들어가|끊겼|고장)"
+                 r"|고쳐", low) and not re.search(r"(동안|분 뒤|시간 뒤|켜지면|지켜)", s):
+        return _plan({"when": {"type": "now"}, "steps": [{"do": "repair"}]},
+                     "노트북 쪽 고장인지 검사하고, 원인을 찾으면 고칠게요.")
+    if re.search(r"느려|느리|버벅|렉", s) and not room:
+        return _plan({"when": {"type": "now"}, "steps": [{"do": "speedup"}]},
+                     "왜 느린지 재 보고 빨라지는 쪽으로 바꿔 볼게요.")
 
     goal = "fast" if re.search(r"(빠르|빨리|속도|다운로드|다운|업로드)", s) else (
         "low_latency" if re.search(r"(게임|핑|지연)", s) else "stable")
@@ -235,8 +243,9 @@ class Agent:
 
     def respond(self, text: str, context: str, *, rooms: list[str], here: str | None = None,
                 pending: dict | None = None, tasks: list[dict] | None = None, prefer_rule_when_slow: bool = True,
-                history: str = "") -> dict:
-        """반환: {action, reply, plan?, cancel_id?, quick?, source(gemini/local/rule), ms, error?}"""
+                history: str = "", aps: dict[str, str] | None = None) -> dict:
+        """반환: {action, reply, plan?, cancel_id?, quick?, source(gemini/local/rule), ms, error?}
+        aps: 공유기 이름 → 주소. AI에게는 이름만 보내고 (주소는 밖으로 안 나감), connect의 이름을 여기서 주소로 바꾼다"""
         t0 = time.perf_counter()
         fast_ai = external_ready(self.llm) if self.llm else False
         from . import timetable
@@ -262,6 +271,9 @@ class Agent:
                 if out.get("action") not in ACTIONS:
                     raise ValueError(f"모르는 action {out.get('action')!r}")
                 if out["action"] == "plan":
+                    for s in (out.get("plan") or {}).get("steps") or []:
+                        if isinstance(s, dict) and s.get("do") == "connect" and str(s.get("bssid") or "").strip() in (aps or {}):
+                            s["bssid"] = aps[str(s["bssid"]).strip()]
                     out["plan"] = planlib.validate(out.get("plan") or {}, rooms)
                 out["quick"] = [str(q)[:20] for q in (out.get("quick") or [])][:3]
                 out["reply"] = str(out.get("reply") or "")[:300]

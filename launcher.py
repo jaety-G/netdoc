@@ -1,6 +1,7 @@
 """NetDoc.exe 진입점.
 
   NetDoc.exe                 서버를 켜고 브라우저로 화면을 연다
+  NetDoc.exe --sim           가상 캠퍼스로 켠다 (PC 와이파이를 건드리지 않음, 8766번 포트, 기록은 netdoc_sim.db)
   NetDoc.exe check [...]     명령줄 검사 (python -m checks 와 같음)
   NetDoc.exe selftest        묶인 파일·저장 폴더·판정 코드를 점검
 """
@@ -58,7 +59,7 @@ def selftest() -> int:
             check("처방 스크립트 실행 (P02 백업 단계)", bool(r.data and r.data.get("ok")), (r.stderr or "")[:200])
         except Exception as e:
             check("처방 스크립트 실행 (P02 백업 단계)", False, f"{type(e).__name__}: {e}")
-    for name in ("index.html", "app.js", "style.css", "tokens.css", "base.css", "fonts/pretendard-400.woff2"):
+    for name in ("index.html", "app.js", "style.css", "chat.js", "chat.css", "fonts/plex-sans-kr-400.woff2"):
         check(f"화면 {name}", (P.WEB_DIR / name).is_file())
     check("AI 출력 형식 schema.json", (P.AI_DIR / "schema.json").is_file())
 
@@ -123,6 +124,12 @@ def selftest() -> int:
 def main(argv=None) -> int:
     argv = [x for x in (sys.argv[1:] if argv is None else argv) if x != "--no-pause"]
     _console_utf8()
+    if "--sim" in argv:     # 가상 캠퍼스: netdoc_paths를 처음 불러오기 전에 정해야 함
+        import os
+        os.environ["NETDOC_SIM"] = "1"
+        argv = [x for x in argv if x != "--sim"]
+        if "--port" not in argv:    # 실제 넷닥(8765)과 같이 켜도 섞이지 않게
+            argv += ["--port", "8766"]
     if argv and argv[0] in ("check", "checks"):
         from checks.__main__ import main as checks_main
         return checks_main(argv[1:])

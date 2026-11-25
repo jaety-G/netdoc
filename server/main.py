@@ -28,7 +28,7 @@ from .orchestrator import Busy, Orchestrator
 HOST = "127.0.0.1"
 PORT = 8765
 WEB = netdoc_paths.WEB_DIR
-VERSION = "0.9.0"   # 버전 기록은 README의 "버전 기록" (0.기능.수정, 대회 제출판이 1.0.0)
+VERSION = "0.10.0"   # 버전 기록은 README의 "버전 기록" (0.기능.수정, 대회 제출판이 1.0.0)
 
 
 class ApplyIn(BaseModel):
@@ -122,7 +122,7 @@ def create_app(*, store: Store | None = None, llm: OllamaClient | None = None, r
 
     @app.post("/api/campus")
     def campus_start(body: CampusIn):
-        if body.mode == "live" and sys.platform != "win32":
+        if body.mode == "live" and not netdoc_paths.LIVE:
             raise HTTPException(400, "실제 기록은 Windows에서만 됩니다. 개발 도구에서 시뮬레이션을 고르세요")
         try:
             job = orch.start_campus(body.kind, body.place, body.mode, body.sim, body.use_llm)
@@ -191,7 +191,7 @@ def create_app(*, store: Store | None = None, llm: OllamaClient | None = None, r
         return {
             "version": VERSION,
             "platform": sys.platform,
-            "live_supported": sys.platform == "win32",
+            "live_supported": netdoc_paths.LIVE,
             "ai": orch.ai_status(),
             "busy": cur.id if cur and not cur.done else None,
             "scenarios": [{"id": k, "desc": v[0]} for k, v in SCENARIOS.items()],
@@ -204,7 +204,7 @@ def create_app(*, store: Store | None = None, llm: OllamaClient | None = None, r
 
     @app.post("/api/diagnose")
     def start(body: DiagnoseIn):
-        if body.mode == "live" and sys.platform != "win32":
+        if body.mode == "live" and not netdoc_paths.LIVE:
             raise HTTPException(400, "실제 검사는 Windows에서만 됩니다. 개발 도구에서 시뮬레이션을 고르세요")
         try:
             job = orch.start(body.mode, body.sim, body.use_llm)
@@ -217,7 +217,7 @@ def create_app(*, store: Store | None = None, llm: OllamaClient | None = None, r
     @app.post("/api/auto")
     def auto(body: AutoIn):
         """버튼 하나: 검사 → 처방 자동 적용 → 실패 시 AI 재추론. 버튼을 누른 것이 승인 (P22·P23만 따로 확인)."""
-        if body.mode == "live" and sys.platform != "win32":
+        if body.mode == "live" and not netdoc_paths.LIVE:
             raise HTTPException(400, "실제 검사는 Windows에서만 됩니다. 개발 도구에서 시뮬레이션을 고르세요")
         try:
             job = orch.start_auto(body.auto, body.mode, body.sim, body.use_llm, symptom=body.symptom)

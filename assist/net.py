@@ -88,10 +88,10 @@ class LiveNet:
     def current(self) -> dict:
         return self.scan(fresh=False)["current"]
 
-    def probe(self) -> dict:
+    def probe(self, count: int = 10) -> dict:
         with self.lock:
             try:
-                d = self.gw.run("ping_gw", AutoGateway=1, Count=10, IntervalMs=200, TimeoutMs=1000,
+                d = self.gw.run("ping_gw", AutoGateway=1, Count=count, IntervalMs=200, TimeoutMs=1000,
                                 EarlyStopAfter=5).data
             except Exception as e:
                 return quality.summarize_ping({"error": str(e)})
@@ -252,7 +252,7 @@ class SimNet:
     def current(self) -> dict:
         return normalize(self.raw())["current"]
 
-    def probe(self) -> dict:
+    def probe(self, count: int = 10) -> dict:
         with self.lock:
             self._tick()
             self._windows_pick()

@@ -4,11 +4,12 @@
 기록하고, 공유기마다 '좋을 확률'을 베타 분포로 둔다.
 - 고를 때: 분포에서 하나씩 뽑아 가장 큰 공유기 (톰슨 샘플링). 덜 재 본 공유기도 가끔 뽑혀 저절로 시험된다
 - 꼭 안 끊겨야 할 때(explore=False): 시험하지 않고 확실히 좋았던 공유기 (평균에서 불확실한 만큼 뺀 값)
-- 오래된 기록은 덜 믿음 (반감기 14일): 학교 공유기는 바뀌고, 학기 초와 시험 기간의 붐빔이 다르다
+- 기록은 날짜와 관계없이 같은 무게 (11/25: 반감기를 뺌. 대회 전 데이터는 1~2주 치이고, 팀원 데이터를 한 번에 넣을 때
+  먼저 모은 날이 덜 믿어지지 않게. 120일 지난 기록은 db.prune이 지움)
 - 같은 시간대(오전·오후·저녁) 기록을 더 믿음: 같은 공유기가 시간대에 따라 5.4~247.9Mbps (11/12 실측)
 - 기록이 없는 공유기는 신호 세기로 아주 약하게 시작 (신호로 속도는 못 맞히지만, 너무 약하면 끊기기 쉬움)
 
-설정값(반감기, 시간대 가중, 시험 정도)은 공개 데이터로 만든 가상 캠퍼스에서 미리 맞춘다 (eval/bandit_sim.py).
+설정값(시간대 가중, 시험 정도)은 공개 데이터로 만든 가상 캠퍼스에서 미리 맞춘다 (eval/bandit_sim.py).
 """
 from __future__ import annotations
 
@@ -16,7 +17,6 @@ import math
 import random
 from datetime import datetime
 
-HALF_LIFE_DAYS = 14.0
 OTHER_PERIOD_WEIGHT = 0.5
 MIN_QUALITY = 25            # 이보다 약한 공유기는 후보에서 뺌
 WEAK_QUALITY = 45           # 기록이 없으면 이보다 약한 공유기는 시험하지 않음
@@ -34,17 +34,34 @@ def _dt(x) -> datetime:
 
 
 def weight(obs: dict, now: datetime, period: str | None) -> float:
-    age = max(0.0, (now - _dt(obs["created_at"])).total_seconds() / 86400)
-    w = float(obs.get("weight", 1.0)) * 0.5 ** (age / HALF_LIFE_DAYS)
+    w = float(obs.get("weight", 1.0))
     if period and obs.get("period") and obs["period"] != period:
         w *= OTHER_PERIOD_WEIGHT
     return w
+
+
+def speed_ref(obs: list[dict]) -> float | None:
+    """속도 기준: 이 강의실에서 속도 평균이 가장 높은 공유기의 평균 (Mbps). 잰 속도가 없으면 None"""
+    per_ap: dict[str, list[float]] = {}
+    for o in obs:
+        if o.get("goal") == "fast" and o.get("down_mbps") is not None:
+            per_ap.setdefault(str(o["bssid"]).lower(), []).append(float(o["down_mbps"]))
+    return max((sum(v) / len(v) for v in per_ap.values()), default=None) or None
+
+
+def fast_reward(o: dict, ref: float | None) -> float:
+    """속도 점수 = 그 강의실에서 가장 빠른 공유기 평균 대비 비율 (11/25). 학교 와이파이는 다 100Mbps를 넘어
+    1 - e^(-속도/40) 식으로는 200과 350Mbps가 0.99로 같아짐. 속도를 못 잰 옛 기록은 저장된 점수 그대로"""
+    if ref and o.get("down_mbps") is not None:
+        return min(1.0, max(0.0, float(o["down_mbps"]) / ref))
+    return float(o["reward"])
 
 
 def posterior(obs: list[dict], goal: str, now: datetime, quality: dict[str, int] | None = None) -> dict[str, dict]:
     """{bssid: {a, b, n(가중 관측 수), raw(실제 관측 수), mean}}. quality: 지금 신호 (기록이 없을 때 처음 믿음)"""
     goal = "stable" if goal == "low_latency" else goal
     per = period_of(now)
+    ref = speed_ref(obs) if goal == "fast" else None
     out: dict[str, dict] = {}
     for b, q in (quality or {}).items():
         p = max(0.05, min(0.95, q / 100)) * PRIOR_STRENGTH
@@ -55,7 +72,8 @@ def posterior(obs: list[dict], goal: str, now: datetime, quality: dict[str, int]
         b = str(o["bssid"]).lower()
         e = out.setdefault(b, {"a": 1.5, "b": 1.5, "n": 0.0, "raw": 0})
         w = weight(o, now, per)
-        r = min(1.0, max(0.0, float(o["reward"])))
+        r = fast_reward(o, ref) if goal == "fast" else float(o["reward"])
+        r = min(1.0, max(0.0, r))
         e["a"] += w * r
         e["b"] += w * (1 - r)
         e["n"] += w

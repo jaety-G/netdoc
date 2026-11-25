@@ -403,8 +403,11 @@ class Runner:
         recent = st.get("recent") or []
         cur_mean = min(mine["mean"] if mine else 0.0, sum(recent) / len(recent) if recent else 1.0)
         alt = alts[0] if alts else None
-        situation = {"now": quality.text(q), "current": cur, "current_mean": cur_mean,
-                     "alternative": alt, "moves": st["moves"], "max_moves": p.get("max_moves", 3),
+        def named(a):        # AI에게는 공유기 주소 대신 이름만 (11/25)
+            return None if not a else {"name": self.brain.ap_name(a.get("bssid"), a.get("band"), a.get("label")),
+                                       "quality": a.get("quality"), "mean": a.get("mean")}
+        situation = {"now": quality.text(q), "current": named(cur), "current_mean": cur_mean,
+                     "alternative": named(alt), "moves": st["moves"], "max_moves": p.get("max_moves", 3),
                      "strict": p.get("strict"), "goal": p["goal"]}
         decision = None
         if self.advisor and alt:
@@ -439,8 +442,8 @@ class Runner:
                       tell=True)
             st["stuck"] = True
             return now, True, True
-        name = alt.get("label") or f"{alt.get('band') or ''} …{alt['bssid'][-5:].upper()}"
-        self._log(t, f"연결이 나빠져서 {name} 공유기로 옮겼어요. {quality.text(q2)}", "step", tell=True)
+        name = self.brain.ap_name(alt["bssid"], alt.get("band"), alt.get("label"))
+        self._log(t, f"연결이 나빠져서 {name}로 옮겼어요. {quality.text(q2)}", "step", tell=True)
         return told_stuck, told_limit, True
 
     def _report(self, t: Task) -> str:

@@ -21,7 +21,7 @@ CREATE TABLE IF NOT EXISTS rooms (
 );
 CREATE TABLE IF NOT EXISTS bandit_obs (
     id INTEGER PRIMARY KEY AUTOINCREMENT, room_id INTEGER, bssid TEXT, ssid TEXT, goal TEXT, reward REAL,
-    weight REAL, period TEXT, created_at TEXT, source TEXT
+    weight REAL, period TEXT, created_at TEXT, source TEXT, down_mbps REAL
 );
 CREATE TABLE IF NOT EXISTS samples (
     id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT, room_id INTEGER, bssid TEXT, ssid TEXT, connected INTEGER,
@@ -45,7 +45,7 @@ CREATE INDEX IF NOT EXISTS idx_samples_t ON samples(created_at);
 CREATE INDEX IF NOT EXISTS idx_events_t ON net_events(created_at);
 """
 
-KEEP_DAYS = 120            # 이보다 오래된 측정·사건은 지움 (학습 점수는 반감기로 이미 거의 0)
+KEEP_DAYS = 120            # 이보다 오래된 측정·사건·학습 점수는 지움 (한 학기쯤, 공유기 배치가 바뀌었을 수 있음)
 
 
 def _iso(t: datetime) -> str:
@@ -62,6 +62,10 @@ class AssistStore:
         self._lock = store._lock
         with self._lock, self._db:
             self._db.executescript(SCHEMA)
+            # 11/25 이전 DB: 속도 칸 추가 (빈칸으로, 기존 점수는 그대로. 옛 코드는 이 칸을 읽지 않아 같이 써도 됨)
+            cols = {r[1] for r in self._db.execute("PRAGMA table_info(bandit_obs)")}
+            if "down_mbps" not in cols:
+                self._db.execute("ALTER TABLE bandit_obs ADD COLUMN down_mbps REAL")
 
     def _all(self, sql: str, args=()) -> list[dict]:
         with self._lock:
@@ -124,13 +128,18 @@ class AssistStore:
 
     # ---------------------------------------------------------------- 학습 점수
     def add_obs(self, room_id: int, bssid: str, ssid: str, goal: str, reward: float, period: str, now: datetime,
-                weight: float = 1.0, source: str = "") -> None:
-        self._run("INSERT INTO bandit_obs (room_id,bssid,ssid,goal,reward,weight,period,created_at,source) "
-                  "VALUES (?,?,?,?,?,?,?,?,?)",
-                  (room_id, str(bssid).lower(), ssid, goal, float(reward), float(weight), period, _iso(now), source))
+                weight: float = 1.0, source: str = "", down: float | None = None) -> None:
+        self._run("INSERT INTO bandit_obs (room_id,bssid,ssid,goal,reward,weight,period,created_at,source,down_mbps) "
+                  "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                  (room_id, str(bssid).lower(), ssid, goal, float(reward), float(weight), period, _iso(now), source,
+                   None if down is None else float(down)))
 
     def obs(self, room_id: int) -> list[dict]:
         return self._all("SELECT * FROM bandit_obs WHERE room_id = ? ORDER BY id", (room_id,))
+
+    def ap_order(self) -> list[str]:
+        """처음 배운 순서의 공유기 주소 (화면에서 '1번 공유기'처럼 부를 번호)"""
+        return [r["bssid"] for r in self._all("SELECT bssid FROM bandit_obs GROUP BY bssid ORDER BY MIN(id)")]
 
     def room_bssids(self, room_id: int) -> set[str]:
         return {r["bssid"] for r in self._all("SELECT DISTINCT bssid FROM bandit_obs WHERE room_id = ?", (room_id,))}

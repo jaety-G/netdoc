@@ -23,7 +23,8 @@ import netdoc_paths
 
 API = "https://generativelanguage.googleapis.com/v1beta"
 TIMEOUT_SEC = 40
-CONNECT_FAIL_REST_SEC = 60      # 연결 실패: 1분 동안 로컬만 (와이파이가 끊긴 동안 매번 기다리지 않게)
+CHAT_TIMEOUT_SEC = 12           # 채팅 비서: 연결은 됐지만 나쁠 때 오래 기다리지 않고 로컬 AI로 (11/25)
+CONNECT_FAIL_REST_SEC = 20      # 연결 실패: 20초 동안 로컬만 (끊긴 동안 매번 기다리지 않게, 다시 붙으면 곧 Gemini로)
 QUOTA_REST_SEC = 600            # 한도 초과: 10분 쉬기
 SETTINGS = "ai_settings.json"
 # 무료로 쓰기 좋은 가벼운 모델부터 (실제 이름은 키로 목록을 받아 고른다)
@@ -144,7 +145,7 @@ class GeminiClient:
             base = self._listed
         return [m for m in base if self._bad_models.get(m, 0) < now] or base[:1]
 
-    def generate(self, system: str, content: str, schema: dict | None, cancel=None) -> dict:
+    def generate(self, system: str, content: str, schema: dict | None, cancel=None, timeout: float | None = None) -> dict:
         body = {"systemInstruction": {"parts": [{"text": system}]},
                 "contents": [{"role": "user", "parts": [{"text": content}]}],
                 "generationConfig": {"temperature": 0.2, "maxOutputTokens": 2048,
@@ -156,14 +157,14 @@ class GeminiClient:
             t0 = time.perf_counter()
             try:
                 try:
-                    d = self._call("POST", f"models/{m}:generateContent", body)
+                    d = self._call("POST", f"models/{m}:generateContent", body, timeout)
                 except ExternalDown as e:
                     if e.kind != "bad" or "responseSchema" not in body["generationConfig"]:
                         raise
                     # 스키마 형식을 받지 않는 모델: JSON으로만 요청하고 내용은 넷닥이 검증
                     b2 = json.loads(json.dumps(body))
                     b2["generationConfig"].pop("responseSchema", None)
-                    d = self._call("POST", f"models/{m}:generateContent", b2)
+                    d = self._call("POST", f"models/{m}:generateContent", b2, timeout)
             except ExternalDown as e:
                 last = e
                 if e.kind in ("quota", "notfound"):      # 이 모델만 막힘 → 다음 모델
@@ -308,7 +309,8 @@ class HybridClient:
         return self._local("chat", content, num_predict=None, cancel=cancel, why=why)
 
     def chat_custom(self, system: str, content: str, schema: dict, cancel=None) -> dict:
-        r, why = self._try_external(lambda: self.gemini.generate(system, content, schema, cancel))
+        r, why = self._try_external(
+            lambda: self.gemini.generate(system, content, schema, cancel, timeout=CHAT_TIMEOUT_SEC))
         if r is not None:
             return r
         return self._local("chat_custom", system, content, schema, cancel=cancel, why=why)

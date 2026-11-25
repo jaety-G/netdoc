@@ -68,7 +68,7 @@ def test_bandit_prefers_learned_ap_over_strong_signal():
     assert picks.count(A2) > 180          # 거의 항상 A2, 아주 가끔만 A1 시험
 
 
-def test_bandit_explores_unknown_ap_and_forgets_old_records():
+def test_bandit_explores_unknown_ap_and_keeps_old_records():
     now = datetime(2026, 11, 17, 11, 0)
     vis = [{"bssid": A1, "quality": 80, "connectable": True}, {"bssid": A2, "quality": 80, "connectable": True}]
     obs = _obs(A1, 0.6, now - timedelta(days=1), 3)
@@ -76,7 +76,7 @@ def test_bandit_explores_unknown_ap_and_forgets_old_records():
     assert 40 < picks.count(A2) < 260     # 모르는 공유기도 꽤 시험해 봄
     old = _obs(A2, 1.0, now - timedelta(days=60), 5)
     post = bandit.posterior(old, "stable", now)
-    assert post[A2]["n"] < 0.3            # 두 달 전 기록은 거의 안 믿음
+    assert post[A2]["n"] == 5.0           # 반감기 없음 (11/25): 날짜와 관계없이 같은 무게 (시간대만 가림, _obs는 같은 시간대)
     # 약한 공유기·저장 안 된 공유기는 후보가 아님
     vis2 = vis + [{"bssid": "aa:aa:aa:aa:aa:aa", "quality": 10, "connectable": True},
                   {"bssid": "bb:bb:bb:bb:bb:bb", "quality": 90, "connectable": False}]
@@ -361,7 +361,7 @@ def test_rule_answer_when_ai_is_off():
     a, net, c = make_asst(None, here="아리관306호")
     a.db.add_event(c.now(), "drop", None, A1, {})
     out = a.chat("아까 왜 끊겼어?")
-    assert "끊김" in out[-1]["text"] and "…06:01" in out[-1]["text"]
+    assert "끊김" in out[-1]["text"] and "1번 공유기" in out[-1]["text"] and ":" not in out[-1]["text"].split("끊김")[1][:12]
 
 
 def test_press_room_connects_and_watch_releases_pin():
@@ -389,6 +389,22 @@ def test_advisor_decides_during_guard():
     a.runner._run(t)
     assert t.stats["guard"]["moves"] == 0 and any("조금 더 지켜볼게요" in x["text"] for x in t.log)
     assert 1 <= len(llm.calls) <= 4 and llm.calls[0][0].startswith("너는 넷닥 와이파이 비서다")    # 1분에 한 번만 물음
+    assert "번 공유기" in llm.calls[0][1] and A1 not in llm.calls[0][1]          # AI에게는 공유기 주소 대신 이름만
+
+
+def test_ai_gets_ap_names_not_addresses():
+    """대화 문맥에 공유기 주소(MAC)가 없고 이름만. AI가 '2번 공유기'로 연결을 고르면 넷닥이 주소로 바꿈"""
+    llm = AgentLLM({"reply": "2번 공유기로 바꿀게요", "action": "plan",
+                    "plan": {"when": {"type": "now"}, "steps": [{"do": "connect", "bssid": "2번 공유기 (5GHz)"}]}})
+    a, net, c = make_asst(llm, here="아리관306호")
+    a.brain.ap_name(A1), a.brain.ap_name(A2)                      # 1번 = A1, 2번 = A2
+    ctx = a.context()
+    assert "[공유기 이름]" in ctx and A1 not in ctx and A2 not in ctx
+    a.chat("2번 공유기로 바꿔 줘")
+    assert all(A2 not in call[1] for call in llm.calls)
+    plans = [c["plan"] for c in a.confirms.values() if c.get("plan")] + [t.plan for t in a.runner.active()] + \
+        [t["plan"] for t in a.db.tasks()]
+    assert any(s.get("bssid") == A2 for p in plans for s in p["steps"])
 
 
 # ---------------------------------------------------------------- 서버 API
@@ -425,3 +441,225 @@ def test_assist_api_flow(tmp_path):
     after = msgs[-1]["id"]
     new = cl.get(f"/api/assist/messages?after={after}").json()["messages"]
     assert all(m["id"] > after for m in new)
+
+
+def test_sim_switch_keeps_pc_wifi_untouched(monkeypatch):
+    """NetDoc.exe --sim: Windows에서도 가상 캠퍼스, 따로 쓰는 기록, 8766번 포트 (11/21 직접 점검용)"""
+    import importlib
+    import launcher
+    import netdoc_paths
+    import server.__main__ as srv
+    got = {}
+    monkeypatch.delenv("NETDOC_SIM", raising=False)
+    monkeypatch.setattr(srv, "main", lambda argv: got.setdefault("argv", argv) and 0)
+    launcher.main(["--sim", "--no-browser"])
+    assert got["argv"] == ["--no-browser", "--port", "8766"]
+    try:
+        importlib.reload(netdoc_paths)
+        assert netdoc_paths.SIM and not netdoc_paths.LIVE and netdoc_paths.DB_PATH.name == "netdoc_sim.db"
+    finally:
+        monkeypatch.delenv("NETDOC_SIM")
+        importlib.reload(netdoc_paths)
+    assert not netdoc_paths.SIM and netdoc_paths.DB_PATH.name == "netdoc.db"
+
+def test_collect_wifi_reads_bss_load():
+    """assist/collect.py: 공유기가 알리는 BSS Load(번호 11) → 접속 기기 수, 채널 사용률 % (11/23 강의실 수집)"""
+    import base64
+    from assist import collect as m
+
+    ies = bytes([0, 3]) + b"abc" + bytes([11, 5, 6, 0, 20, 0, 0])      # SSID 다음 BSS Load: 기기 6, 사용률 20/255
+    assert m.bss_load(base64.b64encode(ies).decode()) == (6, 8)
+    assert m.bss_load(base64.b64encode(bytes([0, 3]) + b"abc").decode()) == (None, None)
+    assert m.bss_load(None) == (None, None)
+
+def test_collect_wifi_ranking_score(tmp_path):
+    """--fixed 순위 (11/24 정함): 속도(가장 빠른 것 대비 %) x 0.5 + 신호 평균 x 0.25 + 연결 유지 % x 0.25.
+    신호 평균은 성공한 틱만 (실패 줄의 스캔 신호는 빼고), 다른 장소 기록은 섞지 않음"""
+    import csv
+    from assist import collect as m
+
+    f = tmp_path / "log.csv"
+    rows = ([["aa", "100", "80", "성공"]] * 4 + [["bb", "300", "90", "성공"]] + [["bb", "", "", "옮겨짐"]] * 3
+            + [["bb", "", "10", "실패"]] + [["cc", "50", "60", "성공"]] * 2)
+    with f.open("w", newline="", encoding="utf-8-sig") as fh:
+        w = csv.DictWriter(fh, m.HEAD)
+        w.writeheader()
+        for b, s, q, res in rows:
+            w.writerow({"장소": "아리관303호", "bssid": b, "속도(Mbps)": s, "신호(%)": q, "연결": res, "채널": "6"})
+        w.writerow({"장소": "도서관3층", "bssid": "zz", "속도(Mbps)": "999", "신호(%)": "99", "연결": "성공"})
+    r = m.ranking("아리관303호", f)
+    assert [(x["bssid"], x["score"]) for x in r] == [("bb", 77.5), ("aa", 61.7), ("cc", 48.3)]
+    # bb: 100x0.5 + 90x0.25 + 20x0.25 / aa: 33.3x0.5 + 80x0.25 + 100x0.25 / cc: 16.7x0.5 + 60x0.25 + 100x0.25
+    assert r[0]["rows"] == 5
+    assert m.ranking("없는곳", f) == []
+
+def test_collect_api_and_loop(tmp_path, monkeypatch):
+    """화면 버튼 (11/24): 가상 캠퍼스에서는 거부, 실제 PC면 멈출 때까지 사이클 반복 → 멈추면 고정 풀기"""
+    import threading
+    import time as _t
+    import types
+    from fastapi.testclient import TestClient
+    from assist import collect as m
+    from server.main import create_app
+    from tests.fakes import FakeLLM
+    st = Store(tmp_path / "a.db")
+    c = FakeClock(datetime(2026, 11, 24, 9, 0))
+    asst = Assistant(st, None, net=SimNet(c, here="아리관306호", seed=5), clock=c, autostart=False, rng=random.Random(1))
+    app = create_app(store=st, llm=FakeLLM(), runs_dir=tmp_path / "runs", warmup=False, assistant=asst)
+    cl = TestClient(app, base_url="http://127.0.0.1:8765")
+    H = {"X-NetDoc": "1"}
+    assert cl.post("/api/assist/collect", json={"place": "아리관303호"}, headers=H).status_code == 400   # 가상 캠퍼스
+    assert cl.post("/api/assist/collect", json={"place": " "}, headers=H).status_code == 400
+    assert cl.get("/api/assist/collect?place=없는곳").json()["running"] is False
+
+    monkeypatch.setattr(m, "OUT", tmp_path / "log.csv")
+    monkeypatch.setattr(m, "MEASURE_SEC", 2)
+    monkeypatch.setattr(m, "TICK_SEC", 1)
+    monkeypatch.setattr(m, "SETTLE_SEC", 0)
+    monkeypatch.setattr(m, "speed_mbps", lambda: (50.0, 1000))
+    aps = [{"ssid": "ANYANG_UNIV", "bssid": b, "quality": q, "rssi": -40, "freq_khz": f}
+           for b, q, f in (("aa", 90, 2437000), ("bb", 70, 5180000), ("cc", 40, 5745000))]
+
+    class Net:
+        cur, released = None, threading.Event()
+        gw = types.SimpleNamespace(run=lambda name, **k: types.SimpleNamespace(
+            data={"bss": aps, "current": {"bssid": Net.cur, "quality": 80}}))
+
+        def connect(self, b, p):
+            Net.cur = b
+            return {"ok": True}
+
+        def release(self, p):
+            Net.released.set()
+            return {"ok": True, "bssid": "aa"}
+
+    col = m.Collector()
+    col.start(Net(), "R", False)
+    for _ in range(100):
+        if col.cycle >= 2:
+            break
+        _t.sleep(0.1)
+    col.stop()
+    col.thread.join(10)
+    v = col.view()
+    assert not v["running"] and v["cycle"] >= 2 and Net.released.is_set()
+    first = [ln for ln in v["lines"] if ln.startswith("[")][:2]
+    assert "bb" in first[0] and "aa" in first[1]           # 5GHz 먼저, 신호 40%(cc)는 제외
+    assert [x["bssid"] for x in v["ranking"]] and all(x["bssid"] != "cc" for x in v["ranking"])
+
+def test_collect_pc_column_and_header(tmp_path, monkeypatch):
+    """팀원 수집 (11/24): --pc 이름이 PC 칸에, 속도 실패는 이유를 알림. 칸이 다른 옛 파일엔 이어 쓰지 않음"""
+    import csv
+    import types
+    from assist import collect as m
+    monkeypatch.setattr(m, "OUT", tmp_path / "log.csv")
+    monkeypatch.setattr(m, "MEASURE_SEC", 1)
+    monkeypatch.setattr(m, "TICK_SEC", 1)
+    monkeypatch.setattr(m, "SETTLE_SEC", 0)
+    monkeypatch.setattr(m, "speed_mbps", lambda: (None, 0))
+    aps = [{"ssid": "ANYANG_UNIV", "bssid": "aa", "quality": 90, "rssi": -55, "freq_khz": 5180000, "ies": None}]
+
+    class Net:
+        cur = None
+        gw = types.SimpleNamespace(run=lambda name, **k: types.SimpleNamespace(
+            data={"bss": aps, "current": {"bssid": Net.cur, "quality": 88} if Net.cur else {}}))
+
+        def connect(self, b, p):
+            Net.cur = b
+            return {"ok": True}
+
+        def release(self, p):
+            return {"ok": True, "bssid": "aa"}
+
+    logs = []
+    assert m.main("R", net=Net(), log=logs.append, pc="팀원1") == 0
+    rows = list(csv.DictReader(m.OUT.open(encoding="utf-8-sig")))
+    assert rows and all(r["PC"] == "팀원1" and r["bssid"] == "aa" and r["연결"] == "성공" for r in rows)
+    assert any("속도 측정 실패" in x for x in logs)
+    m.OUT.write_text("날짜,시각\n", encoding="utf-8-sig")
+    assert m.main("R", net=Net(), log=logs.append) == 1 and "칸이 지금 형식과 다릅니다" in logs[-1]
+def test_live_picture_names_and_moves():
+    """채팅 옆 실시간 그림 (11/25): 점마다 공유기 이름·신호·지연·손실, MAC 주소는 안 보임.
+    넷닥이 옮기면 '넷닥이 1번 → 2번', Windows가 옮기면 'Windows가', 끊기면 끊김"""
+    import json as _json
+    a, net, c = make_asst(None, here="아리관306호")
+    p = a.live_sample()
+    assert p["on"] and p["ap"] == "1번 공유기" and p["band"] == "2.4GHz" and p["signal"] == 92 and p["state"] == "나쁨"   # 10:48은 A1이 붐비는 때
+    assert not a._live_events                                     # 첫 점은 사건이 아님
+    a.brain._connect({"bssid": A2, "ssid": "ANYANG_UNIV"}, None, None, "시험")      # 넷닥이 옮김 (사건 기록)
+    a.live_sample()
+    assert a._live_events[-1]["by"] == "넷닥" and "→" in a._live_events[-1]["text"]
+    net.pinned = False
+    net.move("도서관3층")                                           # 걸어가서 Windows가 옮김
+    a.live_sample()
+    assert a._live_events[-1]["by"] == "Windows" and len(a._live_events) == 2
+    net.move(None)                                                 # 학교 밖: 끊김
+    p = a.live_sample()
+    assert not p["on"] and p["state"] == "끊김" and a._live_events[-1]["kind"] == "drop"
+    a._stop.set()                                                  # 뒤에서 더 재지 않게
+    v = a.live()
+    text = _json.dumps(v, ensure_ascii=False)
+    assert len(v["points"]) == 4 and A1 not in text and A2 not in text and v["fix_job"] is None
+
+
+def test_chat_ai_waits_short_then_local():
+    """채팅 비서는 Gemini를 짧게만 기다림 (연결은 됐지만 나쁠 때 로컬 AI로)"""
+    from ai import gemini
+    from tests.test_gemini import hybrid
+    h = hybrid()
+    h.chat_custom("s", "c", {"type": "object"})
+    assert h.gemini.timeout == gemini.CHAT_TIMEOUT_SEC <= 15
+
+
+def test_repair_from_chat_shows_on_the_right(tmp_path):
+    """'인터넷이 안 돼' → 고장 고치기 작업 시작, 화면이 오른쪽에 그릴 작업 번호를 비서가 기억"""
+    import types
+    from server.assist_api import make_assistant
+    started = []
+    orch = types.SimpleNamespace(start_auto=lambda *a, **k: started.append(a) or types.SimpleNamespace(id="job1"))
+    a = make_assistant(Store(tmp_path / "r.db"), None, orch, background=False)
+    msg = a.runner.hooks["repair"]()
+    assert started and started[0][0] == "A" and a.fix_job == {"id": "job1", "kind": "A"} and "오른쪽" in msg and "고치기' 화면" not in msg
+    from server.assist_api import fix_summary
+    assert fix_summary({"repair": {"outcome": "resolved", "before": {"title": "DNS 주소가 잘못됨"}}}).startswith(
+        "고쳤어요 (DNS 주소가 잘못됨)")
+    assert "노트북 쪽 고장은 없었어요" in fix_summary({"repair": {"outcome": "normal"}})
+    assert "12 → 80Mbps" in fix_summary({"repair": {"outcome": "normal"},
+                                          "speed": {"kept": [1], "before": {"down_mbps": 12}, "after": {"down_mbps": 80}}})
+    assert quick_parse("인터넷이 안 돼", ROOMS)["plan"]["steps"] == [{"do": "repair"}]
+
+
+def test_bandit_speed_score_relative_to_fastest_ap():
+    """속도 점수 = 강의실에서 가장 빠른 공유기 평균 대비 (11/25). 200 vs 350Mbps가 구분되고, 속도 없는 옛 기록은 저장 점수 그대로"""
+    now = datetime(2026, 11, 25, 10, 0)
+    obs = ([{"bssid": A1, "goal": "fast", "reward": 0.99, "down_mbps": 200.0, "weight": 1.0, "period": "오전",
+             "created_at": now.isoformat()}] * 4
+           + [{"bssid": A2, "goal": "fast", "reward": 0.99, "down_mbps": 350.0, "weight": 1.0, "period": "오전",
+               "created_at": now.isoformat()}] * 4
+           + [{"bssid": B1, "goal": "fast", "reward": 0.4, "down_mbps": None, "weight": 1.0, "period": "오전",
+               "created_at": now.isoformat()}] * 4)
+    assert bandit.speed_ref(obs) == 350.0
+    post = bandit.posterior(obs, "fast", now)
+    assert abs(post[A2]["mean"] - 5.5 / 7) < 0.01                   # 처음 믿음 1.5/1.5 + 4번 x 1.0
+    assert abs(post[A1]["mean"] - (1.5 + 4 * 200 / 350) / 7) < 0.01  # 4번 x 0.57 (전 식이면 둘 다 0.99)
+    assert abs(post[B1]["mean"] - (1.5 + 4 * 0.4) / 7) < 0.01      # 옛 기록: 저장된 0.4 그대로
+    assert bandit.posterior(obs, "stable", now) == {}               # 안정 점수에는 섞이지 않음
+
+
+def test_old_db_gets_speed_column_and_keeps_rows(tmp_path):
+    """11/25 이전 DB: bandit_obs에 down_mbps 칸을 더하고 기존 기록은 그대로 (두 번 열어도 됨)"""
+    import sqlite3
+    f = tmp_path / "old.db"
+    con = sqlite3.connect(f)
+    con.execute("CREATE TABLE bandit_obs (id INTEGER PRIMARY KEY AUTOINCREMENT, room_id INTEGER, bssid TEXT, ssid TEXT, "
+                "goal TEXT, reward REAL, weight REAL, period TEXT, created_at TEXT, source TEXT)")
+    con.execute("INSERT INTO bandit_obs (room_id,bssid,ssid,goal,reward,weight,period,created_at,source) "
+                "VALUES (1,'aa','S','stable',0.7,1,'오전','2026-11-20T10:00:00','connect')")
+    con.commit()
+    con.close()
+    for _ in range(2):
+        db = AssistStore(Store(f))
+    rows = db.obs(1)
+    assert len(rows) == 1 and rows[0]["reward"] == 0.7 and rows[0]["down_mbps"] is None
+    db.add_obs(1, "bb", "S", "fast", 0.9, "오전", datetime(2026, 11, 25, 10), down=120.5)
+    assert db.obs(1)[-1]["down_mbps"] == 120.5

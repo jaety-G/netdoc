@@ -11,7 +11,9 @@ from __future__ import annotations
 import random
 import statistics
 import threading
+import time
 import uuid
+from collections import deque
 from datetime import timedelta
 
 from . import bandit, plan as planlib, quality, timetable
@@ -25,6 +27,9 @@ TICK_SEC = 30
 NUDGE_BEFORE = (5, 12)         # 수업 시작 몇 분 전 사이에 먼저 묻기
 BG_SAMPLE_MIN = 2              # 강의실에 있을 때 배경 측정 간격
 RELEASE_QUALITY = 30           # 고정한 공유기 신호가 이보다 약하면 고정 풀기
+LIVE_SEC = 2.0                 # 실시간 그림: 재는 간격 (화면이 보고 있을 때만, 공유기에 5번 응답 = 약 1초, 데이터 거의 안 씀)
+LIVE_IDLE_SEC = 30             # 화면이 이만큼 안 물어보면 재기를 멈춤
+LIVE_KEEP = 180                # 그림에 남기는 점 개수
 YES = ("네", "응", "예", "좋아", "그래", "해 줘", "해줘", "ㅇㅇ", "ok", "오케이", "네, 해 주세요")
 NO = ("아니", "아니요", "싫어", "됐어", "취소", "ㄴㄴ")
 
@@ -64,6 +69,12 @@ class Assistant:
         self._stop = threading.Event()
         self._last_bg = None
         self._busy = threading.Lock()
+        self.fix_job: str | None = None             # 대화로 시작한 고장 고치기·속도 개선 (server/orchestrator.py 작업)
+        self._live = deque(maxlen=LIVE_KEEP)
+        self._live_events = deque(maxlen=40)
+        self._live_seen = 0.0
+        self._live_thread: threading.Thread | None = None
+        self._live_bssid: str | None = None
         self.db.prune(self.clock.now())
         self._resume()
         if autostart:
@@ -123,7 +134,8 @@ class Assistant:
         tasks = [t.view() for t in self.runner.active()]
         ctx = self.context()
         hist = "\n".join(f"{'학생' if m['role'] == 'user' else '넷닥'}: {m['text']}" for m in self.db.chat()[-7:-1])
-        r = self.agent.respond(text, ctx, rooms=rooms, here=here, pending=self.pending, tasks=tasks, history=hist)
+        r = self.agent.respond(text, ctx, rooms=rooms, here=here, pending=self.pending, tasks=tasks, history=hist,
+                               aps=self.ap_names())
         meta = {"source": r.get("source"), "model": r.get("model"), "ms": r.get("ms")}
         if r.get("invented"):
             meta["invented"] = r["invented"]
@@ -186,6 +198,18 @@ class Assistant:
         r = self.db.room(rid) if rid else None
         return r["name"] if r else None
 
+    def ap_names(self) -> dict[str, str]:
+        """지금 보이는 연결할 수 있는 공유기: 이름 → 주소 (AI에게는 이름만, 5초 동안 다시 쓰는 값)"""
+        now = time.monotonic()
+        if not getattr(self, "_names_at", None) or now - self._names_at > 5:
+            aps = self.net.scan(fresh=False).get("aps") or []
+            shown = {self.brain.ap_name(a["bssid"], a.get("band"), a.get("label")): a["bssid"] for a in aps}
+            # AI가 대역을 빼고 '2번 공유기'라고만 써도 알아듣게 (화면·문맥에는 대역을 붙인 이름만)
+            self._names_cache = {self.brain.ap_name(a["bssid"], None, a.get("label")): a["bssid"] for a in aps} | shown
+            self._names_shown = list(shown)
+            self._names_at = now
+        return self._names_cache
+
     def context(self) -> str:
         now = self.clock.now()
         cur = self.net.current()
@@ -195,7 +219,7 @@ class Assistant:
         if cur.get("connected"):
             lq = quality.text({"connected": bool(last["connected"]), "rtt_ms": last["rtt_ms"], "loss": last["loss"] or 0,
                                "jitter_ms": last["jitter_ms"]}) if last else "아직 안 잼"
-            lines.append(f"[지금 연결] {cur.get('ssid')} {cur.get('band') or ''} …{str(cur.get('bssid'))[-5:].upper()}, "
+            lines.append(f"[지금 연결] {cur.get('ssid')} {self.brain.ap_name(cur.get('bssid'), cur.get('band'))}, "
                          f"신호 {cur.get('quality')}%, 최근 품질 {lq}, 고정 {'함' if self.brain.pinned_by else '안 함'}")
         else:
             lines.append("[지금 연결] 와이파이 연결 안 됨")
@@ -210,9 +234,12 @@ class Assistant:
             top = sorted(post.items(), key=lambda kv: -kv[1]["mean"])[:4]
             if top:
                 lines.append(f"[{here} 공유기 학습 (안정 점수 0~100, 기록 수)] " + "; ".join(
-                    f"…{b[-5:].upper()} {e['mean'] * 100:.0f}점 {e['raw']}번"
+                    f"{self.brain.ap_name(b)} {e['mean'] * 100:.0f}점 {e['raw']}번"
                     + (f", 속도 점수 {fast[b]['mean'] * 100:.0f}점" if b in fast and fast[b]["raw"] else "")
                     for b, e in top))
+        self.ap_names()
+        if self._names_shown:
+            lines.append("[공유기 이름] " + ", ".join(self._names_shown))
         rows = self.db.timetable()
         lines.append(f"[오늘 시간표] {timetable.today_text(rows, now) if rows else '시간표 없음'}")
         nxt, row = timetable.next_class(rows, now)
@@ -226,7 +253,7 @@ class Assistant:
             ko = {"connect": "연결", "connect_fail": "연결 실패", "move": "옮김", "drop": "끊김", "release": "고정 풀기",
                   "pin": "고정"}
             lines.append("[최근 3시간 사건] " + "; ".join(
-                f"{e['created_at'][11:16]} {ko.get(e['kind'], e['kind'])} …{str(e['bssid'])[-5:].upper()}"
+                f"{e['created_at'][11:16]} {ko.get(e['kind'], e['kind'])} {self.brain.ap_name(e['bssid'])}"
                 + (f"({e['detail'].get('why')})" if e["detail"].get("why") else "") for e in ev))
         lines.append("[최근 측정] " + self._sample_summary(now))
         if self.pending:
@@ -261,7 +288,7 @@ class Assistant:
         last = ev[-1]
         ko = {"drop": "끊김", "move": "옮김", "connect_fail": "연결 실패"}
         return (f"최근 3시간 사건 {len(ev)}번, 마지막은 {last['created_at'][11:16]} {ko[last['kind']]}"
-                f"(공유기 …{str(last['bssid'])[-5:].upper()})예요. {head}. 자세한 원인은 AI가 켜지면 물어봐 주세요.")
+                f"({self.brain.ap_name(last['bssid'])})예요. {head}. 자세한 원인은 AI가 켜지면 물어봐 주세요.")
 
     # ---------------------------------------------------------------- 강의실 버튼
     def rooms(self) -> list[dict]:
@@ -362,6 +389,58 @@ class Assistant:
             return
         self._last_bg = now
         self.brain.measure(rid, None, learn_weight=0.3)
+
+    # ---------------------------------------------------------------- 실시간 그림 (채팅 옆 네트워크 상태)
+    def live(self) -> dict:
+        """화면이 2초마다 부른다. 부르는 동안만 뒤에서 잰다 (화면을 닫으면 30초 뒤 멈춤)"""
+        self._live_seen = time.monotonic()
+        if self._live_thread is None or not self._live_thread.is_alive():
+            self._live_thread = threading.Thread(target=self._live_loop, name="assist-live", daemon=True)
+            self._live_thread.start()
+        pts = list(self._live)
+        last = pts[-1] if pts else None
+        act = self.runner.active()
+        return {"points": pts, "events": list(self._live_events)[-12:], "now": last,
+                "here": self._here_name(), "pinned": bool(self.brain.pinned_by),
+                "guarding": bool(self.brain.guard_owner), "tasks": [planlib.describe(t.plan) for t in act][:3],
+                "ai": self._ai_state(), "sim": bool(getattr(self.net, "sim", False)), "fix_job": self.fix_job}
+
+    def _live_loop(self) -> None:
+        while not self._stop.is_set() and time.monotonic() - self._live_seen < LIVE_IDLE_SEC:
+            try:
+                self.live_sample()
+            except Exception:
+                pass
+            self._stop.wait(LIVE_SEC)
+
+    def live_sample(self) -> dict:
+        cur = self.net.current()
+        q = self.net.probe(count=5) if cur.get("connected") else {"connected": False, "loss": 1.0}
+        now = self.clock.now()
+        b = cur.get("bssid") if cur.get("connected") else None
+        name = self.brain.ap_name(b) if b else None         # 대역은 화면이 따로 보여 줌
+        p = {"t": now.strftime("%H:%M:%S"), "on": bool(b), "ap": name, "band": cur.get("band"),
+             "signal": cur.get("quality") if b else None, "rtt": q.get("rtt_ms"), "jitter": q.get("jitter_ms"),
+             "loss": q.get("loss"), "state": quality.state(q) if b else "끊김"}
+        if self._live and b != self._live_bssid:
+            self._live_events.append(self._live_change(now, b, name))
+        self._live_bssid = b
+        self._live.append(p)
+        return p
+
+    def _live_change(self, now, b: str | None, name: str | None) -> dict:
+        """공유기가 바뀐 순간: 넷닥이 옮겼는지, Windows가 옮겼는지, 끊겼는지"""
+        before = self.brain.ap_name(self._live_bssid) if self._live_bssid else None
+        recent = [e for e in self.db.events(now - timedelta(seconds=30)) if e["kind"] in ("connect", "move")]
+        by = "넷닥" if b and any(e["bssid"] == b for e in recent) else "Windows"
+        if not b:
+            text = f"{before} 연결이 끊겼어요"
+        elif not before:
+            text = f"{name}에 다시 붙었어요"
+        else:
+            text = f"{'넷닥이' if by == '넷닥' else 'Windows가'} {before} → {name}로 옮겼어요"
+        return {"t": now.strftime("%H:%M:%S"), "kind": "drop" if not b else "move", "by": by if b else None,
+                "text": text}
 
     # ---------------------------------------------------------------- 화면
     def status(self) -> dict:
