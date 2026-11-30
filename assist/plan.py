@@ -183,13 +183,13 @@ def resolve(p: dict, now: datetime) -> dict:
 
 
 STEP_KO = {"connect_best": "가장 알맞은 공유기에 연결", "connect": "고른 공유기에 연결", "pin": "지금 공유기에 고정",
-           "release": "고정 풀기", "measure": "연결 품질 재기", "notify": "알리기", "guard": "지키기",
+           "release": "고정 풀기", "measure": "연결 품질 재기", "notify": "알리기", "guard": "연결 유지",
            "repair": "고장 고치기", "speedup": "속도 개선", "report": "결과 알려 주기", "wifi_on": "와이파이 켜기"}
 GOAL_KO = {"stable": "안정적인", "fast": "빠른", "low_latency": "지연이 적은"}
 
 
 def describe(p: dict) -> str:
-    """학생에게 보여 줄 한 줄 ('5분 뒤 아리관306호에서 가장 안정적인 공유기에 연결하고 1시간 지킬게요')"""
+    """학생에게 보여 줄 한 줄 ('5분 뒤 아리관306호에서 가장 안정적인 공유기에 연결하고 1시간 동안 연결을 유지할게요')"""
     w = p.get("when") or {}
     room = p.get("room")
     t = w.get("type")
@@ -215,7 +215,7 @@ def describe(p: dict) -> str:
             dur = {"minutes": _dur(u.get("minutes")), "app_exit": f"{APP_KO.get(u.get('app'), '')} 끝날 때까지",
                    "download_done": "다운로드가 끝날 때까지", "class_end": "수업 끝날 때까지",
                    "manual": "그만하라고 할 때까지"}.get(u.get("type"), "")
-            parts.append(f"{dur} {'절대 안 끊기게 ' if p.get('strict') else ''}지키기 (옮기기 최대 {p.get('max_moves', 3)}번)")
+            parts.append(f"{dur} {'절대 안 끊기게 ' if p.get('strict') else ''}유지 (옮기기 최대 {p.get('max_moves', 3)}번)")
         else:
             parts.append(STEP_KO[d])
     return f"{when} " + ", ".join(parts)

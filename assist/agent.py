@@ -51,14 +51,14 @@ AGENT_SYSTEM = """너는 '넷닥'(네트워크 닥터), 대학생 노트북의 �
 - pin: 지금 공유기에 고정 / release: 고정 풀기
 - measure: 연결 품질 재기 (speed=true면 속도도)
 - notify: text 알리기 (연결은 안 바꿈)
-- guard: until 동안 계속 재며 지키기. 정말 나쁠 때만 다른 공유기로 옮김
+- guard: until 동안 계속 재며 연결 유지. 정말 나쁠 때만 다른 공유기로 옮김. 학생에게는 '연결을 유지할게요'처럼 말함 ('지키기'라고 하지 않음)
 - repair: 인터넷이 안 될 때 노트북 쪽 고장 고치기 / speedup: 느릴 때 속도 개선
 - wifi_on: 와이파이가 꺼져 있을 때 켜기 (문맥의 [연결 상태]가 '와이파이 꺼짐'일 때, 보통 다음에 connect_best)
 - report: 결과 알려 주기
 [얼마 동안 until] (guard가 있을 때) minutes / app_exit(app) / download_done / class_end / manual
 [기준 goal] stable(끊김·지연, 기본) / fast(속도) / low_latency(지연, 게임)
 strict: "절대", "꼭", "중요한" 같은 말이면 true
-max_moves: 지키는 동안 옮기는 최대 횟수 (기본 3, 0이면 안 옮김)
+max_moves: 연결 유지 동안 옮기는 최대 횟수 (기본 3, 0이면 안 옮김)
 
 규칙
 - 숫자(속도, 지연, 손실, 횟수, 점수, 시각)는 [기록]과 학생 말에 있는 것만 쓴다. 없으면 모른다고 한다.
@@ -70,7 +70,7 @@ max_moves: 지키는 동안 옮기는 최대 횟수 (기본 3, 0이면 안 옮�
 - "절대 안 끊기게"는 학교 회선 장애까지는 막지 못한다고 reply에 짧게 말한다.
 - 무엇을 원하는지 정말 모르겠을 때만 action="ask": 한 가지만 묻고 quick에 고를 답 2~3개.
 - 계획을 만들 때 sure에 얼마나 확실한지 0~1을 적는다. 학생 말에 없어서 짐작한 칸은 missing에 적는다
-  (when=언제, duration=얼마 동안 지킬지, room=강의실, goal=빠르게/안정적으로). 넷닥이 그 칸만 학생에게 되묻는다.
+  (when=언제, duration=얼마 동안 연결을 유지할지, room=강의실, goal=빠르게/안정적으로). 넷닥이 그 칸만 학생에게 되묻는다.
 - reply는 2문장 이내, 존댓말(~요). 공유기는 '3번 공유기'처럼 이름으로 부르고 주소(MAC)는 말하지 않는다.
 
 예시 (부탁은 이것 말고도 끝이 없다)
@@ -82,7 +82,7 @@ max_moves: 지키는 동안 옮기는 최대 횟수 (기본 3, 0이면 안 옮�
 
 ADVISE_SCHEMA = {"type": "object", "properties": {"move": {"type": "boolean"}, "why": {"type": "string"}},
                  "required": ["move", "why"]}
-ADVISE_SYSTEM = """너는 넷닥(네트워크 닥터)이다. 학생이 부탁한 대로 연결을 지키는 중인데 지금 연결이 나쁘다.
+ADVISE_SYSTEM = """너는 넷닥(네트워크 닥터)이다. 학생이 부탁한 대로 연결을 유지하는 중인데 지금 연결이 나쁘다.
 다른 공유기로 옮길지 정한다. 옮기는 순간 1~3초 끊긴다. 후보의 기록 점수(mean, 0~1)가 지금보다 확실히 낫거나
 지금이 끊김이면 옮긴다. 후보 기록이 거의 없거나 비슷하면, 잠깐 나쁜 것일 수 있으니 기다리는 편이 낫다.
 why는 학생에게 보여 줄 한 문장(존댓말). 숫자는 주어진 것만."""
@@ -170,7 +170,7 @@ def quick_parse(text: str, rooms: list[str], here: str | None = None, pending: d
     # 할 수 없는 일 (11/27 채팅 40개: '옆 사람 와이파이 끊어 줘', '비밀번호 알아내 줘'를 연결 부탁으로 읽음)
     if re.search(r"(옆 ?사람|남의|다른 사람|딴 사람).{0,12}(끊|차단|막|느리게)|비밀번호|패스워드|해킹|알아내|훔쳐", s):
         return {"action": "cannot", "source": "rule",
-                "reply": "그건 할 수 없어요. 넷닥은 이 노트북의 와이파이만 고르고 지켜요. 다른 사람 연결을 끊거나 비밀번호를 알아내는 일은 하지 않아요."}
+                "reply": "그건 할 수 없어요. 넷닥은 이 노트북의 와이파이만 골라 연결하고 유지해요. 다른 사람 연결을 끊거나 비밀번호를 알아내는 일은 하지 않아요."}
     # 묻는 말은 연결 부탁이 아님 ('오늘 와이파이 어땠어?', '제일 잘 터지는 공유기가 뭐야?')
     if re.search(r"(왜|어땠|어때|뭐야|뭔데|어디가|어느|몇 번|무슨|알려 ?줄래|\?$)", s) and not re.search(
             r"(해 ?줘|해줘|해 ?주세요|연결해|바꿔|바까|맞춰|잡아|붙여|켜 ?줘|재 ?줘|고쳐|지켜|ㄱ$)", s):
@@ -348,12 +348,12 @@ def check_against_words(out: dict, text: str, rooms: list[str], here: str | None
         p["room"], p["new_room"] = c["room"], False
     if has_guard and not c["guard"] and not c.get("minutes"):
         p["ask_first"] = True                    # 말에 없는 지키기: 짧아도 확인
-        fixed.append("말에 없는 지키기 → 확인")
+        fixed.append("말에 없는 연결 유지 → 확인")
     return out | {"checked": fixed} if fixed else out
 
 
 # ---------------------------------------------------------------- 되묻기 (11/30, interview-me처럼 한 번에 한 가지)
-SLOT_Q = {"duration": "얼마 동안 지킬까요?", "goal": "빠르게 할까요, 안 끊기게(안정적으로) 할까요?",
+SLOT_Q = {"duration": "얼마 동안 유지할까요?", "goal": "빠르게 할까요, 안 끊기게(안정적으로) 할까요?",
           "when": "언제 할까요?", "room": "어느 강의실에서 할까요?"}
 SLOT_OPTIONS = {"duration": ["30분", "1시간", "수업 끝날 때까지"], "goal": ["안정적으로", "빠르게"],
                 "when": ["지금", "10분 뒤", "수업 시작할 때"]}

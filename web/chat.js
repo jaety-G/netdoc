@@ -398,7 +398,7 @@ function renderLive(v) {
   const meta = [];
   if (v.now && v.here) meta.push(esc(apLine));
   else if (p.on && p.band) meta.push(esc(p.band));
-  if (v.guarding) meta.push(`<span class="tag" data-on>넷닥이 지키는 중</span>`);
+  if (v.guarding) meta.push(`<span class="tag" data-on>넷닥이 연결 유지 중</span>`);
   else if (v.pinned) meta.push(`<span class="tag" data-on>이 공유기에 고정</span>`);
   $("#v-meta").innerHTML = meta.join(" ");
   $("#v-state").textContent = st === "wait" ? "-" : st;

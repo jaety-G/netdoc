@@ -151,7 +151,7 @@ class Brain:
         by_user: 학생이 지금 바로 해 달라고 한 연결이면 지키는 작업이 있어도 연결 (11/27 실사용: 막혀서 '바꾸지 않았어요')"""
         with self.lock:
             if self.guard_owner and self.guard_owner != task_id and not by_user:
-                return {"ok": False, "busy": True, "text": "다른 작업이 지금 연결을 지키는 중이라 바꾸지 않았어요"}
+                return {"ok": False, "busy": True, "text": "다른 작업이 지금 연결을 유지하는 중이라 바꾸지 않았어요"}
             ranked, scan = self.rank(room_id, goal, explore=explore and not strict)
             if strict and room_id and ranked:    # 엄격한 부탁에서는 모르는 공유기를 시험하지 않음 (11/30 실사용: 기록 없는 신호 46% 공유기로 옮겨 끊김)
                 known = self.db.room_bssids(room_id)

@@ -28,7 +28,7 @@ from .orchestrator import Busy, Orchestrator
 HOST = "127.0.0.1"
 PORT = 8765
 WEB = netdoc_paths.WEB_DIR
-VERSION = "0.10.0"   # 버전 기록은 README의 "버전 기록" (0.기능.수정, 대회 제출판이 1.0.0)
+VERSION = "1.0.0"   # 버전 기록은 README의 "버전 기록". exe 파일 정보(assets/version_info.txt)도 같이 바꿈
 
 
 class ApplyIn(BaseModel):

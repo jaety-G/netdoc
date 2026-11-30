@@ -13,7 +13,7 @@ _purpose: contextvars.ContextVar[str] = contextvars.ContextVar("ai_purpose", def
 PURPOSE_KO = {"diagnose": "원인 판단", "probe_plan": "정밀 진단 계획", "probe_followup": "추가 검사 이어 하기",
               "guide": "직접 고치는 방법", "symptom": "증상 읽기", "speed_plan": "속도 처방 순서",
               "campus": "캠퍼스 추천", "chat": "채팅", "timetable": "시간표 읽기",
-              "advise": "지키는 중 판단", "": "기타"}
+              "advise": "연결 유지 중 판단", "": "기타"}
 
 
 @contextlib.contextmanager

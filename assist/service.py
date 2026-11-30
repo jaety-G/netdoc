@@ -275,7 +275,7 @@ class Assistant:
             try:
                 p = planlib.validate(r["plan"], rooms) if r.get("source") == "rule" else r["plan"]
             except planlib.PlanError as e:
-                why = "지키기는 최대 24시간까지예요" if "until.minutes" in str(e) else "넷닥이 할 수 있는 범위를 넘어요"
+                why = "연결 유지는 최대 24시간까지예요" if "until.minutes" in str(e) else "넷닥이 할 수 있는 범위를 넘어요"
                 self.say(f"그 부탁은 그대로는 할 수 없어요 ({why}). 조금 바꿔서 말해 주세요.", meta | {"error": str(e)[:120]})
                 return
             if not p.get("room") and self.pending and self.pending.get("room"):

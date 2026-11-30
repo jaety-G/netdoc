@@ -95,7 +95,7 @@ def test_plan_validate_and_describe():
     p = P.validate({"room": "아리관306호", "strict": True, "when": {"type": "now"},
                     "steps": [{"do": "connect_best"}, {"do": "guard"}], "until": {"type": "minutes", "minutes": 60}},
                    ROOMS)
-    assert P.describe(p) == "지금 아리관306호에서 가장 안정적인 공유기에 연결, 1시간 동안 절대 안 끊기게 지키기 (옮기기 최대 3번)"
+    assert P.describe(p) == "지금 아리관306호에서 가장 안정적인 공유기에 연결, 1시간 동안 절대 안 끊기게 유지 (옮기기 최대 3번)"
     assert P.needs_confirm(p)
     q = P.validate({"when": {"type": "after", "minutes": 5}, "steps": [{"do": "connect_best"}]}, ROOMS)
     assert not P.needs_confirm(q) and P.describe(q).startswith("5분 뒤")
@@ -124,12 +124,12 @@ def test_plan_rejects_parts_outside_the_frame(bad, msg):
 # ---------------------------------------------------------------- 규칙 읽기 (AI 없을 때)
 @pytest.mark.parametrize("text, expect", [
     ("5분 뒤 강의실 도착하니까 그때 세팅해 줘", "5분 뒤 가장 안정적인 공유기에 연결"),
-    ("오늘 회의 있으니까 1시간 동안 절대 안 끊기게 해 줘", "지금 가장 안정적인 공유기에 연결, 1시간 동안 절대 안 끊기게 지키기 (옮기기 최대 3번)"),
+    ("오늘 회의 있으니까 1시간 동안 절대 안 끊기게 해 줘", "지금 가장 안정적인 공유기에 연결, 1시간 동안 절대 안 끊기게 유지 (옮기기 최대 3번)"),
     ("306호 연결해줘", "지금 아리관306호에서 가장 안정적인 공유기에 연결"),
-    ("줌 켜지면 알아서 안정적으로 해줘", "줌이 켜지면 (그때마다) 가장 안정적인 공유기에 연결, 줌 끝날 때까지 지키기 (옮기기 최대 3번)"),
-    ("이 다운로드 끝날 때까지 제일 빠른 걸로", "지금 가장 빠른 공유기에 연결, 다운로드가 끝날 때까지 지키기 (옮기기 최대 3번)"),
+    ("줌 켜지면 알아서 안정적으로 해줘", "줌이 켜지면 (그때마다) 가장 안정적인 공유기에 연결, 줌 끝날 때까지 유지 (옮기기 최대 3번)"),
+    ("이 다운로드 끝날 때까지 제일 빠른 걸로", "지금 가장 빠른 공유기에 연결, 다운로드가 끝날 때까지 유지 (옮기기 최대 3번)"),
     ("오후 3시에 도서관3층 와이파이 맞춰줘", "15:00에 도서관3층에서 가장 안정적인 공유기에 연결"),
-    ("30분 동안 게임할 건데 핑 안 튀게", "지금 가장 지연이 적은 공유기에 연결, 30분 동안 지키기 (옮기기 최대 3번)"),
+    ("30분 동안 게임할 건데 핑 안 튀게", "지금 가장 지연이 적은 공유기에 연결, 30분 동안 유지 (옮기기 최대 3번)"),
     ("고정 풀어줘", "지금 고정 풀기"),
 ])
 def test_quick_parse_common_requests(text, expect):
@@ -795,7 +795,7 @@ def test_new_guard_replaces_running_guard():
             break
         _t.sleep(0.05)
     texts = [m["text"] for m in a.messages()]
-    assert any("앞에서 지키던 작업은 멈추고" in x for x in texts)
+    assert any("앞에서 연결을 유지하던 작업은 멈추고" in x for x in texts)
     assert a.runner.tasks[first].cancel_ev.is_set() and a.brain.guard_owner not in (None, first)
     for t in a.runner.active():
         t.cancel_ev.set()
@@ -988,8 +988,8 @@ def test_guard_wake_and_other_wifi():
     a.runner.join(10)
     texts = [m["text"] for m in a.messages()]
     assert any("잠들었다 깨어났어요" in x for x in texts)
-    assert any("다른 와이파이에 연결돼 있어서 지키기를 잠시 멈춰요" in x for x in texts)
-    assert any("돌아와서 이어서 지킬게요" in x for x in texts)
+    assert any("다른 와이파이에 연결돼 있어서 연결 유지를 잠시 멈춰요" in x for x in texts)
+    assert any("돌아와서 이어서 유지할게요" in x for x in texts)
     assert not any("민수의 iPhone" in x for x in texts)          # 핫스팟 이름은 말하지 않음
 
 
@@ -1085,8 +1085,8 @@ def test_clarify_asks_one_thing_then_runs():
     """불확실하면 한 가지만 되묻고, 고른 답으로 채워 바로 실행 (11/30, interview-me처럼). 단서가 분명하면 묻지 않음"""
     a, net, c = make_asst(None, here="아리관306호")
     q = a.chat("안 끊기게 해 줘")[-1]
-    assert "얼마 동안 지킬까요?" in q["text"] and q["data"]["quick"] == ["30분", "1시간", "수업 끝날 때까지"]
-    assert "지키기" in q["data"]["plan_text"]
+    assert "얼마 동안 유지할까요?" in q["text"] and q["data"]["quick"] == ["30분", "1시간", "수업 끝날 때까지"]
+    assert "유지 (옮기기" in q["data"]["plan_text"]
     out = a.chat("30분")
     assert any("시작" in m["text"] or "연결" in m["text"] for m in out[1:]) and not any("이렇게 할까요" in m["text"] for m in out)
     act = a.runner.active()
