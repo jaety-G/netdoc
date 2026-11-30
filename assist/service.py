@@ -31,7 +31,6 @@ LIVE_SEC = 2.0                 # 실시간 그림: 재는 간격 (화면이 보�
 LIVE_IDLE_SEC = 30             # 화면이 이만큼 안 물어보면 재기를 멈춤
 LIVE_KEEP = 900                # 그림에 남기는 점 개수 (2초마다 → 30분, 11/30: 그래프를 끌어 지난 시간 보기)
 NET_MAX_AGE = 5.0              # 연결 상태: 실시간 기록이 이보다 오래됐으면 새로 읽음
-RESUME_MAX_H = 3               # 다시 켰을 때 이보다 오래된 한 번짜리 작업은 이어서 하지 않음
 NET_KO = {"ok": "정상", "wifi_off": "와이파이 꺼짐", "wifi_hw_off": "와이파이가 기기 스위치로 꺼짐",
           "disconnected": "와이파이는 켜져 있지만 연결 안 됨", "no_answer": "공유기에 붙어 있지만 응답 없음",
           "no_internet": "공유기는 되는데 인터넷이 안 됨 (학교 와이파이 로그인이 풀렸을 수 있음)"}
@@ -102,40 +101,34 @@ class Assistant:
 
     # ---------------------------------------------------------------- 시작·끝
     def _resume(self) -> None:
-        now = self.clock.now()
-        left = []
-        for t in self.db.tasks(("waiting", "running"), limit=20):
-            p, u = t["plan"], t["plan"].get("until") or {}
+        """넷닥을 끌 때 작업을 모두 취소하므로 (11/30) 이어서 할 것은 없음. 갑자기 꺼져(전원·충돌) 남은 작업도 이어 하지 않고 취소로 정리"""
+        for t in self.db.tasks(("waiting", "running"), limit=50):
+            old = self.runner.submit(t["plan"], task_id=t["id"], created_at=t["created_at"], start=False)
+            old.summary = "넷닥이 꺼져서 취소했어요"
+            self.runner._set(old, "cancelled")
+        # 갑자기 꺼져 공유기 고정이 남았을 수 있음. 켜자마자 풀면 다시 연결하느라 끊기므로 (11/30 실사용: 켤 때마다 끊김)
+        # 지금 그 공유기에 그대로 붙어 있으면 '남은 고정'으로 표시만 해 두고, 끊기거나 신호가 약해질 때 _watch_pin이 품
+        evs = [e for e in self.db.events(self.clock.now() - timedelta(days=7))
+               if e["kind"] in ("connect", "move", "pin", "release")]
+        if evs and evs[-1]["kind"] != "release":
             try:
-                made = datetime.fromisoformat(str(t["created_at"]))
-            except (TypeError, ValueError):
-                made = now
-            guard = any(s.get("do") == "guard" for s in p.get("steps") or [])
-            life = timedelta(minutes=int(u.get("minutes") or 0) + 30) if guard and u.get("type") == "minutes"                 else timedelta(hours=RESUME_MAX_H)
-            if not (p.get("when") or {}).get("repeat") and now - made > life:
-                # 넷닥이 꺼져 있는 동안 이미 끝났어야 할 작업: 다시 시작하지 않음 (11/30 실사용: 11/27 '306호 1시간 지키기'가
-                # 수봉관7층에서 새로 시작돼 그 강의실 이름으로 기록이 쌓일 뻔함)
-                old = self.runner.submit(p, task_id=t["id"], created_at=t["created_at"], start=False)
-                old.summary = "넷닥이 꺼져 있는 동안 끝났어야 할 작업이라 이어서 하지 않았어요"
-                self.runner._set(old, "expired")
-                continue
-            left.append(t)
-            self.runner.submit(p, task_id=t["id"], resumed=True, created_at=t["created_at"])
-        # 지난번에 공유기를 고정한 채 비정상으로 꺼졌으면 (작업 관리자로 끔·충돌) 고정을 풀어 둠 (11/27).
-        # 고정이 남으면 Windows가 공유기를 못 옮겨, 그 공유기가 나빠져도 계속 붙어 있음. 이어서 지킬 작업이 있으면 그 작업이 다시 고정함
-        if not any(s.get("do") in ("guard", "pin") for t in left for s in (t["plan"].get("steps") or [])):
-            evs = [e for e in self.db.events(self.clock.now() - timedelta(days=7))
-                   if e["kind"] in ("connect", "move", "pin", "release")]
-            if evs and evs[-1]["kind"] != "release":
-                try:
-                    self.brain.release(force=True)
-                except Exception:
-                    pass
+                cur = self.net.current()
+                if cur.get("connected") and str(cur.get("bssid") or "").lower() == str(evs[-1]["bssid"] or "").lower():
+                    self.brain.pinned_by = "leftover"
+            except Exception:
+                pass
 
     def stop(self) -> None:
+        """넷닥을 끄면 하던 작업을 모두 바로 취소하고 고정을 풂 (11/30: 다음에 켤 때 남은 작업·고정을 정리하느라 끊기지 않게).
+        창 닫기(X)·Ctrl+C·로그오프에서도 불림 (server/main.py). 두 번 불려도 한 번만"""
+        if getattr(self, "_stopped_all", False):
+            return
+        self._stopped_all = True
         self._stop.set()
-        for t in self.runner.active():          # 넷닥을 끄면 고정을 풀어 둠 (작업은 다음에 켜면 이어서)
+        for t in self.runner.active():
             t.cancel_ev.set()
+            t.summary = "넷닥을 꺼서 취소했어요"
+            self.runner._set(t, "cancelled")    # 작업 스레드가 정리하기 전에 프로그램이 끝날 수 있어 바로 기록
         if self.brain.pinned_by:
             try:
                 self.brain.release(force=True)
@@ -546,7 +539,7 @@ class Assistant:
             why = "고정한 공유기와 연결이 끊겨서"
         elif int(cur.get("quality") or 0) < RELEASE_QUALITY:
             why = "고정한 공유기 신호가 약해져서"
-        elif self.brain.room_at and self.brain.here() is None:
+        elif self.brain.room_at and self.brain.here() is None and self.brain.pinned_by != "leftover":
             why = "강의실을 고른 지 오래돼서"
         if why:
             self.brain.release(force=True, room_id=self.brain.room_id)

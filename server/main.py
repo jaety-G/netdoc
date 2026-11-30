@@ -60,6 +60,31 @@ class DiagnoseIn(BaseModel):
     use_llm: bool = True
 
 
+_EXIT_HANDLERS: list = []
+
+
+def _on_exit(fn) -> None:
+    """넷닥이 꺼질 때 fn을 부름: 보통 종료(atexit)와 Windows 콘솔 창 닫기·로그오프·종료. 창 닫기는 몇 초 안에 끝내야 함"""
+    import atexit
+    atexit.register(fn)
+    if sys.platform != "win32":
+        return
+    import ctypes
+    handler_type = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_uint)
+
+    def handler(event: int) -> bool:
+        if event in (0, 1, 2, 5, 6):       # Ctrl+C, Ctrl+Break, 창 닫기, 로그오프, Windows 종료
+            try:
+                fn()
+            except Exception:
+                pass
+        return False                        # 종료는 원래대로 진행
+
+    cb = handler_type(handler)
+    _EXIT_HANDLERS.append(cb)               # 가비지 수집되지 않게 붙잡아 둠
+    ctypes.windll.kernel32.SetConsoleCtrlHandler(cb, True)
+
+
 def create_app(*, store: Store | None = None, llm: OllamaClient | None = None, runs_dir=None,
                port: int = PORT, warmup: bool = True, assistant=None) -> FastAPI:
     """warmup=False(테스트): AI 예열도, 비서의 배경 작업(수업 전 묻기·고정 지키기)도 띄우지 않음"""
@@ -77,6 +102,8 @@ def create_app(*, store: Store | None = None, llm: OllamaClient | None = None, r
 
     from .assist_api import make_assistant, make_router
     asst = assistant or make_assistant(store, llm, orch, background=warmup)
+    if warmup:
+        _on_exit(asst.stop)     # 창 닫기(X)로 꺼도 작업 취소·고정 풀기 (11/30, lifespan은 Ctrl+C로 끌 때만 불림)
 
     @asynccontextmanager
     async def lifespan(_app):

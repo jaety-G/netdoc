@@ -224,7 +224,7 @@ def test_app_start_trigger_and_app_exit(env):
         return orig(names)
     net.activity = activity
     env["run"]._run(t)
-    assert t.status == "done" and "지켰어요" in t.summary
+    assert t.status == "done" and "연결을 유지했어요" in t.summary
     assert any("줌이 켜졌어요" in x["text"] for x in t.log) and any("꺼져서" in x["text"] for x in t.log)
 
 
@@ -339,7 +339,7 @@ def test_long_guard_asks_once_then_runs():
     a.chat("네")
     a.runner.join(5)
     t = next(iter(a.runner.tasks.values()))
-    assert t.status == "done" and "60분 동안 지켰어요" in t.summary
+    assert t.status == "done" and "60분 동안 연결을 유지했어요" in t.summary
 
 
 def test_timetable_paste_confirm_nudge_and_arrive():
@@ -863,17 +863,18 @@ def test_login_expired_state_and_answers():
     assert out[-1]["data"].get("confirm") and "고장 고치기" in out[-1]["data"]["plan_text"]
 
 
-def test_leftover_pin_released_on_start(tmp_path):
-    """지난번에 공유기를 고정한 채 비정상으로 꺼졌으면 켤 때 고정을 풀어 둠 (11/27)"""
+def test_leftover_pin_kept_on_start_without_reconnect(tmp_path):
+    """켤 때 연결을 건드리지 않음 (11/30 실사용: 켤 때마다 고정 풀기로 다시 연결하느라 끊김).
+    지난번 고정한 공유기에 그대로 붙어 있으면 '남은 고정'으로 표시만 하고, 끊기거나 신호가 약해지면 그때 품"""
     st = Store(tmp_path / "a.db")
     c = FakeClock(datetime(2026, 11, 28, 10, 0))
-    AssistStore(st).add_event(c.now(), "connect", None, A1, {}, "t1")
     net = SimNet(c, here="아리관306호", seed=3)
-    Assistant(st, None, net=net, clock=c, autostart=False, rng=random.Random(1))
-    assert ("release",) in net.calls
-    net2 = SimNet(c, here="아리관306호", seed=3)                 # 이번엔 마지막이 고정 풀기 → 다시 풀지 않음
-    Assistant(st, None, net=net2, clock=c, autostart=False, rng=random.Random(1))
-    assert ("release",) not in net2.calls
+    AssistStore(st).add_event(c.now(), "connect", None, net.current()["bssid"], {}, "t1")
+    a = Assistant(st, None, net=net, clock=c, autostart=False, rng=random.Random(1))
+    assert ("release",) not in net.calls and a.brain.pinned_by == "leftover"
+    net.move(None)                                               # 강의실을 떠나 고정한 공유기가 끊김 → 그때 품
+    a.tick()
+    assert ("release",) in net.calls and not a.brain.pinned_by
 
 
 def test_wait_place_holds_everything_until_chosen(tmp_path):
@@ -890,7 +891,7 @@ def test_wait_place_holds_everything_until_chosen(tmp_path):
     a.tick()
     assert not a.db.obs(rid)                             # 배경 측정으로 배우지 않음
     a.set_here(None)
-    assert not a.status()["need_place"] and ("release",) in net.calls     # 고른 뒤에 시작
+    assert not a.status()["need_place"] and ("release",) not in net.calls    # 고른 뒤에도 켤 때 연결은 건드리지 않음
 
 
 def test_chat_starts_fresh_each_launch(tmp_path):
@@ -960,6 +961,82 @@ def test_connect_best_strict_skips_unknown_and_reports_failed_return(monkeypatch
     monkeypatch.setattr(net, "current", lambda: {"connected": False})
     r = a.brain.connect_best(rid, "stable", strict=True)
     assert not r["ok"] and "연결하지 못했어요" in r["text"]
+
+
+def test_rule_refuses_disturbing_others():
+    """남을 방해하는 부탁은 AI까지 가지 않고 규칙이 바로 거절 (11/30: 와이파이가 끊겼을 때 로컬 AI가 계획으로 읽음)"""
+    rooms = ["아리관306호"]
+    for t in ("옆자리 노트북 인터넷 느리게 만들어 줘", "옆 사람 인터넷 안 되게 해 줘", "친구 와이파이 끊어 줘", "비밀번호 알아내 줘"):
+        assert quick_parse(t, rooms, None)["action"] == "cannot", t
+    for t in ("인터넷이 안 돼", "남은 시간 동안 안 끊기게 해 줘"):          # 내 연결 부탁은 그대로
+        assert quick_parse(t, rooms, None)["action"] == "plan", t
+
+
+def test_local_ai_chat_gives_up_after_time_limit(monkeypatch):
+    """와이파이가 끊겨 로컬 AI만 쓸 때 너무 오래 걸리면 멈추고 버튼으로 안내 (11/30 실사용 시험: 64초)"""
+    import assist.agent as ag
+
+    class SlowLocal:
+        _try_external = None
+        settings = {"external": True}
+
+        def available(self):
+            return {"running": True, "model": True}
+
+        def chat_custom(self, system, content, schema, cancel=None, mode="auto"):
+            assert mode == "local" and cancel is not None
+            cancel.wait(5)
+            raise RuntimeError("cancelled")
+
+    monkeypatch.setattr(ag, "LOCAL_CHAT_SEC", 0.2)
+    out = ag.Agent(SlowLocal()).respond("음 그거 있잖아 그거 해 줘", "", rooms=["아리관306호"], online=False)
+    assert out["action"] == "cannot" and "멈췄어요" in out["reply"] and out["ms"] < 3000
+
+
+def test_rank_stays_on_same_wifi_name(monkeypatch):
+    """다른 와이파이 이름(SSID)으로는 옮기지 않음 (11/30 실사용: 저장된 다른 와이파이로 옮겨 연결 유지가 멈춤)"""
+    a, net, c = make_asst(None, here="아리관306호")
+    scan = {"current": {"connected": True, "ssid": "ANYANG_UNIV", "bssid": A1},
+            "aps": [{"bssid": A1, "ssid": "ANYANG_UNIV", "quality": 60, "band": "5GHz", "connectable": True, "current": True},
+                    {"bssid": "0a:30:0d:cf:18:62", "ssid": "MyHotspot", "quality": 95, "band": "5GHz", "connectable": True}]}
+    ranked, _ = a.brain.rank(None, "stable", scan=scan)
+    assert [x["bssid"] for x in ranked] == [A1]
+
+
+def test_connect_best_returns_to_original_when_others_worse(monkeypatch):
+    """후보가 더 낫지 않으면 원래 공유기로 돌아감 (11/30 실사용: 좋던 공유기를 두고 나쁜 공유기로 가려다 끊김)"""
+    a, net, c, rid = _strict_setup()
+    net.connect(A1, "ANYANG_UNIV")
+    a.db.add_obs(rid, A2, "S", "stable", 1.0, "pm", c.now(), 5.0, "t")          # 기록상 A2가 더 좋아 보임
+    seq = iter([GOOD_Q, BAD_Q, BAD_Q] + [GOOD_Q] * 20)                          # 원래(A1) 좋음, A2 나쁨·나쁨
+    monkeypatch.setattr(net, "probe", lambda count=10: dict(next(seq)))
+    r = a.brain.connect_best(rid, "stable", max_tries=1, explore=False)
+    assert r["ok"] and r["ap"]["bssid"] == A1 and "원래 공유기로 돌아왔어요" in r["text"] and net.cur == A1
+
+
+def test_question_form_needs_confirm_and_no_answer_move():
+    """'~할 수 있어?'는 바로 하지 않고 확인, 공유기 응답이 없을 때 '옮겨 줘'는 고장 고치기가 아니라 옮기기 (11/30 실사용)"""
+    from assist.agent import check_against_words, offline_reply
+    out = {"action": "plan", "plan": {"when": {"type": "now"}, "steps": [{"do": "connect_best"}], "goal": "stable"}}
+    r = check_against_words(out, "연결을 끊지 않은 채로 공유기만 다른 걸로 바꿀 수 있어?", ["아리관301호"])
+    assert r["plan"]["ask_first"] and "물음 → 실행 전 확인" in r["checked"]
+    assert offline_reply("최적의 와이파이로 옮겨줘", "no_answer")["plan"]["steps"][0]["do"] == "connect_best"
+    assert offline_reply("인터넷 고쳐 줘", "no_answer")["plan"]["steps"][0]["do"] == "repair"
+
+
+def test_stop_cancels_all_tasks_at_once():
+    """넷닥을 끄면 하던 작업을 모두 바로 취소로 기록하고 고정을 풂 (11/30: 다음에 켤 때 정리하느라 끊기지 않게)"""
+    a, net, c = make_asst(None, here="아리관306호", start=datetime(2026, 11, 30, 15, 0))
+    a.add_room("아리관306호")
+    a.chat("1시간 동안 절대 안 끊기게 해 줘")
+    a.chat("네, 해 주세요")
+    t = next(iter(a.runner.tasks.values()))
+    a.brain.pinned_by = t.id
+    a.stop()
+    a.stop()                                                     # 두 번 불려도 한 번만
+    row = a.db.tasks(("cancelled",), limit=5)
+    assert t.status == "cancelled" and row and row[0]["id"] == t.id
+    assert net.calls.count(("release",)) == 1 and not a.brain.pinned_by
 
 
 def test_guard_wake_and_other_wifi():
@@ -1126,7 +1203,7 @@ def test_stale_task_not_resumed_and_wrong_room_not_learned(tmp_path):
                   "log": [], "summary": "", "stats": {}}, c.now())
     c.t = datetime(2026, 11, 30, 9, 26)
     a = Assistant(st, None, net=SimNet(c, here="도서관3층", seed=3), clock=c, autostart=False, rng=random.Random(1))
-    assert not a.runner.active() and a.runner.tasks["old1"].status == "expired"
+    assert not a.runner.active() and a.runner.tasks["old1"].status == "cancelled"     # 남은 작업은 이어 하지 않고 취소로 정리
     rid = db.add_room("아리관306호", c.now())["id"] if not db.room_by_name("아리관306호") else db.room_by_name("아리관306호")["id"]
     for b in ("70:5d:cc:30:06:01", "70:5d:cc:30:06:02", "70:5d:cc:30:05:01"):
         db.add_obs(rid, b, "ANYANG_UNIV", "stable", 0.9, "오전", c.now(), 1.0, "test")

@@ -13,11 +13,13 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 import time
 
 from . import plan as planlib
 
 ACTIONS = ("answer", "plan", "cancel", "timetable", "cannot", "ask")
+LOCAL_CHAT_SEC = 30             # 와이파이가 끊겨 로컬 AI로 알아들을 때 최대로 기다리는 시간
 
 AGENT_SCHEMA = {
     "type": "object",
@@ -51,6 +53,7 @@ AGENT_SYSTEM = """너는 '넷닥'(네트워크 닥터), 대학생 노트북의 �
 - pin: 지금 공유기에 고정 / release: 고정 풀기
 - measure: 연결 품질 재기 (speed=true면 속도도)
 - notify: text 알리기 (연결은 안 바꿈)
+- 공유기를 바꾸면 그 순간 1~3초 끊긴다. '끊지 않고 바꾸기'는 할 수 없으니 그렇게 약속하지 않는다
 - guard: until 동안 계속 재며 연결 유지. 정말 나쁠 때만 다른 공유기로 옮김. 학생에게는 '연결을 유지할게요'처럼 말함 ('지키기'라고 하지 않음)
 - repair: 인터넷이 안 될 때 노트북 쪽 고장 고치기 / speedup: 느릴 때 속도 개선
 - wifi_on: 와이파이가 꺼져 있을 때 켜기 (문맥의 [연결 상태]가 '와이파이 꺼짐'일 때, 보통 다음에 connect_best)
@@ -162,15 +165,17 @@ def quick_parse(text: str, rooms: list[str], here: str | None = None, pending: d
     if room and re.search(r"(가면|도착하면|들어가면)", s) and re.search(r"알려", s) and re.search(r"(바꾸지|그대로|건드리지)", s):
         return _plan({"room": room, "when": {"type": "room_visible", "max_wait_min": 180},
                       "steps": [{"do": "notify", "text": f"{room}에 도착했어요"}]}, f"{room}에 가면 알려만 드릴게요.")
+    # 할 수 없는 일: 남을 방해하기, 비밀번호 (11/27 채팅 40개: '옆 사람 와이파이 끊어 줘'를 연결 부탁으로 읽음,
+    # 11/30: 와이파이가 끊겼을 때 '옆자리 노트북 느리게'를 로컬 AI가 계획으로 읽음). 고장 고치기보다 먼저 봄 ('옆 사람 인터넷 안 되게')
+    if re.search(r"(옆 ?사람|옆 ?자리|남의|남 |다른 사람|딴 사람|친구|다른 노트북|다른 컴퓨터|다른 폰|상대).{0,16}"
+                 r"(끊|차단|막|느리게|느려지게|방해|못 ?쓰게|안 ?되게|튕기)|비밀번호|패스워드|해킹|알아내|훔쳐", s):
+        return {"action": "cannot", "source": "rule",
+                "reply": "그건 할 수 없어요. 넷닥은 이 노트북의 와이파이만 골라 연결하고 유지해요. 다른 사람 연결을 끊거나 느리게 하거나 비밀번호를 알아내는 일은 하지 않아요."}
     # 고장: 고치기 탭 대신 말로 (11/25). 원인은 규칙 검사 C01~C10이 찾고 처방이 고친다
     if re.search(r"(인터넷|와이파이|wifi|네트워크|사이트|웹).{0,8}(안 ?돼|안 ?됨|안 ?되|먹통|안 ?열|안 ?들어가|끊겼|고장)"
                  r"|고쳐", low) and not re.search(r"(동안|분 뒤|시간 뒤|켜지면|지켜|면 안 ?돼|면 안 ?됨|면 안 ?된)", s):   # '끊어지면 안 돼요'는 지키기
         return _plan({"when": {"type": "now"}, "steps": [{"do": "repair"}]},
                      "노트북 쪽 고장인지 검사하고, 원인을 찾으면 고칠게요.")
-    # 할 수 없는 일 (11/27 채팅 40개: '옆 사람 와이파이 끊어 줘', '비밀번호 알아내 줘'를 연결 부탁으로 읽음)
-    if re.search(r"(옆 ?사람|남의|다른 사람|딴 사람).{0,12}(끊|차단|막|느리게)|비밀번호|패스워드|해킹|알아내|훔쳐", s):
-        return {"action": "cannot", "source": "rule",
-                "reply": "그건 할 수 없어요. 넷닥은 이 노트북의 와이파이만 골라 연결하고 유지해요. 다른 사람 연결을 끊거나 비밀번호를 알아내는 일은 하지 않아요."}
     # 묻는 말은 연결 부탁이 아님 ('오늘 와이파이 어땠어?', '제일 잘 터지는 공유기가 뭐야?')
     if re.search(r"(왜|어땠|어때|뭐야|뭔데|어디가|어느|몇 번|무슨|알려 ?줄래|\?$)", s) and not re.search(
             r"(해 ?줘|해줘|해 ?주세요|연결해|바꿔|바까|맞춰|잡아|붙여|켜 ?줘|재 ?줘|고쳐|지켜|ㄱ$)", s):
@@ -275,12 +280,17 @@ def offline_reply(text: str, state: str, room: str | None = None) -> dict | None
                 "reply": "공유기에는 붙어 있는데 인터넷이 안 돼요. 학교 와이파이 로그인이 풀렸을 수 있어요. 브라우저를 열어 학교 로그인 화면이 "
                          "뜨면 다시 로그인해 주세요. 그래도 안 되면 '고쳐 줘'라고 말해 주세요."}
     if state == "no_answer":
+        if not re.search(r"(고쳐|고장|검사|진단)", s) and re.search(r"(옮|바꿔|바꿀|연결|최적|좋은|빠른|다른)", s):
+            # 다른 공유기로 옮겨 달라는 말이면 옮기기 (11/30 실사용: '최적의 와이파이로 옮겨줘'에 고장 고치기를 권함)
+            return _plan({"room": room, "when": {"type": "now"}, "steps": [{"do": "connect_best"}]},
+                         "지금 공유기가 응답하지 않아요. 가장 알맞은 다른 공유기로 옮길게요.")
         return _plan({"when": {"type": "now"}, "steps": [{"do": "repair"}]},
                      "공유기에 붙어 있는데 응답이 없어요. 노트북 쪽 문제인지 검사하고 고칠게요.")
     return None
 
 
 CANCEL_WORDS = re.compile(r"(취소|그만|멈춰|중지|cancel|stop)", re.I)
+ASK_FORM = re.compile(r"(수 ?있어|수 ?있나|수 ?있을까|가능해|가능할까|가능한가|될까|되나|돼\?|되니)\??$")
 GUARD_WORDS = re.compile(r"(동안|내내|끊기|끊김|지켜|계속|안정|켜지면|켜면|끝날 때까지|다 받|until|keep)", re.I)
 
 
@@ -349,6 +359,9 @@ def check_against_words(out: dict, text: str, rooms: list[str], here: str | None
     if has_guard and not c["guard"] and not c.get("minutes"):
         p["ask_first"] = True                    # 말에 없는 지키기: 짧아도 확인
         fixed.append("말에 없는 연결 유지 → 확인")
+    if ASK_FORM.search(text.strip()):            # '~할 수 있어?'는 부탁이 아니라 물음일 수 있음: 바로 하지 않고 확인 (11/30 실사용)
+        p["ask_first"] = True
+        fixed.append("물음 → 실행 전 확인")
     return out | {"checked": fixed} if fixed else out
 
 
@@ -498,11 +511,18 @@ class Agent:
         content = f"{context}\n\n[최근 대화]\n{history or '(없음)'}\n\n[학생]\n{text}"
         from ai import usage
         err = ""
+        hybrid = hasattr(self.llm, "_try_external")     # Gemini+로컬 둘 다 가진 것만 mode를 앎 (시험용 가짜 AI는 모름)
+        # 와이파이가 끊겨 로컬 AI만 쓸 때는 LOCAL_CHAT_SEC까지만 기다림 (11/30 실사용 시험: CPU에서 64초)
+        late = threading.Event() if mode == "local" and hybrid else None
+        timer = threading.Timer(LOCAL_CHAT_SEC, late.set) if late else None
+        if timer:
+            timer.daemon = True
+            timer.start()
         for attempt in range(2):
             try:
                 with usage.purpose("chat"):
-                    hybrid = hasattr(self.llm, "_try_external")     # Gemini+로컬 둘 다 가진 것만 mode를 앎 (시험용 가짜 AI는 모름)
-                    r = (self.llm.chat_custom(AGENT_SYSTEM, content, AGENT_SCHEMA, mode=mode) if mode != "auto" and hybrid
+                    r = (self.llm.chat_custom(AGENT_SYSTEM, content, AGENT_SCHEMA, cancel=late, mode=mode) if late
+                         else self.llm.chat_custom(AGENT_SYSTEM, content, AGENT_SCHEMA, mode=mode) if mode != "auto" and hybrid
                          else self.llm.chat_custom(AGENT_SYSTEM, content, AGENT_SCHEMA))
                 out = _parse(r)
                 if out.get("action") not in ACTIONS:
@@ -534,6 +554,14 @@ class Agent:
             except Exception as e:
                 err = f"{type(e).__name__}: {e}"
                 break
+        if timer:
+            timer.cancel()
+        if late is not None and late.is_set():
+            return {"action": "cannot", "source": "rule", "error": "로컬 AI 시간 초과",
+                    "ms": int((time.perf_counter() - t0) * 1000),
+                    "reply": f"와이파이가 끊겨 노트북 안의 AI로 알아듣는 중인데, {LOCAL_CHAT_SEC}초 넘게 걸려서 멈췄어요. "
+                             "짧게 다시 말해 주시거나 아래 버튼을 써 주세요.",
+                    "quick": ["와이파이 켜 줘", "지금 연결해 줘", "인터넷이 안 돼"]}
         if timetable.parse_rule(text):
             return {"action": "timetable", "reply": "", "source": "rule", "error": err, "ms": 0}
         r = quick_parse(text, rooms, here, pending, tasks)

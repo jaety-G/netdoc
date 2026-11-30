@@ -73,7 +73,15 @@ class Brain:
     def rank(self, room_id: int | None, goal: str = "stable", explore: bool = True, scan: dict | None = None):
         scan = scan or self.net.scan()
         obs = self.db.obs(room_id) if room_id else []
-        return bandit.rank(obs, scan["aps"], goal, self.clock.now(), self.rng, explore), scan
+        # 와이파이 이름(SSID)은 바꾸지 않음: 지금 연결된 와이파이, 끊겨 있으면 이 강의실 기록에 가장 많은 와이파이 안에서만 고름
+        # (11/30 실사용: 학교 와이파이에서 저장해 둔 다른 와이파이(0a:…)로 옮겨 연결 유지가 멈춤)
+        cur = scan.get("current") or {}
+        ssid = cur.get("ssid") if cur.get("connected") else None
+        if not ssid and obs:
+            names = [o.get("ssid") for o in obs if o.get("ssid")]
+            ssid = max(set(names), key=names.count) if names else None
+        aps = [a for a in scan["aps"] if not ssid or a.get("ssid") == ssid]
+        return bandit.rank(obs, aps, goal, self.clock.now(), self.rng, explore), scan
 
     def room_mismatch(self, room_id: int | None) -> bool:
         """그 강의실 기록의 공유기가 지금 하나도 안 보이면 True (다른 곳에 있는데 강의실이 잘못 정해짐, 11/30 실사용).
@@ -161,6 +169,13 @@ class Brain:
                 return {"ok": False, "text": "연결할 수 있는 학교 와이파이가 안 보여요", "tried": []}
             cur = scan["current"]
             tried = []
+            # 원래 공유기도 비교 대상: 후보가 다 나쁘면 원래 공유기로 돌아감 (11/30 실사용: 좋던 공유기를 두고 시험한 나쁜 공유기로 가려다 끊김)
+            orig = []
+            if cur.get("connected") and cur.get("bssid") not in {a["bssid"] for a in ranked[:max(1, max_tries)]}:
+                cur_ap = next((a for a in scan["aps"] if a["bssid"] == cur["bssid"]), None) or {
+                    "bssid": cur["bssid"], "ssid": cur.get("ssid"), "profile": cur.get("profile") or cur.get("ssid"),
+                    "band": cur.get("band"), "quality": cur.get("quality")}
+                orig.append({"ap": cur_ap, "ok": True, "q": self.net.probe(), "moved": False, "original": True})
             for ap in ranked[:max(1, max_tries)]:
                 if cancel is not None and cancel.is_set():
                     break
@@ -190,9 +205,9 @@ class Brain:
                     return {"ok": True, "ap": ap, "q": q, "down": down, "moved": moved, "tried": tried,
                             "text": self.connect_text(ap, q, down, moved, goal)}
                 cur = self.net.current()
-            good = [t for t in tried if t.get("ok")]
-            if good:     # 다 나빴으면 그중 나은 쪽에 남음
-                best = max(good, key=lambda t: quality.reward(t["q"], goal, t.get("down")))
+            good = [t for t in tried if t.get("ok")] + orig
+            if good:     # 다 나빴으면 그중 나은 쪽에 남음 (원래 공유기 포함, 같은 점수면 원래 공유기)
+                best = max(good, key=lambda t: (quality.reward(t["q"], goal, t.get("down")), bool(t.get("original"))))
                 if self.net.current().get("bssid") != best["ap"]["bssid"]:
                     back = self._connect(best["ap"], room_id, task_id, "시험한 것 중 가장 나음")
                     if not back["ok"]:              # 한 번 더 (11/30 실사용: 실패했는데 '연결했어요'라고 말함)
@@ -202,9 +217,10 @@ class Brain:
                         return {"ok": False, "tried": tried,
                                 "text": f"후보가 모두 좋지 않아 {self.ap_name(best['ap']['bssid'])}로 돌아가려 했는데 연결하지 못했어요. "
                                         "Windows가 다시 붙을 때까지 기다릴게요"}
+                back_text = ("다른 후보가 더 낫지 않아 원래 공유기로 돌아왔어요. " if best.get("original")
+                             else "후보가 모두 좋지 않아 그중 나은 공유기에 연결했어요. ")
                 return {"ok": True, "ap": best["ap"], "q": best["q"], "down": best.get("down"), "moved": True,
-                        "tried": tried, "weak": True,
-                        "text": "후보가 모두 좋지 않아 그중 나은 공유기에 연결했어요. " + quality.text(best["q"])}
+                        "tried": tried, "weak": True, "text": back_text + quality.text(best["q"])}
             return {"ok": False, "tried": tried, "text": fail_text([t.get("error") for t in tried])}
 
     def probe_after_connect(self, moved: bool = True, cancel=None) -> dict:

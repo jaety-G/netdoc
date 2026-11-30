@@ -519,5 +519,5 @@ class Runner:
         good = g["samples"] - g["bad"]
         rtt = f", 지연 중앙값 {statistics.median(g['rtts']):.0f}ms" if g["rtts"] else ""
         loss = sum(g["losses"]) / len(g["losses"]) * 100 if g["losses"] else 0
-        return (f"{mins}분 동안 지켰어요. 끊김 {g['drops']}번, 옮김 {g['moves']}번, "
+        return (f"{mins}분 동안 연결을 유지했어요. 끊김 {g['drops']}번, 옮김 {g['moves']}번, "
                 f"측정 {g['samples']}번 중 괜찮음 {good}번{rtt}, 평균 손실 {loss:.0f}%")
