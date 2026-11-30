@@ -99,7 +99,10 @@ class GeminiClient:
         self.timeout = timeout
         self._model = model or ""
         # 시스템 프록시는 쓰되(학교·회사망), 실패하면 로컬로 넘어가므로 따로 고치지 않는다
-        self._opener = opener or urllib.request.build_opener()
+        if opener is None:          # 실사용 시험 때만 통신을 기록·재생하거나 실패를 일부러 냄 (ai/tape.py, 환경 변수가 있을 때만)
+            from ai.tape import maybe_wrap
+            opener = maybe_wrap(urllib.request.build_opener())
+        self._opener = opener
         self._bad_models: dict[str, float] = {}
 
     @property
@@ -311,11 +314,18 @@ class HybridClient:
             return r
         return self._local("chat", content, num_predict=None, cancel=cancel, why=why)
 
-    def chat_custom(self, system: str, content: str, schema: dict, cancel=None) -> dict:
-        r, why = self._try_external(
-            lambda: self.gemini.generate(system, content, schema, cancel, timeout=CHAT_TIMEOUT_SEC))
-        if r is not None:
-            return r
+    def chat_custom(self, system: str, content: str, schema: dict, cancel=None, mode: str = "auto") -> dict:
+        """mode (11/27): auto = Gemini, 안 되면 로컬 / external = Gemini만 (와이파이가 연결돼 있으면 로컬 AI를 쓰지 않음,
+        안 되면 ExternalDown) / local = 로컬만 (와이파이가 끊겨 있으면 Gemini를 기다리지 않음)"""
+        if mode != "local":
+            r, why = self._try_external(
+                lambda: self.gemini.generate(system, content, schema, cancel, timeout=CHAT_TIMEOUT_SEC))
+            if r is not None:
+                return r
+            if mode == "external":
+                raise ExternalDown(f"Gemini를 쓸 수 없음: {why}", "skip")
+        else:
+            why = "와이파이 끊김"
         return self._local("chat_custom", system, content, schema, cancel=cancel, why=why)
 
     # 로컬 AI 관리는 그대로 (인터넷이 끊겼을 때 바로 쓸 수 있게 미리 올려 둔다)

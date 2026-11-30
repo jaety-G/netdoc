@@ -6,6 +6,7 @@ connect_best: 밴딧 1순위에 바로 연결 → 2초 재 보고 → 학습 →
 from __future__ import annotations
 
 import random
+import time
 import threading
 from datetime import timedelta
 
@@ -13,6 +14,19 @@ from . import bandit, quality
 
 SETTLE_SEC = 3.0            # 연결을 바꾼 뒤 IP를 다시 받고 안정될 때까지
 ROOM_TTL_H = 3              # 강의실 버튼을 누른 지 이만큼 지나면 '지금 강의실'을 잊음
+WIFI_ON_WAIT_SEC = 5.0      # 와이파이를 켠 뒤 주변 공유기를 다시 찾을 때까지
+RETRY_AFTER_CONNECT_SEC = 4.0   # 연결 직후 응답이 없으면 이만큼 더 기다려 다시 잼 (IP를 늦게 받는 경우)
+RECHECK_SEC = 2.0          # 연결 직후 '나쁨'이면 이만큼 뒤 한 번 더 재서 둘 다 나쁠 때만 다음 후보로 (11/30 실사용: 59ms 한 번 튐)
+STRICT_NEW_QUALITY = 60    # '절대 안 끊기게': 이 강의실 기록이 있는 공유기만, 하나도 없으면 신호가 이만큼 센 것만 시험
+
+
+def fail_text(errors: list) -> str:
+    """연결 실패 이유를 쉬운 말로 (11/27). 저장된 학교 와이파이 프로필이 없으면 P24가 연결할 수 없음 (WlanConnect 1168 = 찾지 못함)"""
+    e = " ".join(str(x or "") for x in errors).lower()
+    if "(1168)" in e or "profile" in e and ("not found" in e or "없" in e):
+        return ("이 노트북에 학교 와이파이가 저장돼 있지 않아서 넷닥이 공유기를 고를 수 없어요. "
+                "Windows 와이파이 목록에서 학교 와이파이에 한 번 직접 연결(로그인)해 주세요. 그다음부터는 넷닥이 골라 드려요")
+    return "공유기에 연결하지 못했어요"
 
 
 class Brain:
@@ -21,22 +35,28 @@ class Brain:
         self.rng = rng or random.Random()
         self.room_id: int | None = None
         self.room_at = None
+        self._mismatch: dict = {}           # room_mismatch 결과 (강의실 → (잰 때, 안 맞음))
         self.pinned_by: str | None = None       # 공유기를 고정한 작업 (None = 고정 안 함 / 강의실 버튼)
         self.guard_owner: str | None = None     # 지금 연결을 지키는 작업
         self.lock = threading.RLock()
-        self._names: dict[str, int] = {}
+        self._names: dict[tuple, int] = {}
 
-    def ap_name(self, bssid: str | None, band: str | None = None, label: str | None = None) -> str:
-        """사람이 부를 공유기 이름 (MAC 주소는 외우기 어려워서 화면·대화에 쓰지 않음, 11/25).
-        공유기가 알린 이름이 있으면 그것, 없으면 처음 배운 순서의 번호 ('3번 공유기 (5GHz)')"""
+    def ap_name(self, bssid: str | None, band: str | None = None, label: str | None = None, short: bool = False) -> str:
+        """사람이 부를 공유기 이름 (MAC 주소는 외우기 어려워서 화면·대화에 쓰지 않음).
+        공유기가 알린 이름이 있으면 그것. 없으면 지금 장소 안의 번호 ('아리관306호 1번 공유기 (5GHz)', 11/30: 강의실마다 1번부터),
+        장소를 모르면 넷닥 전체 번호 ('3번 공유기'). short=True면 장소 이름을 뺌 (AI가 '1번 공유기'라고만 써도 알아듣게)"""
         if label:
             return label
         b = str(bssid or "").lower()
         if not b:
             return "공유기"
-        if b not in self._names:            # 번호는 DB에 저장 (assist/db.py ap_number), 여기는 다시 묻지 않으려는 기억
-            self._names[b] = self.db.ap_number(b)
-        return f"{self._names[b]}번 공유기" + (f" ({band})" if band else "")
+        rid = self.here()
+        room = self.db.room(rid) if rid else None
+        key = (rid if room else None, b)
+        if key not in self._names:          # 번호는 DB에 저장 (assist/db.py), 여기는 다시 묻지 않으려는 기억
+            self._names[key] = self.db.ap_room_number(rid, b) if room else self.db.ap_number(b)
+        head = f"{room['name']} " if room and not short else ""
+        return f"{head}{self._names[key]}번 공유기" + (f" ({band})" if band else "")
 
     # 지금 강의실
     def set_room(self, room_id: int | None) -> None:
@@ -55,9 +75,31 @@ class Brain:
         obs = self.db.obs(room_id) if room_id else []
         return bandit.rank(obs, scan["aps"], goal, self.clock.now(), self.rng, explore), scan
 
+    def room_mismatch(self, room_id: int | None) -> bool:
+        """그 강의실 기록의 공유기가 지금 하나도 안 보이면 True (다른 곳에 있는데 강의실이 잘못 정해짐, 11/30 실사용).
+        기록이 적거나(3개 미만) 지금 목록을 못 읽으면 판단하지 않음(False). 30초 동안 다시 씀"""
+        if not room_id:
+            return False
+        now = time.monotonic()
+        hit = self._mismatch.get(room_id)
+        if hit and now - hit[0] < 30:
+            return hit[1]
+        known = {o["bssid"] for o in self.db.obs(room_id)}
+        bad = False
+        if len(known) >= 3:
+            try:
+                vis = {a["bssid"] for a in (self.net.scan(fresh=False).get("aps") or [])}
+            except Exception:
+                vis = set()
+            bad = bool(vis) and not (known & vis)
+        self._mismatch[room_id] = (now, bad)
+        return bad
+
     def learn(self, room_id: int | None, ap: dict | None, q: dict, goal: str = "stable", down: float | None = None,
               weight: float = 1.0, source: str = "") -> float | None:
         if not room_id or not ap or not ap.get("bssid"):
+            return None
+        if self.room_mismatch(room_id):         # 강의실이 잘못 정해졌으면 그 강의실 기록에 넣지 않음 (기록이 뒤섞이지 않게)
             return None
         now = self.clock.now()
         g = "stable" if goal == "low_latency" else goal
@@ -86,13 +128,35 @@ class Brain:
                           {"why": why, "error": r.get("error"), "quality": ap.get("quality")}, task_id)
         return r
 
+    def wifi_on(self, task_id: str | None = None) -> dict:
+        """꺼진 와이파이 켜기 (P14, 학생이 승인한 계획에서만). 켜지면 Windows가 공유기를 다시 찾을 시간을 줌"""
+        if not hasattr(self.net, "radio_on"):
+            return {"ok": False, "text": "이 PC에서는 와이파이를 켤 수 없어요"}
+        if self.net.radio() == "On":
+            return {"ok": True, "text": "와이파이는 이미 켜져 있어요"}
+        r = self.net.radio_on()
+        self.db.add_event(self.clock.now(), "wifi_on" if r["ok"] else "wifi_on_fail", self.room_id, None,
+                          {"error": r.get("error")}, task_id)
+        if not r["ok"]:
+            hw = "hardware" in (r.get("error") or "")
+            return {"ok": False, "text": "와이파이가 노트북의 기기 스위치(Fn 키 등)로 꺼져 있어서 넷닥이 켤 수 없어요. 직접 켜 주세요"
+                    if hw else f"와이파이를 켜지 못했어요 ({(r.get('error') or '')[:80]})"}
+        self.clock.sleep(WIFI_ON_WAIT_SEC)
+        return {"ok": True, "text": "와이파이를 켰어요"}
+
     def connect_best(self, room_id: int | None, goal: str = "stable", explore: bool = True,
-                     task_id: str | None = None, max_tries: int = 2, cancel=None, strict: bool = False) -> dict:
-        """밴딧 1순위에 연결하고 확인. 반환: {ok, ap, q, down, moved, tried, text}"""
+                     task_id: str | None = None, max_tries: int = 2, cancel=None, strict: bool = False,
+                     by_user: bool = False) -> dict:
+        """밴딧 1순위에 연결하고 확인. 반환: {ok, ap, q, down, moved, tried, text}.
+        by_user: 학생이 지금 바로 해 달라고 한 연결이면 지키는 작업이 있어도 연결 (11/27 실사용: 막혀서 '바꾸지 않았어요')"""
         with self.lock:
-            if self.guard_owner and self.guard_owner != task_id:
+            if self.guard_owner and self.guard_owner != task_id and not by_user:
                 return {"ok": False, "busy": True, "text": "다른 작업이 지금 연결을 지키는 중이라 바꾸지 않았어요"}
             ranked, scan = self.rank(room_id, goal, explore=explore and not strict)
+            if strict and room_id and ranked:    # 엄격한 부탁에서는 모르는 공유기를 시험하지 않음 (11/30 실사용: 기록 없는 신호 46% 공유기로 옮겨 끊김)
+                known = self.db.room_bssids(room_id)
+                ranked = ([a for a in ranked if str(a["bssid"]).lower() in known]
+                          or [a for a in ranked if int(a.get("quality") or 0) >= STRICT_NEW_QUALITY] or ranked[:1])
             if not ranked:
                 return {"ok": False, "text": "연결할 수 있는 학교 와이파이가 안 보여요", "tried": []}
             cur = scan["current"]
@@ -110,7 +174,13 @@ class Brain:
                     self.pinned_by = task_id or "button"
                     if self.clock.sleep(SETTLE_SEC, cancel):
                         break
-                q = self.net.probe()
+                q = self.probe_after_connect(moved, cancel)
+                if q.get("connected") and quality.is_bad(q, goal, strict):     # 한 번 튄 값일 수 있어 한 번 더
+                    if self.clock.sleep(RECHECK_SEC, cancel):
+                        break
+                    q2 = self.net.probe()
+                    if q2.get("connected"):
+                        q = q2
                 down = self.net.speed(10) if goal == "fast" and q.get("connected") else None
                 self.db.add_sample(self.clock.now(), room_id, ap, q, down, task_id)
                 self.learn(room_id, ap, q, goal, down, 1.0, "connect")
@@ -124,11 +194,27 @@ class Brain:
             if good:     # 다 나빴으면 그중 나은 쪽에 남음
                 best = max(good, key=lambda t: quality.reward(t["q"], goal, t.get("down")))
                 if self.net.current().get("bssid") != best["ap"]["bssid"]:
-                    self._connect(best["ap"], room_id, task_id, "시험한 것 중 가장 나음")
+                    back = self._connect(best["ap"], room_id, task_id, "시험한 것 중 가장 나음")
+                    if not back["ok"]:              # 한 번 더 (11/30 실사용: 실패했는데 '연결했어요'라고 말함)
+                        back = self._connect(best["ap"], room_id, task_id, "시험한 것 중 가장 나음 (다시)")
+                    if not back["ok"]:
+                        self.pinned_by = None
+                        return {"ok": False, "tried": tried,
+                                "text": f"후보가 모두 좋지 않아 {self.ap_name(best['ap']['bssid'])}로 돌아가려 했는데 연결하지 못했어요. "
+                                        "Windows가 다시 붙을 때까지 기다릴게요"}
                 return {"ok": True, "ap": best["ap"], "q": best["q"], "down": best.get("down"), "moved": True,
                         "tried": tried, "weak": True,
                         "text": "후보가 모두 좋지 않아 그중 나은 공유기에 연결했어요. " + quality.text(best["q"])}
-            return {"ok": False, "tried": tried, "text": "공유기에 연결하지 못했어요"}
+            return {"ok": False, "tried": tried, "text": fail_text([t.get("error") for t in tried])}
+
+    def probe_after_connect(self, moved: bool = True, cancel=None) -> dict:
+        """연결을 바꾼 직후 첫 측정이 전혀 응답이 없으면 IP를 늦게 받는 중일 수 있어 조금 더 기다려 한 번 더 (11/27).
+        바로 '나쁨'으로 보고 또 옮기지 않게"""
+        q = self.net.probe()
+        if moved and (not q.get("connected") or q.get("loss", 0) >= 0.99):
+            if not self.clock.sleep(RETRY_AFTER_CONNECT_SEC, cancel):
+                q = self.net.probe()
+        return q
 
     def connect_bssid(self, bssid: str, room_id, task_id=None) -> dict:
         with self.lock:
@@ -139,7 +225,7 @@ class Brain:
             r = self._connect(ap, room_id, task_id, "부탁받은 공유기", fresh=True)
             if r["ok"]:
                 self.pinned_by = task_id or "button"
-            return {"ok": r["ok"], "ap": ap, "text": "연결했어요" if r["ok"] else "연결하지 못했어요"}
+            return {"ok": r["ok"], "ap": ap, "text": "연결했어요" if r["ok"] else fail_text([r.get("error")])}
 
     def pin(self, task_id: str | None, room_id=None) -> dict:
         cur = self.net.current()

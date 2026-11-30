@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import statistics
+import time
 import threading
 import uuid
 from datetime import datetime, timedelta
@@ -22,6 +23,7 @@ POLL_SEC = 15           # 시작 조건 확인 간격
 SCAN_POLL_SEC = 30      # 강의실 공유기가 보이는지 (스캔 약 4초)
 GUARD_SEC = 10          # 지키는 동안 재는 간격 (한 번 약 2초)
 MOVE_COOLDOWN_SEC = 120
+WAKE_GAP_SEC = 120      # 지키는 중 측정 사이가 이보다 길면 노트북이 잠들었다 깨어난 것으로 봄
 LATE_GRACE_MIN = 30
 LEARN_EVERY = 6         # 지키는 동안 측정 이만큼마다 학습 (가중 0.5)
 
@@ -135,6 +137,11 @@ class Runner:
                 room_id = self._room_id(t)
                 if room_id:
                     self.brain.set_room(room_id)
+                    if self.brain.room_mismatch(room_id):
+                        r = self.db.room(room_id) or {}
+                        self._log(t, f"지금 보이는 공유기가 {r.get('name', '이 강의실')} 기록과 하나도 겹치지 않아요. 다른 곳이라면 "
+                                     "강의실 버튼에서 지금 강의실을 고르거나 + 로 추가해 주세요. 그동안은 이 강의실 기록에 넣지 않아요",
+                                  "warn", tell=True)
                 for s in t.plan["steps"]:
                     if t.cancel_ev.is_set():
                         break
@@ -252,12 +259,15 @@ class Runner:
         p = t.plan
         if d == "connect_best":
             r = self.brain.connect_best(room_id, p["goal"], explore=not p.get("strict"), task_id=t.id,
-                                        cancel=t.cancel_ev, strict=p.get("strict"))
+                                        cancel=t.cancel_ev, strict=p.get("strict"),
+                                        by_user=(p.get("when") or {}).get("type") == "now")
             t.stats["connect"] = {"ok": r.get("ok"), "bssid": (r.get("ap") or {}).get("bssid")}
             self._log(t, r["text"], "step", tell=True)
         elif d == "connect":
             r = self.brain.connect_bssid(s["bssid"], room_id, t.id)
             self._log(t, r["text"], "step", tell=True)
+        elif d == "wifi_on":
+            self._log(t, self.brain.wifi_on(t.id)["text"], "step", tell=True)
         elif d == "pin":
             self._log(t, self.brain.pin(t.id, room_id)["text"], "step", tell=True)
         elif d == "release":
@@ -299,8 +309,17 @@ class Runner:
         goal, strict = p["goal"], bool(p.get("strict"))
         u = p.get("until") or {"type": "minutes", "minutes": 60}
         if self.brain.guard_owner and self.brain.guard_owner != t.id:
-            self._log(t, "다른 작업이 이미 연결을 지키고 있어서 이 작업은 지키지 않아요", "warn", tell=True)
-            return
+            old = self.tasks.get(self.brain.guard_owner)
+            if old and old.status in ("waiting", "running"):     # 새로 부탁한 지키기가 앞의 것을 대신함 (11/27 시험: 새 부탁이 무시됨)
+                self._log(t, "앞에서 지키던 작업은 멈추고, 새로 부탁한 대로 지킬게요", "step", tell=True)
+                old.cancel_ev.set()
+                for _ in range(50):
+                    if self.brain.guard_owner != old.id:
+                        break
+                    time.sleep(0.1)
+            if self.brain.guard_owner and self.brain.guard_owner != t.id:
+                self._log(t, "다른 작업이 이미 연결을 지키고 있어서 이 작업은 지키지 않아요", "warn", tell=True)
+                return
         self.brain.guard_owner = t.id
         end = self._end_at(t)
         names = planlib.APPS.get(u.get("app") or "", [])
@@ -315,11 +334,21 @@ class Runner:
         bad_streak, last_move, was_drop, told_stuck, told_limit = 0, None, False, None, False
         idle, seen_dl, last_rx = 0, False, None
         window = []
+        errs = 0
+        prev_now, home_ssid, away = None, None, False
         try:
             while not t.cancel_ev.is_set():
                 now = self.clock.now()
                 if now >= end:
                     break
+                gap = (now - prev_now).total_seconds() if prev_now else 0.0
+                prev_now = now
+                if gap > max(WAKE_GAP_SEC, self.guard_sec * 6):    # 노트북이 잠들었다 깨어남: 다시 붙는 동안을 끊김으로 세지 않음 (11/27)
+                    self._log(t, "노트북이 잠들었다 깨어났어요. 와이파이가 다시 붙을 때까지 잠깐 기다렸다 이어서 지킬게요", "step", tell=True)
+                    bad_streak, was_drop = 0, True
+                    if self.clock.sleep(self.guard_sec, t.cancel_ev):
+                        break
+                    continue
                 if u["type"] == "app_exit":
                     if not self.brain.net.activity(names).get("running"):
                         idle += 1
@@ -341,8 +370,34 @@ class Runner:
                             self._log(t, "다운로드가 끝나 지키기를 마쳐요" if seen_dl else "받는 중인 다운로드가 안 보여 마쳐요")
                             break
                     last_rx = (rx, now) if rx is not None else last_rx
-                m = self.brain.measure(room_id, t.id)
+                try:
+                    m = self.brain.measure(room_id, t.id)
+                    errs = 0
+                except Exception as e:     # 한 번 읽기 실패로 1시간 지키기가 통째로 멈추지 않게 (11/27 실사용 시험)
+                    errs += 1
+                    if errs == 1:
+                        self._log(t, f"연결 정보를 잠깐 읽지 못했어요 ({type(e).__name__}). 계속 지켜볼게요", "warn")
+                    if errs >= 5:
+                        raise
+                    if self.clock.sleep(self.guard_sec, t.cancel_ev):
+                        break
+                    continue
                 q = m["q"]
+                ssid = (m.get("ap") or {}).get("ssid")
+                if ssid and q.get("connected"):
+                    home_ssid = home_ssid or ssid
+                    if ssid != home_ssid:     # 학생이 다른 와이파이(핫스팟 등)로 바꿈: 되돌리며 다투지 않고 잠시 멈춤. 이름은 기록하지 않음 (개인정보)
+                        if not away:
+                            self._log(t, "지키던 와이파이가 아닌 다른 와이파이에 연결돼 있어서 지키기를 잠시 멈춰요. "
+                                         "돌아오면 다시 지킬게요. 바로 돌아가려면 '연결해 줘'라고 말해 주세요", "warn", tell=True)
+                            away = True
+                        bad_streak = 0
+                        if self.clock.sleep(self.guard_sec, t.cancel_ev):
+                            break
+                        continue
+                    if away:
+                        self._log(t, "다시 지키던 와이파이로 돌아와서 이어서 지킬게요", "step", tell=True)
+                        away = False
                 st["samples"] += 1
                 window.append((m["ap"], q))
                 if q.get("rtt_ms") is not None:
@@ -355,6 +410,15 @@ class Runner:
                     st["drops"] += 1
                     self.db.add_event(now, "drop", room_id, m["ap"].get("bssid"), {}, t.id)
                 was_drop = drop
+                if drop and self.hooks.get("offline"):   # 와이파이 꺼짐이면 한 번 묻고, 연결만 끊겼으면 다시 연결 (11/27)
+                    h = self.hooks["offline"](t, room_id) or {}
+                    if h.get("text"):
+                        self._log(t, h["text"], "warn" if not h.get("ok") else "step", tell=True)
+                    if h.get("handled"):
+                        bad_streak = 0
+                        if self.clock.sleep(self.guard_sec, t.cancel_ev):
+                            break
+                        continue
                 bad = quality.is_bad(q, goal, strict)
                 st["bad"] += int(bad)
                 bad_streak = bad_streak + 1 if bad else 0
@@ -368,8 +432,12 @@ class Runner:
                         self.brain.learn(room_id, ap, avg, goal, None, 0.5, "guard")
                     window = []
                 if bad_streak >= 2:
-                    told_stuck, told_limit, moved = self._maybe_move(t, room_id, q, st, last_move, told_stuck,
-                                                                     told_limit)
+                    try:
+                        told_stuck, told_limit, moved = self._maybe_move(t, room_id, q, st, last_move, told_stuck,
+                                                                         told_limit)
+                    except Exception as e:
+                        self._log(t, f"다른 공유기로 옮기다 문제가 생겨 이번엔 그대로 둬요 ({type(e).__name__})", "warn")
+                        moved = False
                     if moved:
                         last_move, bad_streak = self.clock.now(), 0
                 if self.clock.sleep(self.guard_sec, t.cancel_ev):
@@ -435,7 +503,7 @@ class Runner:
             self._log(t, "다른 공유기로 옮기지 못했어요", "warn", tell=True)
             return told_stuck, told_limit, True
         self.clock.sleep(2.0, t.cancel_ev)
-        q2 = self.brain.net.probe()
+        q2 = self.brain.probe_after_connect(True, t.cancel_ev)
         self.brain.learn(room_id, alt, q2, p["goal"], None, 1.0, "guard_move")
         if quality.is_bad(q2, p["goal"], p.get("strict")):
             self._log(t, f"옮겼는데도 나빠요({quality.text(q2)}). 학교 회선 쪽 문제로 보여 더 옮기지 않을게요", "warn",

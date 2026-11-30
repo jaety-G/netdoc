@@ -143,7 +143,7 @@ def test_quick_parse_uses_what_netdoc_just_asked():
     r = quick_parse("5분 뒤 도착해", ROOMS, pending=pend)
     assert r["plan"]["room"] == "아리관306호" and r["plan"]["when"] == {"type": "after", "minutes": 5}
     assert quick_parse("오늘은 안 가", ROOMS, pending=pend)["action"] == "answer"
-    assert quick_parse("아까 왜 끊겼어?", ROOMS) is None          # 질문은 AI 몫 (규칙은 기록 요약만)
+    assert quick_parse("아까 왜 끊겼어?", ROOMS)["rule_answer"]   # 질문은 기록으로 답 (11/27: 연결 부탁으로 읽지 않게, Gemini가 되면 Gemini 먼저)
 
 
 def test_invented_numbers():
@@ -306,7 +306,9 @@ def test_ai_builds_new_kind_of_plan_and_it_runs():
                     "plan": {"room": "도서관3층", "goal": "fast", "when": {"type": "after", "minutes": 3},
                              "steps": [{"do": "connect_best"}, {"do": "measure", "speed": True}, {"do": "report"}]}})
     a, net, c = make_asst(llm, here="도서관3층")
-    a.chat("3분 뒤에 도서관 가서 과제 영상 올릴 건데 미리 빠른 걸로 해놔")
+    q = a.chat("3분 뒤에 도서관 가서 과제 영상 올릴 건데 미리 빠른 걸로 해놔")[-1]
+    assert q["data"].get("confirm") and "처음 듣는 강의실" in q["text"]     # 처음 듣는 강의실은 묻고 (11/27)
+    a.chat("네")
     a.runner.join(5)
     texts = [m["text"] for m in a.messages()]
     assert "도서관에 도착하면" in texts[1] and any("속도" in x and "Mbps" in x for x in texts[2:])
@@ -364,6 +366,17 @@ def test_rule_answer_when_ai_is_off():
     assert "끊김" in out[-1]["text"] and "1번 공유기" in out[-1]["text"] and ":" not in out[-1]["text"].split("끊김")[1][:12]
 
 
+def test_set_here_only_sets_place():
+    """시작할 때 고른 장소 (11/30): 장소만 바꾸고 연결은 안 함, 없는 강의실은 거절, None은 모름"""
+    a, net, c = make_asst(None, here="아리관306호", start=datetime(2026, 11, 30, 9, 0))
+    rid = a.add_room("수봉관7층")["id"]
+    cur = net.cur
+    assert a.set_here(rid)["here"] == "수봉관7층" and net.cur == cur and not a.runner.views()
+    assert a.set_here(None)["here"] is None
+    with pytest.raises(KeyError):
+        a.set_here(9999)
+
+
 def test_press_room_connects_and_watch_releases_pin():
     a, net, c = make_asst(None, here="아리관306호", start=datetime(2026, 11, 17, 9, 0))
     rid = a.add_room("아리관306호")["id"]
@@ -388,7 +401,7 @@ def test_advisor_decides_during_guard():
     t = a.runner.submit(p, start=False)
     a.runner._run(t)
     assert t.stats["guard"]["moves"] == 0 and any("조금 더 지켜볼게요" in x["text"] for x in t.log)
-    assert 1 <= len(llm.calls) <= 4 and llm.calls[0][0].startswith("너는 넷닥 와이파이 비서다")    # 1분에 한 번만 물음
+    assert 1 <= len(llm.calls) <= 4 and llm.calls[0][0].startswith("너는 넷닥(네트워크 닥터)이다")    # 1분에 한 번만 물음
     assert "번 공유기" in llm.calls[0][1] and A1 not in llm.calls[0][1]          # AI에게는 공유기 주소 대신 이름만
 
 
@@ -406,6 +419,39 @@ def test_ai_gets_ap_names_not_addresses():
         [t["plan"] for t in a.db.tasks()]
     assert any(s.get("bssid") == A2 for p in plans for s in p["steps"])
 
+
+
+def test_stop_chat_drops_late_answer_and_next_chat_does_not_wait():
+    """멈추기: 생각 중인 답은 늦게 와도 버리고, 다음 부탁은 그 답을 기다리지 않음"""
+    import threading
+
+    class SlowLLM(AgentLLM):
+        def __init__(self, *answers):
+            super().__init__(*answers)
+            self.gate, self.entered = threading.Event(), threading.Event()
+
+        def chat_custom(self, system, content, schema):
+            if not self.entered.is_set():
+                self.entered.set()
+                self.gate.wait(5)
+            return super().chat_custom(system, content, schema)
+
+    llm = SlowLLM({"action": "answer", "reply": "두 번째 답"},           # 두 번째 부탁이 먼저 받고, 멈춘 첫 부탁은 늦게 깨서 계획을 받음
+                  {"action": "plan", "reply": "지금 연결할게요.",
+                   "plan": {"when": {"type": "now"}, "steps": [{"do": "connect_best"}]}})
+    a, net, c = make_asst(llm, here="아리관306호")
+    assert not a.stop_chat()                                   # 생각 중이 아니면 할 것 없음
+    th = threading.Thread(target=a.chat, args=("와이파이 좋은 걸로",))
+    th.start()
+    assert llm.entered.wait(5)
+    assert a.stop_chat() and not a.stop_chat()
+    out = a.chat("고마워")                                     # 첫 답을 기다리지 않고 바로
+    assert out[-1]["text"] == "두 번째 답"
+    llm.gate.set()
+    th.join(5)
+    texts = [m["text"] for m in a.messages()]
+    assert "멈췄어요." in texts and "지금 연결할게요." not in texts
+    assert not a.runner.active() and not a.confirms
 
 # ---------------------------------------------------------------- 서버 API
 def test_assist_api_flow(tmp_path):
@@ -473,7 +519,7 @@ def test_collect_wifi_reads_bss_load():
     assert m.bss_load(None) == (None, None)
 
 def test_collect_wifi_ranking_score(tmp_path):
-    """--fixed 순위 (11/24 정함): 속도(가장 빠른 것 대비 %) x 0.5 + 신호 평균 x 0.25 + 연결 유지 % x 0.25.
+    """--fixed 순위 (11/26 바꿈): 속도(가장 빠른 것 대비 %) x 0.4 + 안정 x 0.4 + 연결 유지 % x 0.2.
     신호 평균은 성공한 틱만 (실패 줄의 스캔 신호는 빼고), 다른 장소 기록은 섞지 않음"""
     import csv
     from assist import collect as m
@@ -488,8 +534,10 @@ def test_collect_wifi_ranking_score(tmp_path):
             w.writerow({"장소": "아리관303호", "bssid": b, "속도(Mbps)": s, "신호(%)": q, "연결": res, "채널": "6"})
         w.writerow({"장소": "도서관3층", "bssid": "zz", "속도(Mbps)": "999", "신호(%)": "99", "연결": "성공"})
     r = m.ranking("아리관303호", f)
-    assert [(x["bssid"], x["score"]) for x in r] == [("bb", 77.5), ("aa", 61.7), ("cc", 48.3)]
-    # bb: 100x0.5 + 90x0.25 + 20x0.25 / aa: 33.3x0.5 + 80x0.25 + 100x0.25 / cc: 16.7x0.5 + 60x0.25 + 100x0.25
+    assert [(x["bssid"], x["score"]) for x in r] == [("bb", 80.0), ("aa", 65.3), ("cc", 50.7)]
+    # 11/26 기준: 속도 x 0.4 + 안정 x 0.4 + 연결 유지 x 0.2, 지연 기록이 없으면 안정 = 신호
+    # bb: 100x0.4 + 90x0.4 + 20x0.2 / aa: 33.3x0.4 + 80x0.4 + 100x0.2 / cc: 16.7x0.4 + 60x0.4 + 100x0.2
+    assert all(x["eligible"] for x in r)
     assert r[0]["rows"] == 5
     assert m.ranking("없는곳", f) == []
 
@@ -516,7 +564,8 @@ def test_collect_api_and_loop(tmp_path, monkeypatch):
     monkeypatch.setattr(m, "MEASURE_SEC", 2)
     monkeypatch.setattr(m, "TICK_SEC", 1)
     monkeypatch.setattr(m, "SETTLE_SEC", 0)
-    monkeypatch.setattr(m, "speed_mbps", lambda: (50.0, 1000))
+    monkeypatch.setattr(m, "speed_mbps", lambda net: (50.0, 1000))
+    monkeypatch.setattr(m, "internet_ok", lambda: True)
     aps = [{"ssid": "ANYANG_UNIV", "bssid": b, "quality": q, "rssi": -40, "freq_khz": f}
            for b, q, f in (("aa", 90, 2437000), ("bb", 70, 5180000), ("cc", 40, 5745000))]
 
@@ -547,8 +596,70 @@ def test_collect_api_and_loop(tmp_path, monkeypatch):
     assert "bb" in first[0] and "aa" in first[1]           # 5GHz 먼저, 신호 40%(cc)는 제외
     assert [x["bssid"] for x in v["ranking"]] and all(x["bssid"] != "cc" for x in v["ranking"])
 
+def test_collect_cycles_option(monkeypatch):
+    """사이클 수 옵션 (11/26): N번 돌면 스스로 끝, 0이면 멈출 때까지, 범위 밖은 거절"""
+    import threading
+    from assist import collect as m
+    calls = []
+    monkeypatch.setattr(m, "main", lambda *a, **k: calls.append(1) or 0)
+    lines = []
+    assert m.run_cycles("R", cycles=3, log=lines.append) == 0 and len(calls) == 3
+    assert any("사이클 3/3" in x for x in lines)
+    calls.clear()
+    stop = threading.Event()
+    monkeypatch.setattr(m, "main", lambda *a, **k: (calls.append(1), len(calls) >= 5 and stop.set(), 0)[2])
+    assert m.run_cycles("R", cycles=0, stop=stop, log=lambda x: None) == 0 and len(calls) == 5   # 0 = 멈출 때까지
+    monkeypatch.setattr(m, "main", lambda *a, **k: 1)
+    assert m.run_cycles("R", cycles=3, log=lambda x: None) == 1                                  # 할 수 없으면 바로 끝
+    col = m.Collector()
+    with pytest.raises(ValueError):
+        col.start(None, "R", False, m.MAX_CYCLES + 1)
+    monkeypatch.setattr(m, "main", lambda *a, **k: 0)
+    col.start(None, "R", False, 2)
+    col.thread.join(5)
+    v = col.view()
+    assert not v["running"] and v["cycle"] == 2 and v["cycles"] == 2
+
+
+def test_collect_given_aps(tmp_path, monkeypatch):
+    """--aps (11/27): 팀원 스캔으로 정한 시작 5개를 기록 없이 적은 순서대로 잼, 형식이 틀리면 거절"""
+    import csv
+    import types
+    from assist import collect as m
+    assert m.parse_aps("44:1E:98:24:B6:8C, 44-1e-98-48-c4-fc 44:1e:98:24:b6:8c") == ["44:1e:98:24:b6:8c", "44:1e:98:48:c4:fc"]
+    with pytest.raises(ValueError):
+        m.parse_aps("44:1e:98:24:b6")
+    monkeypatch.setattr(m, "OUT", tmp_path / "log.csv")
+    monkeypatch.setattr(m, "MEASURE_SEC", 1)
+    monkeypatch.setattr(m, "TICK_SEC", 1)
+    monkeypatch.setattr(m, "SETTLE_SEC", 0)
+    monkeypatch.setattr(m, "speed_mbps", lambda net: (50.0, 1000))
+    monkeypatch.setattr(m, "internet_ok", lambda: True)
+    aps = [{"ssid": "ANYANG_UNIV", "bssid": b, "quality": 80, "rssi": -50, "freq_khz": 5180000, "ies": None}
+           for b in ("aa:aa:aa:aa:aa:01", "aa:aa:aa:aa:aa:02", "aa:aa:aa:aa:aa:03")]
+
+    class Net:
+        cur, order = None, []
+        gw = types.SimpleNamespace(run=lambda name, **k: types.SimpleNamespace(
+            data={"bss": aps, "current": {"bssid": Net.cur, "quality": 80} if Net.cur else {}}))
+
+        def connect(self, b, p):
+            Net.cur = b
+            Net.order.append(b)
+            return {"ok": True}
+
+        def release(self, p):
+            return {"ok": True, "bssid": Net.cur}
+
+    want = ["aa:aa:aa:aa:aa:03", "aa:aa:aa:aa:aa:01"]
+    assert m.main("아리관607호", net=Net(), log=lambda x: None, aps=want) == 0
+    assert Net.order == want
+    rows = list(csv.DictReader((tmp_path / "log.csv").open(encoding="utf-8-sig")))
+    assert {r["장소"] for r in rows} == {"아리관607호"} and [r["bssid"] for r in rows][0] == want[0]
+
+
 def test_collect_pc_column_and_header(tmp_path, monkeypatch):
-    """팀원 수집 (11/24): --pc 이름이 PC 칸에, 속도 실패는 이유를 알림. 칸이 다른 옛 파일엔 이어 쓰지 않음"""
+    """팀원 수집 (11/24): --pc 이름이 PC 칸에, 인터넷 확인 실패는 이유를 알림. 칸이 다른 옛 파일엔 이어 쓰지 않음"""
     import csv
     import types
     from assist import collect as m
@@ -556,7 +667,8 @@ def test_collect_pc_column_and_header(tmp_path, monkeypatch):
     monkeypatch.setattr(m, "MEASURE_SEC", 1)
     monkeypatch.setattr(m, "TICK_SEC", 1)
     monkeypatch.setattr(m, "SETTLE_SEC", 0)
-    monkeypatch.setattr(m, "speed_mbps", lambda: (None, 0))
+    monkeypatch.setattr(m, "SPEED_ERR", ["URLError: 인증서"])
+    monkeypatch.setattr(m, "internet_ok", lambda: False)
     aps = [{"ssid": "ANYANG_UNIV", "bssid": "aa", "quality": 90, "rssi": -55, "freq_khz": 5180000, "ies": None}]
 
     class Net:
@@ -574,11 +686,482 @@ def test_collect_pc_column_and_header(tmp_path, monkeypatch):
     logs = []
     assert m.main("R", net=Net(), log=logs.append, pc="팀원1") == 0
     rows = list(csv.DictReader(m.OUT.open(encoding="utf-8-sig")))
-    # 속도를 못 받는 가짜 와이파이라 '인터넷 안 됨' (11/25)
+    # 인터넷 확인(1KB)이 안 되는 가짜 와이파이라 '인터넷 안 됨' (11/25, 11/27 확인 방식 바꿈), 이유도 보여 줌
     assert rows and all(r["PC"] == "팀원1" and r["bssid"] == "aa" and r["연결"] == "인터넷 안 됨" for r in rows)
-    assert any("속도 측정 실패" in x for x in logs)
+    assert any("인터넷 안 됨 (URLError: 인증서)" in x for x in logs)
     m.OUT.write_text("날짜,시각\n", encoding="utf-8-sig")
     assert m.main("R", net=Net(), log=logs.append) == 1 and "칸이 지금 형식과 다릅니다" in logs[-1]
+def test_wifi_off_chat_answers_by_rule_and_turns_wifi_on():
+    """연결 상태부터 (11/27 실사용): 와이파이가 꺼진 채 '연결해 빨리'면 AI를 부르지 않고 규칙이 바로
+    '켜고 연결할게요' + 확인 → 네 → 와이파이 켜기(P14) → 가장 알맞은 공유기에 연결"""
+    llm = AgentLLM()                                            # 불리면 답이 없어 실패함
+    a, net, c = make_asst(llm, here="아리관306호")
+    net.set_radio("Off")
+    assert a.net_state(max_age=0)["state"] == "wifi_off"
+    out = a.chat("연결해 빨리")
+    assert not llm.calls
+    q = out[-1]
+    assert q["data"]["confirm"] and "와이파이가 꺼져 있어요" in q["text"] and "와이파이 켜기" in q["data"]["plan_text"]
+    a.chat("네")
+    a.runner.join(5)
+    texts = [m["text"] for m in a.messages()]
+    assert "와이파이를 켰어요" in texts and net.radio() == "On" and net.current()["connected"]
+    assert ("radio_on",) in net.calls
+
+
+def test_disconnected_chat_connects_even_while_guarding():
+    """와이파이는 켜져 있는데 연결만 끊김: 규칙이 바로 연결 (확인 없이). 지키는 작업이 있어도 학생의 직접 부탁은 실행"""
+    llm = AgentLLM()
+    a, net, c = make_asst(llm, here="아리관306호")
+    net.pinned, net.cur = True, None                            # 고정된 공유기가 사라져 끊긴 상태
+    a.brain.guard_owner = "다른작업"
+    assert a.net_state(max_age=0)["state"] == "disconnected"
+    a.chat("연결해 줘")
+    a.runner.join(5)
+    texts = [m["text"] for m in a.messages()]
+    assert not llm.calls and "연결이 끊겨 있어요" in " ".join(texts)
+    assert not any("바꾸지 않았어요" in x for x in texts) and net.current()["connected"]
+
+
+def test_guard_asks_once_when_wifi_turned_off():
+    """지키는 중 와이파이가 꺼지면 대화에 한 번만 물음 (켜기는 승인 필요, 일부러 껐을 수도 있음)"""
+    a, net, c = make_asst(None, here="아리관306호")
+    a.chat("20분 동안 안 끊기게 해 줘")
+    net.set_radio("Off")
+    a.runner.join(5)
+    asks = [m for m in a.messages() if "와이파이가 꺼졌어요" in m["text"]]
+    assert len(asks) == 1 and asks[0]["data"].get("confirm")
+    hw = make_asst(None, here="아리관306호")
+    hw[1].set_radio("Disabled")
+    assert hw[0].net_state(max_age=0)["state"] == "wifi_hw_off"
+    assert "기기 스위치" in hw[0].chat("와이파이 켜 줘")[-1]["text"]
+
+
+def test_ai_route_by_connection():
+    """API는 와이파이가 될 때, 로컬 AI는 안 될 때만 (11/27 사용자). 연결돼 있는데 Gemini가 안 되면 로컬로 느리게 가지 않고 규칙"""
+    from ai.gemini import ExternalDown
+
+    class Hybrid:
+        settings = {"external": True}
+        model = "gemini-test"
+
+        def __init__(self):
+            self.modes = []
+
+        def _try_external(self, fn):
+            return None, ""
+
+        def _skip_reason(self):
+            return ""
+
+        def available(self):
+            return {"running": True, "model": True}
+
+        def chat_custom(self, system, content, schema, cancel=None, mode="auto"):
+            self.modes.append(mode)
+            if mode == "external":
+                raise ExternalDown("붐빔", "server")
+            return {"message": {"content": json.dumps({"action": "answer", "reply": "로컬 답"})}, "source": "local"}
+
+    llm = Hybrid()
+    a, net, c = make_asst(llm, here="아리관306호")
+    out = a.chat("발표 중이야")                     # 연결됨: Gemini만 시도, 실패하면 규칙
+    assert llm.modes == ["external"] and out[-1]["data"].get("source") == "rule"
+    net.set_radio("Off")
+    out = a.chat("발표 중이야")                     # 와이파이 꺼짐 + 연결 이야기가 아님: 로컬 AI만
+    assert llm.modes[-1] == "local" and out[-1]["text"] == "로컬 답"
+    llm.settings = {"external": False}                 # 학생이 알약으로 로컬을 고름: 연결돼 있어도 로컬(예전 순서)
+    net.set_radio("On")
+    a.chat("발표 중이야")
+    assert llm.modes[-1] == "auto"
+
+
+def test_new_guard_replaces_running_guard():
+    """지키는 중에 새로 '지켜 줘'라고 하면 앞의 지키기를 멈추고 새 것으로 (11/27 시험: '다른 작업이 지키고 있어서 지키지 않아요')"""
+    import time as _t
+    c = FakeClock(datetime(2026, 11, 28, 10, 0), real_pause=0.01)
+    net = SimNet(c, here="아리관306호", seed=3)
+    a = Assistant(Store(":memory:"), None, net=net, clock=c, autostart=False, rng=random.Random(4))
+    a.chat("20분 동안 안 끊기게 해 줘")
+    for _ in range(100):
+        if a.brain.guard_owner:
+            break
+        _t.sleep(0.05)
+    first = a.brain.guard_owner
+    assert first
+    a.chat("빠르게 20분 동안 지켜 줘")
+    for _ in range(200):
+        if a.brain.guard_owner not in (None, first):
+            break
+        _t.sleep(0.05)
+    texts = [m["text"] for m in a.messages()]
+    assert any("앞에서 지키던 작업은 멈추고" in x for x in texts)
+    assert a.runner.tasks[first].cancel_ev.is_set() and a.brain.guard_owner not in (None, first)
+    for t in a.runner.active():
+        t.cancel_ev.set()
+    a.runner.join(5)
+
+
+def test_rule_unknown_room_and_long_guard():
+    """11/27 시험: 처음 듣는 강의실을 지금 강의실로 몰래 바꾸지 않음, 100시간은 최대 24시간으로"""
+    rooms = ["아리관301호", "아리관306호"]
+    r = quick_parse("아리관999호로 연결해", rooms, "아리관301호")
+    assert r["action"] == "answer" and "999호는 아직 등록된 강의실이 아니에요" in r["reply"]
+    assert quick_parse("306호 연결해", rooms, "아리관301호")["plan"]["room"] == "아리관306호"
+    assert quick_parse("100시간 동안 안 끊기게", rooms, "아리관301호")["plan"]["until"] == {"type": "minutes", "minutes": 1440}
+
+
+def test_confirm_button_choice_is_recorded(tmp_path):
+    """확인 버튼으로 고른 것도 대화에 '네, 해 주세요'로 남음 (11/27 화면 시험: 화면에 대기 말풍선으로 남던 것). 말로 '네'면 두 번 안 남음"""
+    from fastapi.testclient import TestClient
+    from server.main import create_app
+    from tests.fakes import FakeLLM
+    st = Store(tmp_path / "a.db")
+    c = FakeClock(datetime(2026, 11, 28, 10, 0))
+    asst = Assistant(st, None, net=SimNet(c, here="아리관306호", seed=5), clock=c, autostart=False, rng=random.Random(1))
+    cl = TestClient(create_app(store=st, llm=FakeLLM(), runs_dir=tmp_path / "runs", warmup=False, assistant=asst),
+                    base_url="http://127.0.0.1:8765")
+    H = {"X-NetDoc": "1"}
+    q = cl.post("/api/assist/chat", json={"text": "1시간 동안 절대 안 끊기게 해 줘"}, headers=H).json()["messages"][-1]
+    assert cl.post("/api/assist/confirm", json={"id": q["data"]["confirm"], "yes": True}, headers=H).status_code == 200
+    users = [m["text"] for m in asst.messages() if m["role"] == "user"]
+    assert users[-1] == "네, 해 주세요"
+    q = cl.post("/api/assist/chat", json={"text": "2시간 동안 절대 안 끊기게 해 줘"}, headers=H).json()["messages"][-1]
+    cl.post("/api/assist/chat", json={"text": "네"}, headers=H)
+    users = [m["text"] for m in asst.messages() if m["role"] == "user"]
+    assert users[-2:] == ["2시간 동안 절대 안 끊기게 해 줘", "네"]
+    for t in asst.runner.active():
+        t.cancel_ev.set()
+    asst.runner.join(5)
+
+
+def test_scan_read_error_is_not_disconnect():
+    """공유기 목록 읽기 실패(LiveNet.scan의 error)를 '연결 안 됨'으로 착각하지 않음 (11/27 시험: 로컬 AI로 25초)"""
+    a, net, c = make_asst(None, here="아리관306호")
+    calls = {"n": 0}
+    real = net.scan
+
+    def flaky(fresh=True):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return {"aps": [], "current": {"connected": False}, "hidden": 0, "error": "bssids: 출력 없음"}
+        return real(fresh)
+    net.scan = flaky
+    assert a.net_state(max_age=0)["state"] == "ok" and calls["n"] == 2
+    net.scan = lambda fresh=True: {"aps": [], "current": {"connected": False}, "hidden": 0, "error": "x"}
+    assert a.net_state(max_age=0) == {"state": "ok", "text": "정상", "unknown": True}
+
+
+def test_login_expired_state_and_answers():
+    """학교 와이파이 로그인 만료: 공유기는 되는데 인터넷만 안 됨 → 로그인 안내, '고쳐 줘'는 고치기로 (11/27)"""
+    a, net, c = make_asst(None, here="아리관306호")
+    net.portal = True
+    assert a.net_state(max_age=0)["state"] == "no_internet"
+    out = a.chat("인터넷이 안 돼")
+    assert "로그인이 풀렸을 수 있어요" in out[-1]["text"]
+    out = a.chat("고쳐 줘")
+    assert out[-1]["data"].get("confirm") and "고장 고치기" in out[-1]["data"]["plan_text"]
+
+
+def test_leftover_pin_released_on_start(tmp_path):
+    """지난번에 공유기를 고정한 채 비정상으로 꺼졌으면 켤 때 고정을 풀어 둠 (11/27)"""
+    st = Store(tmp_path / "a.db")
+    c = FakeClock(datetime(2026, 11, 28, 10, 0))
+    AssistStore(st).add_event(c.now(), "connect", None, A1, {}, "t1")
+    net = SimNet(c, here="아리관306호", seed=3)
+    Assistant(st, None, net=net, clock=c, autostart=False, rng=random.Random(1))
+    assert ("release",) in net.calls
+    net2 = SimNet(c, here="아리관306호", seed=3)                 # 이번엔 마지막이 고정 풀기 → 다시 풀지 않음
+    Assistant(st, None, net=net2, clock=c, autostart=False, rng=random.Random(1))
+    assert ("release",) not in net2.calls
+
+
+def test_wait_place_holds_everything_until_chosen(tmp_path):
+    """앱으로 켜면 장소를 고르기 전엔 지난 작업도 배경 측정도 안 함 (11/30 실사용: 창이 떠 있는 동안 기록이 섞임)"""
+    st = Store(tmp_path / "a.db")
+    c = FakeClock(datetime(2026, 11, 30, 9, 0))
+    AssistStore(st).add_event(c.now(), "connect", None, A1, {}, "t1")       # 지난번 고정이 남음
+    net = SimNet(c, here="아리관306호", seed=3)
+    a = Assistant(st, None, net=net, clock=c, autostart=False, wait_place=True, rng=random.Random(1))
+    assert a.status()["need_place"] and ("release",) not in net.calls
+    assert a.live()["points"] == [] and a._live_thread is None             # 실시간 측정도 멈춤
+    rid = a.add_room("아리관306호")["id"]
+    a.brain.room_id, a.brain.room_at = rid, c.now()      # 예전 장소가 남아 있어도
+    a.tick()
+    assert not a.db.obs(rid)                             # 배경 측정으로 배우지 않음
+    a.set_here(None)
+    assert not a.status()["need_place"] and ("release",) in net.calls     # 고른 뒤에 시작
+
+
+def test_chat_starts_fresh_each_launch(tmp_path):
+    """넷닥을 다시 켜면 지난 대화는 화면·AI 문맥에서 빠짐, DB에는 남음 (11/30)"""
+    st = Store(tmp_path / "a.db")
+    c = FakeClock(datetime(2026, 11, 30, 9, 0))
+    a = Assistant(st, None, net=SimNet(c, here="아리관306호", seed=3), clock=c, autostart=False, rng=random.Random(1))
+    a.chat("306호에서 1시간 지켜 줘")
+    assert a.messages()
+    b = Assistant(st, None, net=SimNet(c, here="아리관306호", seed=3), clock=c, autostart=False, rng=random.Random(1))
+    assert b.messages() == [] and b.db.chat()                      # 화면엔 없고 DB엔 있음
+    out = b.chat("안녕")
+    assert out and all(m["id"] > b._chat_start for m in b.messages())
+
+
+def test_ap_names_per_room():
+    """공유기 이름은 강의실마다 1번부터 (11/30): 배운 순서가 먼저, 처음 보는 공유기는 다음 번호, 장소를 모르면 전체 번호"""
+    a, net, c = make_asst(None, here="아리관306호")
+    r1 = a.add_room("아리관306호")["id"]
+    r2 = a.add_room("1열람실")["id"]
+    a.db.add_obs(r1, "aa:aa:aa:aa:aa:02", "S", "stable", 1.0, "am", c.now(), 1.0, "t")
+    a.db.add_obs(r1, "aa:aa:aa:aa:aa:01", "S", "stable", 1.0, "am", c.now(), 1.0, "t")
+    a.set_here(r1)
+    assert a.brain.ap_name("aa:aa:aa:aa:aa:02") == "아리관306호 1번 공유기"
+    assert a.brain.ap_name("aa:aa:aa:aa:aa:01", "5GHz") == "아리관306호 2번 공유기 (5GHz)"
+    assert a.brain.ap_name("aa:aa:aa:aa:aa:09", short=True) == "3번 공유기"
+    a.set_here(r2)
+    assert a.brain.ap_name("aa:aa:aa:aa:aa:01") == "1열람실 1번 공유기"          # 같은 공유기도 장소마다 번호
+    a.set_here(None)
+    assert a.brain.ap_name("aa:aa:aa:aa:aa:01").endswith("번 공유기") and "호" not in a.brain.ap_name("aa:aa:aa:aa:aa:01")
+
+
+BAD_Q = {"connected": True, "rtt_ms": 59.0, "jitter_ms": 5.0, "loss": 0.0}
+GOOD_Q = {"connected": True, "rtt_ms": 4.0, "jitter_ms": 1.0, "loss": 0.0}
+
+
+def _strict_setup():
+    a, net, c = make_asst(None, here="아리관306호", start=datetime(2026, 11, 30, 12, 28))
+    rid = a.add_room("아리관306호")["id"]
+    for b in (A1, A2):
+        a.db.add_obs(rid, b, "S", "stable", 0.9, "pm", c.now(), 1.0, "t")
+    return a, net, c, rid
+
+
+def test_connect_best_rechecks_one_spike(monkeypatch):
+    """연결 직후 한 번 튄 '나쁨'이면 2초 뒤 다시 재서 괜찮으면 그대로 (11/30 실사용: 59ms 한 번으로 다른 공유기로 옮김)"""
+    a, net, c, rid = _strict_setup()
+    seq = iter([BAD_Q, GOOD_Q] + [GOOD_Q] * 20)
+    monkeypatch.setattr(net, "probe", lambda count=10: dict(next(seq)))
+    r = a.brain.connect_best(rid, "stable", strict=True)
+    assert r["ok"] and len(r["tried"]) == 1 and r["q"]["rtt_ms"] == 4.0
+
+
+def test_connect_best_strict_skips_unknown_and_reports_failed_return(monkeypatch):
+    """'절대 안 끊기게': 이 강의실 기록이 있는 공유기만 시험, 되돌아가기 연결이 실패하면 사실대로 (11/30)"""
+    a, net, c, rid = _strict_setup()
+    monkeypatch.setattr(net, "probe", lambda count=10: dict(BAD_Q))
+    r = a.brain.connect_best(rid, "stable", strict=True, max_tries=3)
+    known = {A1, A2}
+    assert r["tried"] and all(t["ap"]["bssid"] in known for t in r["tried"])
+    real = net.connect
+    calls = []
+    def flaky(bssid, profile, fresh=False):
+        calls.append(bssid)
+        return {"ok": False, "error": "did not end up on the target access point"} if len(calls) > 1 else real(bssid, profile, fresh)
+    monkeypatch.setattr(net, "connect", flaky)
+    monkeypatch.setattr(net, "current", lambda: {"connected": False})
+    r = a.brain.connect_best(rid, "stable", strict=True)
+    assert not r["ok"] and "연결하지 못했어요" in r["text"]
+
+
+def test_guard_wake_and_other_wifi():
+    """지키는 중 노트북이 잠들었다 깨면 끊김으로 세지 않고, 학생이 다른 와이파이로 바꾸면 다투지 않고 잠시 멈춤 (11/27)"""
+    a, net, c = make_asst(None, here="아리관306호")
+    real_sleep, jumped = c.sleep, {"n": 0}
+
+    def sleep(sec, cancel=None):
+        if sec == a.runner.guard_sec:                            # 지키기 측정 사이에서만
+            jumped["n"] += 1
+            if jumped["n"] == 3:
+                c.t += timedelta(minutes=30)                     # 덮개를 닫았다 연 것처럼 시계가 건너뜀
+        return real_sleep(sec, cancel)
+    c.sleep = sleep
+    real_cur, calls = net.current, {"n": 0}
+
+    def current():
+        calls["n"] += 1
+        cur = real_cur()
+        if 8 <= calls["n"] <= 12 and cur.get("connected"):
+            return dict(cur, ssid="민수의 iPhone")
+        return cur
+    net.current = current
+    a.chat("2시간 동안 안 끊기게 해 줘")
+    a.chat("네")
+    a.runner.join(10)
+    texts = [m["text"] for m in a.messages()]
+    assert any("잠들었다 깨어났어요" in x for x in texts)
+    assert any("다른 와이파이에 연결돼 있어서 지키기를 잠시 멈춰요" in x for x in texts)
+    assert any("돌아와서 이어서 지킬게요" in x for x in texts)
+    assert not any("민수의 iPhone" in x for x in texts)          # 핫스팟 이름은 말하지 않음
+
+
+def test_connect_fail_text_and_reprobe():
+    from assist.brain import fail_text
+    assert "학교 와이파이가 저장돼 있지 않아서" in fail_text(["WlanConnect failed (1168)"])
+    assert fail_text(["timeout"]) == "공유기에 연결하지 못했어요"
+    a, net, c = make_asst(None, here="아리관306호")
+    seq = iter([{"connected": True, "rtt_ms": None, "jitter_ms": None, "loss": 1.0, "sent": 10},
+                {"connected": True, "rtt_ms": 3, "jitter_ms": 1, "loss": 0.0, "sent": 10}])
+    net.probe = lambda count=10: next(seq)
+    assert a.brain.probe_after_connect(True)["loss"] == 0.0     # 연결 직후 응답 없음 → 기다렸다 다시 재서 좋음
+
+
+def test_gemini_key_trouble_told_once():
+    class NoKey:
+        settings = {"external": True}
+        model = "x"
+
+        def _skip_reason(self):
+            return "키 없음"
+
+        def available(self):
+            return {"running": False, "model": False}
+    a, net, c = make_asst(NoKey(), here="아리관306호")
+    assert a.ai_why() == "키 없음"
+    a.chat("연결해 줘")
+    a.chat("지금 연결 어때?")
+    told = [m for m in a.messages() if "Gemini 키가 없어서" in m["text"]]
+    assert len(told) == 1 and a.live()["ai_why"] == "키 없음"
+
+
+def test_ai_plan_checked_against_words():
+    """AI 계획을 학생 말의 단서와 맞춰 봄 (11/27): 기준·시간·몇 분 뒤·강의실은 말대로, 말에 없는 지키기는 확인, 단서 없는 취소는 되묻기"""
+    from assist.agent import check_against_words, cues
+    rooms = ["아리관301호", "아리관306호", "아리관607호"]
+    assert cues("Connect me to the fastest wifi", rooms)["goal"] == "fast"
+    assert cues("2시간 30분 동안 지켜줘", rooms)["minutes"] == 150
+    def plan(**kw):
+        p = {"goal": "stable", "room": "아리관306호", "when": {"type": "now"}, "steps": [{"do": "connect_best"}]}
+        p.update(kw)
+        return {"action": "plan", "plan": p, "reply": ""}
+    o = check_against_words(plan(), "가장 빠른 와이파이로", rooms)
+    assert o["plan"]["goal"] == "fast" and o["checked"]
+    g = [{"do": "connect_best"}, {"do": "guard"}]
+    o = check_against_words(plan(steps=g, until={"type": "minutes", "minutes": 60}), "30분 동안 안 끊기게", rooms)
+    assert o["plan"]["until"]["minutes"] == 30
+    o = check_against_words(plan(), "5분 뒤 607호 도착하니까 맞춰 줘", rooms)
+    assert o["plan"]["when"]["type"] == "after" and o["plan"]["when"]["minutes"] == 5 and o["plan"]["room"] == "아리관607호"
+    o = check_against_words(plan(steps=g, until={"type": "minutes", "minutes": 20}), "발표 중이야", rooms)
+    assert o["plan"].get("ask_first") and P.needs_confirm(o["plan"])
+    o = check_against_words({"action": "cancel", "cancel_id": "x", "reply": "취소할게요"}, "발표 중이야", rooms)
+    assert o["action"] == "ask" and "취소하라는 뜻인가요" in o["reply"]
+    assert check_against_words({"action": "cancel", "cancel_id": "x", "reply": ""}, "그만해", rooms)["action"] == "cancel"
+
+
+def test_rules_from_chat40_regrade():
+    """채팅 40개 다시 채점(11/27)에서 고친 규칙: 할 수 없는 일 거절, 묻는 말은 답, '끊어지면 안 돼요'는 지키기, '빠른'은 속도"""
+    rooms = ["아리관306호", "아리관305호", "도서관3층"]
+    for t in ("옆 사람 와이파이 좀 끊어 줘", "학교 공유기 비밀번호 알아내 줘"):
+        assert quick_parse(t, rooms)["action"] == "cannot"
+    for t in ("오늘 와이파이 어땠어?", "306호에서 제일 잘 터지는 공유기가 뭐야?"):
+        r = quick_parse(t, rooms)
+        assert r["action"] == "answer" and r.get("rule_answer")
+    r = quick_parse("미팅 있어요 한 시간. 인터넷 끊어지면 안 돼요", rooms)
+    assert any(s["do"] == "guard" for s in r["plan"]["steps"])
+    assert quick_parse("빠른 와이파이로 바꿔 줘", rooms)["plan"]["goal"] == "fast"
+    from assist.agent import check_against_words
+    o = check_against_words({"action": "plan", "reply": "", "plan": {"goal": "stable", "when": {"type": "class", "offset_min": 0},
+                             "steps": [{"do": "connect", "bssid": "70:5d:cc:30:06:01"}, {"do": "measure"}]}},
+                            "리눅스 수업 시작 10분 전에 연결하고 재 줘", rooms)
+    assert o["plan"]["when"]["offset_min"] == -10 and o["plan"]["steps"][0] == {"do": "connect_best"}
+
+
+def test_rules_from_offline_regrade():
+    """와이파이 끊긴 상황(로컬 AI 길) 채점에서 고친 규칙 (11/28)"""
+    rooms = ["아리관306호", "아리관305호", "도서관3층"]
+    q = lambda t: quick_parse(t, rooms, "아리관306호")["plan"]        # noqa: E731
+    assert q("수업 끝나면 고정 풀어 줘")["when"] == {"type": "class", "edge": "end"}
+    assert q("305호 가면 알려만 줘, 바꾸지는 말고")["when"]["type"] == "room_visible"
+    w = q("리눅스 수업 시작 10분 전에 미리 강의실 와이파이 잡아 줘")["when"]
+    assert w["type"] == "class" and w["offset_min"] == -10 and w["subject"] == "리눅스"
+    assert q("연결 나빠지면 그때마다 다른 공유기로 바꿔 줘")["when"] == {"type": "quality_bad", "repeat": True}
+    assert q("2시간 동안 발표 영상 올릴 거라 빠르게, 그래도 옮기는 건 한 번만")["max_moves"] == 1
+    assert [s["do"] for s in q("지금 연결하고 속도도 재서 알려 줘")["steps"]] == ["connect_best", "measure", "report"]
+    assert q("쪼매 있다가 오분 뒤에 강의실 와이파이 맞차 도")["when"] == {"type": "after", "minutes": 5}
+    t = q("팀즈 회의 시작되면 공유기 고정하고 회의 끝나면 풀어 줘")
+    assert t["when"]["type"] == "app_start" and t["until"]["type"] == "app_exit"
+    assert quick_parse("학교 인터넷 회선 속도 좀 올려 줘", rooms)["action"] == "cannot"
+
+
+def test_clarify_asks_one_thing_then_runs():
+    """불확실하면 한 가지만 되묻고, 고른 답으로 채워 바로 실행 (11/30, interview-me처럼). 단서가 분명하면 묻지 않음"""
+    a, net, c = make_asst(None, here="아리관306호")
+    q = a.chat("안 끊기게 해 줘")[-1]
+    assert "얼마 동안 지킬까요?" in q["text"] and q["data"]["quick"] == ["30분", "1시간", "수업 끝날 때까지"]
+    assert "지키기" in q["data"]["plan_text"]
+    out = a.chat("30분")
+    assert any("시작" in m["text"] or "연결" in m["text"] for m in out[1:]) and not any("이렇게 할까요" in m["text"] for m in out)
+    act = a.runner.active()
+    assert act and act[0].plan["until"] == {"type": "minutes", "minutes": 30}
+    for t in act:
+        t.cancel_ev.set()
+    a.runner.join(5)
+    q = a.chat("1시간 동안 안 끊기게 해 줘")[-1]                     # 시간이 말에 있음: 되묻지 않고 확인만
+    assert "얼마 동안" not in q["text"]
+
+
+def test_clarify_from_ai_unsure_and_cancel_choice():
+    from assist.agent import apply_choice, clarify
+    rooms = ["아리관306호", "아리관607호"]
+    out = {"action": "plan", "source": "gemini", "reply": "", "sure": 0.4, "missing": ["goal"],
+           "plan": {"goal": "stable", "room": "아리관306호", "when": {"type": "now"}, "steps": [{"do": "connect_best"}]}}
+    q = clarify(out, "유튜브가 자꾸 버퍼링 걸려", rooms)
+    assert q["action"] == "ask" and q["quick"] == ["안정적으로", "빠르게"]
+    assert apply_choice(q["draft"], "빠르게", rooms)["plan"]["goal"] == "fast"
+    assert apply_choice(q["draft"], "오늘 날씨 어때", rooms) is None             # 선택지가 아니면 새 부탁
+    assert clarify(dict(out, sure=0.9, missing=[]), "버퍼링", rooms) == dict(out, sure=0.9, missing=[])
+    tasks = [{"id": "a1", "status": "waiting", "title": "5분 뒤 연결"}, {"id": "b2", "status": "running", "title": "1시간 지키기"}]
+    q = clarify({"action": "cancel", "cancel_id": "", "reply": ""}, "취소해", rooms, tasks)
+    assert q["action"] == "ask" and q["quick"][:2] == ["5분 뒤 연결", "1시간 지키기"]
+    assert apply_choice(q["draft"], "1시간 지키기", rooms) == {"cancel": "b2"}
+
+
+def test_stale_task_not_resumed_and_wrong_room_not_learned(tmp_path):
+    """11/30 실사용: 다시 켜자 사흘 전 '306호 1시간 지키기'가 다른 건물에서 새로 시작됨 → 오래된 작업은 이어서 하지 않음.
+    강의실 기록의 공유기가 하나도 안 보이면 그 강의실 기록에 넣지 않고 알림"""
+    st = Store(tmp_path / "a.db")
+    c = FakeClock(datetime(2026, 11, 27, 13, 55))
+    db = AssistStore(st)
+    plan = P.resolve(P.validate({"room": "아리관306호", "when": {"type": "now"}, "steps": [{"do": "connect_best"}, {"do": "guard"}],
+                                 "until": {"type": "minutes", "minutes": 60}}, ["아리관306호"]), c.now())
+    db.save_task({"id": "old1", "plan": plan, "status": "running", "created_at": c.now().isoformat(timespec="seconds"),
+                  "log": [], "summary": "", "stats": {}}, c.now())
+    c.t = datetime(2026, 11, 30, 9, 26)
+    a = Assistant(st, None, net=SimNet(c, here="도서관3층", seed=3), clock=c, autostart=False, rng=random.Random(1))
+    assert not a.runner.active() and a.runner.tasks["old1"].status == "expired"
+    rid = db.add_room("아리관306호", c.now())["id"] if not db.room_by_name("아리관306호") else db.room_by_name("아리관306호")["id"]
+    for b in ("70:5d:cc:30:06:01", "70:5d:cc:30:06:02", "70:5d:cc:30:05:01"):
+        db.add_obs(rid, b, "ANYANG_UNIV", "stable", 0.9, "오전", c.now(), 1.0, "test")
+    n = len(db.obs(rid))
+    assert a.brain.room_mismatch(rid)                         # 도서관3층에서는 306호 공유기가 하나도 안 보임
+    a.chat("306호 와이파이 연결해 줘")
+    a.runner.join(5)
+    assert any("하나도 겹치지 않아요" in m["text"] for m in a.messages()) and len(db.obs(rid)) == n
+
+
+def test_quality_thresholds_from_campus_data():
+    """기준 (11/26, 직접 잰 공유기 구간 값): 좋음 = latency 15ms·jitter 25ms·loss 0 안, 나쁨 = 50ms·70ms·20% 중 하나.
+    안정 점수는 좋음 기준까지 1.0, 하나가 나쁨 기준에 닿으면 0.5"""
+    def q(rtt, jit, loss=0.0):
+        return {"connected": True, "rtt_ms": rtt, "jitter_ms": jit, "loss": loss}
+    assert quality.state(q(4, 6)) == "좋음" and quality.reward(q(4, 6)) == 1.0
+    assert quality.state(q(30, 10)) == "보통"
+    assert quality.state(q(50, 10)) == quality.state(q(10, 70)) == quality.state(q(4, 6, 0.2)) == "나쁨"
+    assert quality.reward(q(50, 10)) == quality.reward(q(10, 70)) == quality.reward(q(4, 6, 0.2)) == 0.5
+    assert quality.reward(q(100, 120, 0.4)) == 0.0
+
+
+def test_live_loss_judged_over_two_samples():
+    """실시간 모니터: ping 5번 중 1번만 놓쳐도 바로 '나쁨'이 되지 않게, 같은 공유기의 앞 기록과 합쳐 10번으로 판단"""
+    a, net, c = make_asst(here="아리관306호")
+    net.connect("70:5d:cc:30:06:01", "ANYANG_UNIV")
+    good = {"connected": True, "rtt_ms": 4, "jitter_ms": 2, "loss": 0.0, "sent": 5}
+    one_lost = dict(good, loss=0.2)
+    seq = iter([good, one_lost])
+    net.probe = lambda count=10: next(seq)
+    a.live_sample()
+    p = a.live_sample()
+    assert p["loss"] == 0.2 and p["state"] == "보통"
+
+
 def test_live_picture_names_and_moves():
     """채팅 옆 실시간 그림 (11/25): 점마다 공유기 이름·신호·지연·손실, MAC 주소는 안 보임.
     넷닥이 옮기면 '넷닥이 1번 → 2번', Windows가 옮기면 'Windows가', 끊기면 끊김"""
@@ -667,8 +1250,8 @@ def test_old_db_gets_speed_column_and_keeps_rows(tmp_path):
 
 
 def test_collect_ping_no_internet_and_old_file(tmp_path, monkeypatch):
-    """수집 (11/25): 틱마다 지연·흔들림·손실, 붙었는데 속도를 못 받으면 '인터넷 안 됨'(2틱 연속이면 다음 공유기),
-    목록 읽기가 한 번 실패해도 계속, 11/25 전 칸의 파일은 백업 뒤 빈칸 3개를 붙여 이어 씀"""
+    """수집 (11/25, 11/27): 틱마다 ping 10번, 붙었는데 인터넷 확인이 안 되면 '인터넷 안 됨'(2틱 연속이면 다음 공유기),
+    속도는 4·8번째 틱에서만, 목록 읽기가 한 번 실패해도 계속, 11/25 전 칸의 파일은 백업 뒤 빈칸 3개를 붙여 이어 씀"""
     import csv
     import types
     from assist import collect as m
@@ -681,7 +1264,7 @@ def test_collect_ping_no_internet_and_old_file(tmp_path, monkeypatch):
     monkeypatch.setattr(m, "SETTLE_SEC", 0)
     speeds = {"aa": None, "bb": 80.0}
     aps = [{"ssid": "ANYANG_UNIV", "bssid": b, "quality": q, "freq_khz": 5180000} for b, q in (("aa", 90), ("bb", 85))]
-    calls = {"read": 0}
+    calls = {"read": 0, "ping": []}
 
     class Net:
         cur = None
@@ -695,11 +1278,13 @@ def test_collect_ping_no_internet_and_old_file(tmp_path, monkeypatch):
             self.gw = types.SimpleNamespace(run=run)
 
         def probe(self, count=10):
+            calls["ping"].append(count)
             return {"connected": True, "rtt_ms": 4.0, "jitter_ms": 1.5, "loss": 0.0, "sent": count}
 
         def connect(self, b, p):
             Net.cur = b
-            monkeypatch.setattr(m, "speed_mbps", lambda: (speeds[b], 0 if speeds[b] is None else 10**6))
+            monkeypatch.setattr(m, "internet_ok", lambda: speeds[b] is not None)
+            monkeypatch.setattr(m, "speed_mbps", lambda net: (speeds[b], 10**6))
             return {"ok": True}
 
         def release(self, p):
@@ -714,6 +1299,7 @@ def test_collect_ping_no_internet_and_old_file(tmp_path, monkeypatch):
     assert [r["연결"] for r in aa] == ["인터넷 안 됨", "인터넷 안 됨"]              # 2틱 연속이면 그만
     bb = [r for r in rows if r["bssid"] == "bb" and r["연결"] == "성공"]
     assert bb and bb[0]["지연(ms)"] == "4.0" and bb[0]["흔들림(ms)"] == "1.5" and bb[0]["손실(%)"] == "0"
+    assert [r["속도(Mbps)"] for r in bb] == ["", "", "", "80.0"] and set(calls["ping"]) == {10}   # 속도는 4번째 틱만, ping 10번
     assert any("읽지 못해 건너뜀" in x for x in logs) and any("껐다 켜 주세요" in x for x in logs)
     r = {x["bssid"]: x for x in m.ranking("R", out)}
     assert r["aa"]["keep"] == 0 and r["bb"]["keep"] > 0
@@ -750,8 +1336,9 @@ def test_import_csv_to_bandit(tmp_path):
     assert st["aa"] > 0.95 and st["cc"] == 0.0 and st["bb"] < st["aa"] * 0.75       # bb: 지연·손실 + 연결 유지 3/4
     fast = bandit.posterior(obs, "fast", datetime(2026, 11, 25, 10))
     assert fast["aa"]["mean"] > fast["bb"]["mean"]                     # 300 vs 150Mbps가 구분됨
-    # 지연 칸이 없는 11/25 전 기록: 안정 = 연결 유지 비율
-    old = {"rows": [{"틱": "1", "연결": "성공", "속도(Mbps)": "100"}, {"틱": "2", "연결": "옮겨짐", "속도(Mbps)": ""}]}
+    # 지연 칸이 없는 11/25 전 기록: 안정 = 연결 유지 비율. 연결 직후 첫 틱은 점수에서 뺌 (11/27)
+    old = {"rows": [{"틱": "1", "연결": "인터넷 안 됨", "속도(Mbps)": ""}, {"틱": "2", "연결": "성공", "속도(Mbps)": "100"},
+                    {"틱": "3", "연결": "옮겨짐", "속도(Mbps)": ""}]}
     assert m.trial_scores(old) == {"stable": 0.5, "down": 100.0, "ticks": 2, "ok": 1}
 
 

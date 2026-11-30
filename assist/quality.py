@@ -8,13 +8,17 @@ from __future__ import annotations
 import math
 import statistics
 
-# 나쁨 기준 (하나라도 넘으면 나쁨). 화상 회의 권장치(지연 150ms, 흔들림 30~50ms, 손실 1~3%)보다 공유기 구간은 훨씬 짧아야 정상
+# 기준 (11/26 다시 정함): 화상 회의 권장치(ITU-T G.114 latency 150ms 등)는 인터넷 끝까지의 값이라 공유기 구간에 맞지 않아,
+# 직접 잰 공유기 구간 값으로 정함 (campus_data/wifi_log.csv, 아리관301호 11/26, 공유기 8개, 성공 틱 435개).
+#   latency(RTT): 중간값 4ms, 상위 75% 15ms, 90% 48ms / jitter: 중간값 6.5ms, 75% 25.5ms, 90% 72.5ms
+#   좋음 = 잰 값의 좋은 쪽 75% 안 (모두 만족), 나쁨 = 나쁜 쪽 10% (하나라도 넘으면)
+# packet loss: 0이 아닌 틱이 8개뿐(1.8%)이라 데이터로 정할 수 없어 예전 값 유지. 넷닥 측정은 ping 10번이라 20% = 2번 놓침,
+#   지키기는 나쁨이 2번 연속일 때만 옮김 (runner). 데이터가 쌓이면 다시 볼 것
 BAD_LOSS = 0.2
-BAD_RTT_MS = 150
-BAD_JITTER_MS = 60
-# 좋음 기준 (모두 만족)
+BAD_RTT_MS = 50
+BAD_JITTER_MS = 70
 GOOD_LOSS = 0.0
-GOOD_RTT_MS = 40
+GOOD_RTT_MS = 15
 GOOD_JITTER_MS = 25
 
 GOALS = ("stable", "fast", "low_latency")
@@ -64,9 +68,12 @@ def reward(q: dict, goal: str = "stable", down_mbps: float | None = None) -> flo
         if down_mbps is None:
             return max(0.0, 0.5 - q.get("loss", 0))       # 못 쟀으면 중간쯤 (손실이 있으면 낮게)
         return round(1 - math.exp(-max(0.0, down_mbps) / 40.0), 3)
+    # 안정 점수 (11/26): '좋음' 기준까지는 깎지 않고, 하나가 '나쁨' 기준에 닿으면 그것만으로 0.5 깎임 (기준 사이는 직선)
     rtt = q.get("rtt_ms") or 0
     jit = q.get("jitter_ms") or 0
-    r = 1.0 - q.get("loss", 0) * 3 - max(0.0, rtt - 20) / 200 - max(0.0, jit - 10) / 100
+    r = (1.0 - q.get("loss", 0) / BAD_LOSS * 0.5
+         - max(0.0, rtt - GOOD_RTT_MS) / (BAD_RTT_MS - GOOD_RTT_MS) * 0.5
+         - max(0.0, jit - GOOD_JITTER_MS) / (BAD_JITTER_MS - GOOD_JITTER_MS) * 0.5)
     return round(min(1.0, max(0.0, r)), 3)
 
 

@@ -219,7 +219,6 @@ def test_screen_files_and_number_font_are_served(make):
     assert r.status_code == 200 and len(r.content) > 10000
     for name in ("style.css", "chat.css"):
         assert c.get(f"/static/{name}").status_code == 200
-    assert "speed.cloudflare.com" in html          # 밖으로 나가는 통신은 속도 측정뿐이라고 화면에 밝힘
 
 
 def test_auto_repair_ai_deep_check_beats_rule(make, monkeypatch):

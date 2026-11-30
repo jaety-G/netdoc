@@ -7,6 +7,8 @@
   speed(mb)     다운로드 속도 (Mbps)
   connect(b, p) 그 공유기에 연결하고 고정 (P24 apply: 저장된 프로필 + 공유기 주소)
   release(p)    고정 풀기 (P24 release: Windows가 다시 고르게)
+  radio()       와이파이 켜짐 여부 'On' / 'Off'(빠른 설정·비행기 모드) / 'Disabled'(기기 스위치) / None(모름)
+  radio_on()    와이파이 켜기 (P14 apply, 학생이 승인한 계획에서만)
   activity(ns)  실행 중인 프로그램, 와이파이로 받은 바이트
 
 개인정보: 저장된 와이파이가 아닌 공유기(주변 개인 핫스팟 등)는 scan() 결과에서 뺀다 → 기록에도 남지 않는다.
@@ -98,16 +100,19 @@ class LiveNet:
             return quality.summarize_ping(d)
 
     def speed(self, mb: int = 10) -> float | None:
+        return self.speed_detail(mb).get("down_mbps")
+
+    def speed_detail(self, mb: int = 10) -> dict:
+        """checks/speed.py 결과 그대로 (down_mbps, bytes, errors…). 수집(assist/collect.py)도 이 측정을 써서 기준을 맞춤"""
         from checks.speed import measure
         c = self.ctx()
         with self.lock:
             try:
-                r = measure(self.gw, max_mb=mb, seconds=6, streams=4,
-                            gateway_ip=((c.get("ip") or {}).get("gateways") or [None])[0],
-                            index=(c.get("adapter") or {}).get("index"))
-            except Exception:
-                return None
-        return r.get("down_mbps")
+                return measure(self.gw, max_mb=mb, seconds=6, streams=4,
+                               gateway_ip=((c.get("ip") or {}).get("gateways") or [None])[0],
+                               index=(c.get("adapter") or {}).get("index"))
+            except Exception as e:
+                return {"down_mbps": None, "bytes": 0, "errors": [f"{type(e).__name__}: {e}"]}
 
     def _p24(self, **args) -> dict:
         with self.lock:
@@ -129,6 +134,26 @@ class LiveNet:
         r = self._p24(Action="release", WifiProfile=profile)
         return {"ok": bool(r.get("ok")), "bssid": str(((r.get("data") or {}).get("bssid")) or "").lower() or None,
                 "error": r.get("error") or ""}
+
+    def radio(self) -> str | None:
+        try:
+            return (self.gw.run("radio").data or {}).get("state") or None
+        except Exception:
+            return None
+
+    def internet_ok(self) -> bool:
+        """인터넷이 실제로 되나: Cloudflare에서 1KB (assist/collect.py와 같은 확인). 학교 로그인이 풀리면 HTTPS가 막혀 안 됨"""
+        from .collect import internet_ok
+        return internet_ok()
+
+    def radio_on(self) -> dict:
+        with self.lock:
+            try:
+                r = self.gw.run("rx_P14", requester="user", approved=True, chosen_by="assistant", Action="apply")
+            except Exception as e:
+                return {"ok": False, "error": str(e)}
+            d = r.data or {}
+            return {"ok": bool(d.get("ok")), "error": d.get("error") or ""}
 
     def activity(self, names: list[str]) -> dict:
         from gateway.readonly import PROCS
@@ -178,6 +203,7 @@ class SimNet:
         self.rx_bytes = 0
         self._last_t = self.clock.now()
         self.forced: dict[str, float] = {}      # 시연: 이 공유기를 일부러 나쁘게 (손실 비율)
+        self.radio_state = "On"                 # 'Off'면 와이파이 꺼짐 (아무 공유기도 안 보이고 연결 끊김)
         self.calls: list[tuple] = []
         self._windows_pick()
 
@@ -212,6 +238,8 @@ class SimNet:
         return int(self.aps[b]["q"].get(self.here or "", 0))
 
     def _visible(self) -> list[str]:
+        if self.radio_state != "On":
+            return []
         return [b for b in self.aps if self._quality(b) > 0]
 
     def _windows_pick(self) -> None:
@@ -292,7 +320,7 @@ class SimNet:
         with self.lock:
             self.calls.append(("connect", bssid))
             b = bssid.lower()
-            if b not in self.aps or self._quality(b) < 15 or self.aps[b]["ssid"] != profile:
+            if self.radio_state != "On" or b not in self.aps or self._quality(b) < 15 or self.aps[b]["ssid"] != profile:
                 self._windows_pick()
                 return {"ok": False, "bssid": self.cur, "error": "그 공유기가 지금 안 보여요"}
             self.cur, self.pinned = b, True
@@ -305,6 +333,28 @@ class SimNet:
             self._windows_pick()
             return {"ok": True, "bssid": self.cur, "error": ""}
 
+    def radio(self) -> str | None:
+        return self.radio_state
+
+    def internet_ok(self) -> bool:
+        return bool(self.cur) and not getattr(self, "portal", False)    # portal: 학교 로그인 만료 흉내 (시험)
+
+    def set_radio(self, state: str) -> None:
+        """개발 도구·시험: 'On' / 'Off' / 'Disabled'"""
+        with self.lock:
+            self.radio_state = state
+            self._windows_pick()
+
+    def radio_on(self) -> dict:
+        with self.lock:
+            self.calls.append(("radio_on",))
+            if self.radio_state == "Disabled":
+                return {"ok": False, "error": "Wi-Fi is switched off in hardware (Fn key or switch)"}
+            self.radio_state = "On"
+            self.pinned = False
+            self._windows_pick()          # 켜지면 Windows가 저장된 와이파이에 다시 붙음
+            return {"ok": True, "error": ""}
+
     def activity(self, names: list[str]) -> dict:
         with self.lock:
             self._tick()
@@ -312,7 +362,7 @@ class SimNet:
 
     def state(self) -> dict:
         """개발 도구 표시용"""
-        return {"here": self.here, "cur": self.cur, "pinned": self.pinned, "apps": sorted(self.apps),
+        return {"here": self.here, "cur": self.cur, "pinned": self.pinned, "apps": sorted(self.apps), "radio": self.radio_state,
                 "download_mbps": self.download_mbps, "places": list(SIM_ROOMS),
                 "now": self.clock.now().isoformat(timespec="seconds"), "forced": self.forced}
 

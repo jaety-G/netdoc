@@ -43,6 +43,9 @@ CREATE TABLE IF NOT EXISTS timetable (
 CREATE TABLE IF NOT EXISTS ap_names (
     bssid TEXT PRIMARY KEY, n INTEGER UNIQUE, created_at TEXT
 );
+CREATE TABLE IF NOT EXISTS ap_room_names (
+    room_id INTEGER, bssid TEXT, n INTEGER, created_at TEXT, PRIMARY KEY (room_id, bssid)
+);
 CREATE INDEX IF NOT EXISTS idx_obs_room ON bandit_obs(room_id, goal);
 CREATE INDEX IF NOT EXISTS idx_samples_t ON samples(created_at);
 CREATE INDEX IF NOT EXISTS idx_events_t ON net_events(created_at);
@@ -155,6 +158,26 @@ class AssistStore:
             n = int(self._db.execute("SELECT COALESCE(MAX(n), 0) + 1 FROM ap_names").fetchone()[0])
             self._db.execute("INSERT INTO ap_names (bssid, n, created_at) VALUES (?, ?, ?)",
                              (b, n, _iso(datetime.now())))
+            return n
+
+    def ap_room_number(self, room_id: int, bssid: str) -> int:
+        """강의실 안 공유기 번호 ('아리관306호 1번 공유기', 11/30). 강의실마다 1번부터.
+        처음 물을 때 그 강의실에서 배운 순서로 번호를 매겨 두고, 그 뒤 처음 보는 공유기는 다음 번호. 한 번 정하면 그대로"""
+        b = str(bssid).lower()
+        with self._lock, self._db:
+            if not self._db.execute("SELECT 1 FROM ap_room_names WHERE room_id = ? LIMIT 1", (room_id,)).fetchone():
+                learned = self._db.execute("SELECT bssid FROM bandit_obs WHERE room_id = ? GROUP BY bssid ORDER BY MIN(id)",
+                                           (room_id,)).fetchall()
+                for i, (x,) in enumerate(learned, 1):
+                    self._db.execute("INSERT OR IGNORE INTO ap_room_names (room_id, bssid, n, created_at) VALUES (?, ?, ?, '')",
+                                     (room_id, x, i))
+            row = self._db.execute("SELECT n FROM ap_room_names WHERE room_id = ? AND bssid = ?", (room_id, b)).fetchone()
+            if row:
+                return int(row[0])
+            n = int(self._db.execute("SELECT COALESCE(MAX(n), 0) + 1 FROM ap_room_names WHERE room_id = ?",
+                                     (room_id,)).fetchone()[0])
+            self._db.execute("INSERT INTO ap_room_names (room_id, bssid, n, created_at) VALUES (?, ?, ?, ?)",
+                             (room_id, b, n, _iso(datetime.now())))
             return n
 
     def has_source(self, source: str) -> bool:

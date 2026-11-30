@@ -1,0 +1,12 @@
+{
+  "name": "netdoc-dev",
+  "private": true,
+  "description": "개발용 화면 시험 도구만 (exe에 들어가지 않음). node tests/smoke.mjs",
+  "type": "module",
+  "scripts": {
+    "smoke": "node tests/smoke.mjs"
+  },
+  "devDependencies": {
+    "puppeteer-core": "24.10.0"
+  }
+}

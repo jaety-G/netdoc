@@ -17,8 +17,10 @@ datas = [
     ("web/style.css", "web"),
     ("web/chat.js", "web"),
     ("web/chat.css", "web"),
+    ("web/theme-*.css", "web"),
     ("web/fonts/*", "web/fonts"),
     ("ai/schema.json", "ai"),
+    ("assist/campus_model.json", "assist"),
     ("ai/Modelfile", "ai"),
 ]
 
@@ -29,7 +31,7 @@ hiddenimports = (
     + collect_submodules("prescriptions")
     + collect_submodules("assist")
     + collect_submodules("modes")
-    + ["ai.netdoc", "ai.gemini", "ai.usage", "gateway.readonly", "gateway.write", "storage.db"]
+    + ["ai.netdoc", "ai.gemini", "ai.usage", "ai.tape", "gateway.readonly", "gateway.write", "storage.db"]
 )
 
 a = Analysis(

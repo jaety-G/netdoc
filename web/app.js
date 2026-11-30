@@ -173,7 +173,6 @@ function follow(jobId) {
     verdict("취소했어요", "설정은 바꾸지 않았어요.", "warn");
     $("#report").hidden = false;
     ["#b-changed", "#b-reverted", "#b-limits", "#b-advice", "#b-doc"].forEach((s) => { $(s).hidden = true; });
-    loadRuns();
   });
 
   // ---- 안양대 사이트 비교
@@ -322,7 +321,6 @@ function follow(jobId) {
     if (d.kind === "auto") renderAuto(d.report);
     else renderCheck(d);
     if (d.cancelled) verdict("취소했어요", $("#b-changed").hidden ? "설정은 바꾸지 않았어요." : "취소하기 전에 바꾼 설정은 확인을 마쳤어요. 아래에서 볼 수 있어요.", "warn");
-    loadRuns();
     refreshStatus();
     loadAiUsage();
   });
@@ -568,25 +566,12 @@ function renderRows() {
   }).join("");
 }
 
-// ---------------------------------------------------------------- 지난 기록, 상태
-async function loadRuns() {
-  try {
-    const runs = await api("/api/runs?limit=10");
-    $("#runs").innerHTML = runs.length
-      ? runs.map((r) => `<li><span>${esc(r.title || "검사")}${r.mode === "sim" ? " (시뮬레이션)" : ""}</span>`
-        + `<span>${esc((r.started_at || "").replace("T", " ").slice(5, 16))}</span></li>`).join("")
-      : "<li><span>아직 기록이 없어요</span></li>";
-  } catch { /* 기록은 없어도 됨 */ }
-}
-
+// ---------------------------------------------------------------- 상태
 async function refreshStatus() {
   try {
     status = await api("/api/status");
     const a = status.ai || {};
     $("#ai-detail").textContent = a.detail || "";
-    $("#privacy").textContent = a.source === "gemini"
-      ? "기록은 이 PC에만 남아요. AI 판단에는 검사 요약(공유기 주소, IP, DNS 포함)을 Gemini로 보내요."
-      : "기록은 이 PC에만 남아요. 속도 측정에만 speed.cloudflare.com을 써요.";
   } catch { /* 서버가 잠깐 바쁠 수 있음 */ }
 }
 
@@ -635,7 +620,6 @@ async function init() {
     return;
   }
   refreshStatus();
-  loadRuns();
   setInterval(() => { if (!es || es.readyState === 2) refreshStatus(); }, 10000);
   loadExtAi();
   loadAiUsage();

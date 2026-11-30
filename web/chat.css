@@ -9,7 +9,9 @@
 }
 
 /* ---------------------------------------------------------------- 머리줄 */
-.desk-page .bar, .desk-page main { max-width: var(--desk-max); }
+.desk-page main { max-width: var(--desk-max); }
+/* 머리줄 바탕은 화면 끝까지, 안의 내용만 본문 폭에 맞춤 (넓은 화면에서 머리줄이 떠 있는 상자로 보이던 것) */
+.desk-page .bar { max-width: none; padding-inline: max(var(--space-lg), calc((100% - var(--desk-max)) / 2 + var(--space-lg))); }
 .desk-page .bar {
   position: sticky; top: 0; z-index: var(--z-sticky-nav); min-height: var(--bar-h); padding-block: var(--space-xs);
   background: var(--color-paper); border-bottom: var(--rule-bar) solid var(--color-ink);
@@ -20,6 +22,22 @@
 .brand .mark path { fill: none; stroke: var(--color-accent-2); stroke-width: 2.6; stroke-linecap: square; stroke-linejoin: miter; }
 .brand-sub { margin-left: var(--space-2xs); font-family: var(--font-mono); font-size: var(--text-sm); font-weight: 500; color: var(--color-muted); }
 .here { margin-left: auto; padding: var(--space-3xs) var(--space-xs); border: var(--rule-bar) solid var(--color-ink); font-size: var(--text-sm); font-weight: 700; }
+.desk-page .bar .ai { margin-left: auto; }                       /* 강의실 표시가 없어도 오른쪽에 붙게 */
+.desk-page .bar .here:not([hidden]) + .ai { margin-left: var(--space-xs); }
+button.ai { cursor: pointer; font-size: var(--text-sm); }
+button.ai:active { transform: scale(0.96); }
+/* 해·달 버튼: 지금 상태를 보여 줌 (밝으면 해, 어두우면 달). 누르면 반대로 */
+.mode-toggle {
+  flex: none; display: inline-grid; place-items: center; width: 38px; height: 38px; margin-left: var(--space-xs); padding: 0;
+  border-radius: 50%; border: var(--rule-hair) solid var(--color-rule); background: var(--color-paper-3); color: var(--color-ink);
+  transition: background-color var(--dur-short) var(--ease-out), border-color var(--dur-short) var(--ease-out), transform var(--dur-micro) var(--ease-out);
+}
+.mode-toggle:hover { border-color: var(--color-accent); color: var(--color-accent); }
+.mode-toggle:active { transform: scale(0.94); }
+.mode-toggle:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.mode-toggle .ic { width: 18px; height: 18px; stroke-width: 1.6; }
+.mode-toggle .moon, :root[data-mode="dark"] .mode-toggle .sun { display: none; }
+:root[data-mode="dark"] .mode-toggle .moon { display: block; }
 .ai[data-state="local"] { background: var(--color-accent-2); border-color: var(--color-ink); color: var(--color-ink); }
 .ai[data-state="off"] { background: var(--color-paper-3); color: var(--color-ink); }
 
@@ -30,6 +48,10 @@
 .talk { min-width: 0; display: flex; flex-direction: column; min-height: calc(100dvh - var(--bar-h) - var(--space-lg)); }
 
 /* ---------------------------------------------------------------- 강의실: 붙어 있는 네모 칸, 지금 강의실은 잉크로 채움 */
+.rooms-bar { position: sticky; top: var(--bar-h); z-index: var(--z-sticky); padding-block: var(--space-xs); }   /* 대화가 길어져도 강의실은 위에 */
+.rooms-bar::before { content: ""; position: absolute; inset: 0 calc(-1 * var(--space-md)) calc(-1 * var(--space-md)); z-index: -1; pointer-events: none;
+  -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
+  -webkit-mask-image: linear-gradient(black 60%, transparent); mask-image: linear-gradient(black 60%, transparent); }
 .rooms { display: flex; flex-wrap: wrap; }
 .room, .room-add {
   min-height: 44px; padding: 0 var(--space-md); margin: 0 calc(-1 * var(--rule-bar)) calc(-1 * var(--rule-bar)) 0;
@@ -63,7 +85,7 @@
 .intro[hidden] { display: none; }
 
 .thread { margin-top: var(--space-lg); display: grid; gap: var(--space-md); align-content: start; flex: 1 0 auto; }
-.msg { max-width: 34rem; }
+.msg { max-width: 34rem; scroll-margin-bottom: 120px; }     /* 새 메시지의 답 버튼이 아래 고정된 입력창에 가리지 않게 (11/26 화면 시험) */
 .msg p { white-space: pre-line; }
 .msg.user { justify-self: end; padding: var(--space-xs) var(--space-md); background: var(--color-ink); color: var(--color-paper); border: var(--rule-bar) solid var(--color-ink); }
 .msg.assistant { justify-self: start; padding: var(--space-2xs) 0 var(--space-2xs) var(--space-md); border-left: var(--rule-bar) solid var(--color-accent); }
@@ -71,7 +93,6 @@
 .msg.note[data-kind="warn"] { border-left-color: var(--color-error); color: var(--color-ink); }
 .msg.note[data-kind="done"] { border-left-color: var(--color-ink); color: var(--color-ink); font-weight: 700; }
 .msg .meta { margin-top: var(--space-2xs); font-family: var(--font-mono); font-size: var(--text-xs); color: var(--color-muted); }
-.msg .meta[data-src="local"]::before { content: "인터넷 없이 "; }
 .msg .plan {
   margin-top: var(--space-xs); padding: var(--space-xs) var(--space-sm); border: var(--rule-bar) solid var(--color-ink);
   background: var(--color-paper-3); font-size: var(--text-sm); color: var(--color-ink);
@@ -124,8 +145,7 @@
 .v-state {
   grid-column: 2; grid-row: 2 / span 2; align-self: center; padding: var(--space-xs) var(--space-md);
   border: var(--rule-bar) solid var(--color-ink-rule); font-size: var(--text-2xl); font-weight: 700; line-height: 1; color: var(--color-muted-on-ink);
-  transition: background-color var(--dur-micro) steps(1), color var(--dur-micro) steps(1);
-}
+}   /* 전광판처럼 바로 바뀜 (전환을 걸면 뒤에 있는 창에서 색이 안 바뀐 채 남았음, 11/26 화면 시험) */
 .vitals[data-state="좋음"] .v-state { background: var(--color-accent-on-ink); border-color: var(--color-accent-on-ink); color: var(--color-ink); }
 .vitals[data-state="보통"] .v-state { background: var(--color-accent-2); border-color: var(--color-accent-2); color: var(--color-ink); }
 .vitals[data-state="옮기는 중"] .v-state { background: transparent; border-color: var(--color-accent-on-ink); color: var(--color-accent-on-ink); font-size: var(--text-xl); }
@@ -133,6 +153,16 @@
 
 .trace { position: relative; margin: var(--space-lg) 0 0; height: 220px; border-top: var(--rule-bar) solid var(--color-paper); border-bottom: var(--rule-hair) solid var(--color-ink-rule); }
 .trace svg { display: block; width: calc(100% - 52px); height: 100%; overflow: visible; }
+.trace-legend { display: flex; gap: var(--space-sm); margin: var(--space-md) 0 0; font-size: var(--text-sm); color: var(--color-muted-on-ink); }
+.trace-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.trace-legend span::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: var(--state-good, var(--color-accent-2)); }
+.trace-legend span[data-s="보통"]::before { background: var(--state-mid, var(--color-accent-2)); }
+.trace-legend span[data-s="나쁨"]::before { background: var(--color-error-on-ink); }
+.trace-legend + .trace { margin-top: var(--space-xs); }
+.trace { cursor: grab; touch-action: pan-y; user-select: none; }
+.trace[data-drag] { cursor: grabbing; }
+.trace-now { position: absolute; right: 60px; bottom: 28px; z-index: 2; min-height: 26px; padding: 0 var(--space-sm); border-radius: 999px; font-size: 12px; cursor: pointer; }
+.trace-axis span { position: absolute; right: 0; transform: translateY(-50%); }
 .trace-axis { position: absolute; top: 0; right: 0; bottom: 0; width: 48px; display: flex; flex-direction: column; justify-content: space-between; padding-block: var(--space-3xs); font-family: var(--font-mono); font-size: 11px; color: var(--color-muted-on-ink); text-align: right; }
 .trace .grid { stroke: var(--color-ink-rule); stroke-width: 1; vector-effect: non-scaling-stroke; }
 .trace .line { fill: none; stroke-width: 2; stroke-linejoin: miter; stroke-linecap: square; vector-effect: non-scaling-stroke; }
@@ -146,9 +176,12 @@
 .trace .mark[data-kind="drop"] { stroke: var(--color-error-on-ink); }
 .trace-tags { position: absolute; inset: 0 52px 0 0; pointer-events: none; }
 .trace-tags span { position: absolute; top: 8px; transform: translateX(-50%); padding: 0 var(--space-2xs); font-family: var(--font-mono); font-size: 11px; font-weight: 700; white-space: nowrap; background: var(--color-paper); color: var(--color-ink); }
+.trace-tags span[data-align="end"] { transform: translateX(-100%); }
+.trace-tags span[data-align="start"] { transform: none; }
 .trace-tags span[data-by="넷닥"] { background: var(--color-accent-on-ink); color: var(--color-ink); }
 .trace-tags span[data-kind="drop"] { background: var(--color-error-on-ink); color: var(--color-ink); }
 .trace .now-dot { fill: var(--color-paper); }
+.trace .area, .trace .tick, .trace-time { display: none; }      /* 빛 채움·잔눈금·시간은 테마가 켬 (theme-*.css) */
 .trace-empty { position: absolute; inset: 0 52px 0 0; display: grid; place-items: center; font-size: var(--text-sm); color: var(--color-muted-on-ink); }
 
 .v-nums { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin: 0; border-bottom: var(--rule-hair) solid var(--color-ink-rule); }
@@ -161,7 +194,6 @@
 
 /* 공유기가 바뀐 순간: 전광판의 행 */
 .v-events { margin-top: var(--space-md); display: grid; }
-.v-events:empty::before { content: "공유기가 바뀌면 여기에 남아요."; font-size: var(--text-sm); color: var(--color-muted-on-ink); }
 .v-events li { display: grid; grid-template-columns: 5.2em minmax(0, 1fr); gap: var(--space-sm); padding: var(--space-xs) 0; border-bottom: var(--rule-hair) solid var(--color-ink-rule); font-size: var(--text-sm); }
 .v-events time { font-family: var(--font-mono); color: var(--color-muted-on-ink); }
 .v-events li[data-by="넷닥"] span { color: var(--color-accent-on-ink); font-weight: 700; }
@@ -176,6 +208,9 @@
 
 /* 고치는 중: 판 아래에 따로 선 종이 (판 안에 넣지 않음) */
 .watch[data-mode="fix"] .trace { height: 120px; }
+/* 평소(실시간)에는 판 하나뿐이라 스크롤 없이. 고치는 중 종이가 붙어 길어질 때만 오른쪽 칸 안에서 스크롤 */
+.watch[data-mode="live"] { overflow: visible; }
+@media (max-height: 720px) and (min-width: 60.01rem) { .watch[data-mode="live"] .trace { height: 170px; } }   /* 낮은 노트북 화면에서도 판이 한 화면에 */
 .watch[data-mode="fix"] .v-events, .watch[data-mode="fix"] .v-brain { display: none; }
 .sheet { padding: var(--space-lg); background: var(--color-paper-3); color: var(--color-ink); border: var(--rule-bar) solid var(--color-ink); }
 .sheet .now { font-size: var(--text-lg); }
@@ -216,3 +251,14 @@ button.secondary.text { width: auto; padding: 0 var(--space-sm); }
 @media (prefers-reduced-motion: reduce) {
   .v-events li.fresh, .v-events li.fresh span, .v-events li.fresh time { animation: none; }
 }
+
+/* 시작할 때 장소 고르기 */
+.where { border: 0; border-radius: var(--radius-card); background: var(--color-paper-3); color: var(--color-ink);
+  padding: var(--space-lg); width: min(520px, calc(100vw - 32px)); box-shadow: var(--shadow-control); }
+.where::backdrop { background: rgb(0 0 0 / .45); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
+.where h2 { margin: 0 0 var(--space-2xs); }
+.where p { margin: 0 0 var(--space-md); color: var(--color-ink-2); }
+.where .rooms { margin-bottom: var(--space-md); }
+.where form { margin-bottom: var(--space-sm); }
+.where form input { flex: 1; min-width: 0; }
+.where #where-none { width: 100%; }

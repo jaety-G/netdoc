@@ -15,7 +15,7 @@ VSVersionInfo(
     StringFileInfo([
       StringTable('041204b0', [
         StringStruct('CompanyName', '컴공23'),
-        StringStruct('FileDescription', '넷닥 - 말로 부탁하는 와이파이 비서'),
+        StringStruct('FileDescription', '넷닥 - 네트워크 닥터'),
         StringStruct('FileVersion', '0.10.0'),
         StringStruct('InternalName', 'NetDoc'),
         StringStruct('OriginalFilename', 'NetDoc.exe'),

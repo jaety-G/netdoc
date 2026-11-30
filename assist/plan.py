@@ -4,6 +4,7 @@
   when    언제 시작할지   now / after(몇 분 뒤) / at(몇 시) / class(수업 시작·끝 기준) / room_visible(그 강의실 공유기가 보이면)
                           / app_start(줌 등이 켜지면) / quality_bad(연결이 나빠지면)     + repeat(그때마다 다시)
   steps   무엇을          connect_best / connect / pin / release / measure / notify / guard / repair / speedup / report
+                          / wifi_on(꺼진 와이파이 켜기, 11/27)
   until   얼마 동안(지키기) minutes / app_exit / download_done / class_end / manual(취소할 때까지, 최대 24시간)
   goal    기준            stable(끊김·지연) / fast(속도) / low_latency(지연)      strict: "절대"처럼 더 엄격하게
   limits  제한            max_moves(지키는 동안 공유기를 옮기는 최대 횟수)
@@ -15,7 +16,8 @@ import re
 from datetime import datetime, timedelta
 
 WHEN = ("now", "after", "at", "class", "room_visible", "app_start", "quality_bad")
-STEPS = ("connect_best", "connect", "pin", "release", "measure", "notify", "guard", "repair", "speedup", "report")
+STEPS = ("connect_best", "connect", "pin", "release", "measure", "notify", "guard", "repair", "speedup", "report",
+         "wifi_on")
 UNTIL = ("minutes", "app_exit", "download_done", "class_end", "manual")
 GOALS = ("stable", "fast", "low_latency")
 # 앱 이름 → 지켜볼 프로세스 (gateway/readonly.py PROCS 안에서만)
@@ -182,7 +184,7 @@ def resolve(p: dict, now: datetime) -> dict:
 
 STEP_KO = {"connect_best": "가장 알맞은 공유기에 연결", "connect": "고른 공유기에 연결", "pin": "지금 공유기에 고정",
            "release": "고정 풀기", "measure": "연결 품질 재기", "notify": "알리기", "guard": "지키기",
-           "repair": "고장 고치기", "speedup": "속도 개선", "report": "결과 알려 주기"}
+           "repair": "고장 고치기", "speedup": "속도 개선", "report": "결과 알려 주기", "wifi_on": "와이파이 켜기"}
 GOAL_KO = {"stable": "안정적인", "fast": "빠른", "low_latency": "지연이 적은"}
 
 
@@ -229,9 +231,14 @@ def _dur(m) -> str:
 
 
 def needs_confirm(p: dict) -> bool:
-    """실행 전에 한 줄로 물을 계획: 오래 지키기, 반복, 설정을 바꾸는 고치기·속도 개선, 특정 공유기 고정 유지"""
+    """실행 전에 한 줄로 물을 계획: 오래 지키기, 반복, 설정을 바꾸는 고치기·속도 개선, 특정 공유기 고정 유지,
+    처음 듣는 강의실 (11/27 시험: AI가 '아리관999호'를 묻지 않고 새로 만듦)"""
+    if p.get("confirmed"):                          # 되묻기(agent.clarify)에서 학생이 이미 골랐음
+        return False
+    if p.get("new_room") or p.get("ask_first"):     # ask_first: AI가 말에 없는 지키기를 넣음 (agent.check_against_words)
+        return True
     for s in p.get("steps") or []:
-        if s["do"] in ("repair", "speedup"):
+        if s["do"] in ("repair", "speedup", "wifi_on"):     # PC 설정을 바꿈 (와이파이 켜기는 P14)
             return True
         if s["do"] == "guard":
             u = p.get("until") or {}
@@ -241,5 +248,5 @@ def needs_confirm(p: dict) -> bool:
 
 
 def changes_connection(p: dict) -> bool:
-    return any(s["do"] in ("connect_best", "connect", "pin", "release", "guard", "repair", "speedup")
+    return any(s["do"] in ("connect_best", "connect", "pin", "release", "guard", "repair", "speedup", "wifi_on")
                for s in p.get("steps") or [])

@@ -175,6 +175,8 @@ CATALOG: dict[str, PsCommand | ExeCommand] = {
     "settings": PsCommand("settings.ps1", timeout=60),
     # C09
     "wlanlog": PsCommand("wlanlog.ps1", {"Days": v_int(1, 7)}, timeout=60),
+    # 와이파이 켜짐 여부 (11/27: '꺼짐'과 '켜져 있는데 연결 안 됨'을 구분, 켜기는 P14)
+    "radio": PsCommand("radio.ps1", timeout=20),
     # C02 주변 공유기(BSSID) 목록 (P24 후보 찾기)
     "bssids": PsCommand("bssid.ps1", {"Scan": v_int(0, 1), "Guid": v_guid, "Ies": v_int(0, 1)}, timeout=30),
     # B 모드 속도 측정 (다운로드 주소는 스크립트 안에 고정: speed.cloudflare.com)

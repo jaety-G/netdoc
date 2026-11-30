@@ -7,7 +7,8 @@
   - 나중에 보니 최고: 뒤 반에서 속도 평균이 가장 높았던 공유기 (어떤 방식도 미리 알 수 없는 값, 기준선)
   수집 둘이 겹친 구간(collect.trials overlap)은 뺀다. 표본이 작으면 결과는 참고용이라고 적는다.
 
-  python eval\\bandit_compare.py                         campus_data\\wifi_log.csv
+  python eval\\bandit_compare.py                         campus_data\\wifi_log_v2.csv (11/27 새 측정 방식)
+  python eval\\bandit_compare.py --csv campus_data\\wifi_log.csv   11/27 전 기록
   python eval\\bandit_compare.py --csv 합친파일.csv       팀원 데이터를 합친 파일
 결과: eval/results/bandit_<시각>/summary.md
 """
@@ -95,7 +96,7 @@ def fmt(x, unit="", d=0):
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--csv", default=str(ROOT / "campus_data" / "wifi_log.csv"))
+    ap.add_argument("--csv", default=str(ROOT / "campus_data" / "wifi_log_v2.csv"))
     a = ap.parse_args()
     path = Path(a.csv)
     ts = [t for t in collect.trials(path) if not t["overlap"] and t["place"] and t["bssid"]]

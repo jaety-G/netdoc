@@ -1,0 +1,241 @@
+/* Hallmark · shape: app screen · genre: modern-minimal · theme: Dusk (by request, light: "macOS 느낌의 밝은 테마") · redesign: full
+ * nav: translucent top bar · signature: frosted light glass over a soft apricot-to-periwinkle wash, the trace a periwinkle line with a fill fading beneath · states: waiting, running, fixing, asking, result, error, offline · dusk: fog/periwinkle-apricot/glass (day)
+ * axes: light/grotesk-sans/cool · posture: committed · contrast: pass · v2.0.0 */
+/* Hallmark · pre-emit critique: P4 H4 E4 S4 R4 V4 · weakest: S (the wash behind the glass is a gradient, not the hour photograph), the user asked for a light macOS look, so the glass needs colour behind it and no photograph fits an app screen */
+/* waive theme do-not "never a generated sky": the wash is a wallpaper under frosted glass, not a sky; it carries no horizon or sun */
+/* waive theme faces: Wix Madefor carries no Hangul; the system face (SF / Apple SD Gothic Neo on a Mac) then IBM Plex Sans KR (bundled) */
+/* waive theme do-not "third signal": 나쁨·끊김 use a rose, a connection monitor must show bad apart from open */
+/* 넷닥 시험 테마 (11/26 다시): ?theme=dusk */
+
+:root {
+  color-scheme: light;
+  --color-paper: oklch(96.5% 0.008 75); --color-paper-2: oklch(94% 0.010 75); --color-paper-3: oklch(99.5% 0.004 75);
+  --color-ink: oklch(22% 0.022 268); --color-ink-2: oklch(32% 0.022 266); --color-muted: oklch(48% 0.020 266);
+  --color-rule: oklch(88% 0.010 266); --color-rule-2: oklch(92% 0.008 266); --color-ink-rule: oklch(88% 0.010 266);
+  --color-accent: oklch(55% 0.145 274); --color-accent-hi: oklch(51% 0.15 274); --color-accent-ink: oklch(99.5% 0.004 75);
+  --color-accent-2: oklch(62% 0.13 55); --color-focus: oklch(62% 0.14 274);
+  --color-accent-on-ink: oklch(58% 0.14 274); --color-muted-on-ink: oklch(48% 0.020 266);
+  --color-error: oklch(56% 0.16 15); --color-error-on-ink: oklch(56% 0.16 15);
+  --color-accent-soft: oklch(92% 0.04 274); --color-accent-soft-ink: oklch(40% 0.13 274);
+  --wash-apricot: oklch(90% 0.07 62); --wash-peri: oklch(88% 0.055 245); --wash-rose: oklch(93% 0.04 85); --wash-fog: oklch(96.5% 0.008 75);
+  --glass: oklch(99.5% 0.004 75 / 0.62); --glass-strong: oklch(99.5% 0.004 75 / 0.78); --glass-bar: oklch(99.5% 0.004 75 / 0.55);
+  --glass-edge: oklch(99.5% 0.004 75 / 0.85); --glass-line: oklch(22% 0.022 268 / 0.08);
+  --tint-peri: oklch(58% 0.14 274 / 0.12); --tint-peri-2: oklch(58% 0.14 274 / 0.22); --tint-peri-fill: oklch(58% 0.14 274 / 0.26); --tint-peri-none: oklch(58% 0.14 274 / 0);
+  --tint-apricot: oklch(70% 0.12 55 / 0.16); --tint-rose: oklch(56% 0.16 15 / 0.12); --tint-ink: oklch(22% 0.022 268 / 0.05); --tint-ink-2: oklch(22% 0.022 268 / 0.08);
+  --tint-btn-shade: oklch(40% 0.13 274 / 0.35); --tint-btn-edge: oklch(99% 0.004 75 / 0.4);
+  --apricot-ink: oklch(45% 0.12 50);
+  --state-good: oklch(55% 0.145 274); --state-good-tint: oklch(58% 0.14 274 / 0.12); --state-good-ink: oklch(40% 0.13 274);
+  --state-mid: oklch(68% 0.14 80); --state-mid-tint: oklch(72% 0.13 82 / 0.20); --state-mid-ink: oklch(45% 0.10 70);
+  --shadow-glass: 0 0 0 0.5px var(--glass-line), 0 1px 2px oklch(22% 0.022 268 / 0.06), 0 24px 48px -20px oklch(30% 0.04 268 / 0.28);
+  --shadow-control: 0 0 0 0.5px var(--glass-line), 0 1px 2px oklch(22% 0.022 268 / 0.10);
+  --font-body: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Apple SD Gothic Neo", "IBM Plex Sans KR", "Malgun Gothic", sans-serif;
+  --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Apple SD Gothic Neo", "IBM Plex Sans KR", "Malgun Gothic", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "IBM Plex Mono", monospace;
+  --radius-card: 18px; --radius-inner: 12px; --radius-control: 10px; --radius-pill: 999px;
+  --raise-sheen: oklch(100% 0 0 / 0.75); --raise-sheen-end: oklch(100% 0 0 / 0);
+  --raise-hi: oklch(100% 0 0 / 0.95); --raise-lo: oklch(22% 0.022 268 / 0.08); --raise-edge: oklch(22% 0.022 268 / 0.12);
+  --raise-drop: 0 1px 1px oklch(22% 0.022 268 / 0.06), 0 4px 10px -4px oklch(30% 0.04 268 / 0.20);
+  --raise-shade: oklch(30% 0.04 268 / 0.22);
+  --raise-accent-sheen: oklch(100% 0 0 / 0.24); --raise-accent-edge: oklch(42% 0.15 274 / 0.55); --raise-accent-lo: oklch(32% 0.14 274 / 0.35);
+  --raise-accent-drop: 0 1px 2px oklch(40% 0.13 274 / 0.30), 0 6px 14px -6px oklch(45% 0.14 274 / 0.50);
+  --raise-well: inset 0 1px 2px oklch(22% 0.022 268 / 0.08), inset 0 0 0 1px oklch(22% 0.022 268 / 0.05);
+  --display-weight: 600; --tracking-display: -0.022em;
+}
+
+/* 바탕: 맥 배경 화면처럼 은은한 색, 그 위에 유리 */
+body {
+  background:
+    radial-gradient(60% 55% at 8% 0%, var(--wash-apricot), transparent 70%),
+    radial-gradient(55% 60% at 100% 10%, var(--wash-peri), transparent 72%),
+    radial-gradient(50% 50% at 60% 100%, var(--wash-rose), transparent 70%),
+    var(--wash-fog);
+  background-attachment: fixed;
+}
+
+/* 머리줄: 반투명 흰 막대 */
+.desk-page .bar { background: var(--glass-bar); border-bottom: 0; box-shadow: 0 0.5px 0 var(--glass-line);
+  -webkit-backdrop-filter: blur(24px) saturate(1.8); backdrop-filter: blur(24px) saturate(1.8); }
+.brand { font-weight: 600; letter-spacing: -0.02em; }
+.brand .mark { border-radius: 8px; overflow: hidden; box-shadow: var(--shadow-control); }
+.brand .mark rect { fill: var(--color-accent); }
+.brand .mark path { stroke: var(--color-accent-ink); stroke-linecap: round; stroke-linejoin: round; }
+.brand-sub { font-family: var(--font-body); font-weight: 400; color: var(--color-muted); }
+.here { border: 0; border-radius: var(--radius-pill); padding: var(--space-3xs) var(--space-sm); background: var(--tint-ink); font-weight: 500; color: var(--color-ink-2); }
+.ai { border-radius: var(--radius-pill); border: 0; background: var(--tint-ink); color: var(--color-ink-2); font-family: var(--font-body); font-weight: 500; padding: 0 var(--space-sm); min-height: 28px; }
+.ai[data-state="ready"] { background: var(--tint-peri); color: var(--color-accent-soft-ink); }
+.ai[data-state="local"] { background: var(--tint-apricot); color: var(--apricot-ink); }
+
+/* 버튼: 둥근 사각, 흰 버튼과 파란 버튼 */
+button.primary, button.secondary, .chip, .room, .room-add {
+  border-radius: var(--radius-control); border: 0; background: var(--glass-strong); color: var(--color-ink); font-weight: 500;
+  box-shadow: var(--shadow-control);
+  transition: background-color var(--dur-short) var(--ease-out), box-shadow var(--dur-short) var(--ease-out), transform var(--dur-micro) var(--ease-out);
+}
+button.primary, .chip.yes { background: var(--color-accent); color: var(--color-accent-ink); box-shadow: 0 1px 2px var(--tint-btn-shade), inset 0 0.5px 0 var(--tint-btn-edge); }
+button.primary:hover, .chip.yes:hover { background: var(--color-accent-hi); color: var(--color-accent-ink); }
+button.secondary:hover, .chip:hover, .room:hover, .room-add:hover { background: var(--color-paper-3); color: var(--color-ink); transform: none; }
+button.primary:active, button.secondary:active, .chip:active, .room:active { transform: scale(0.98); }
+button.primary:disabled, button.secondary:disabled, .chip:disabled, .chip:disabled:hover { background: var(--tint-ink); color: var(--color-muted); box-shadow: none; }
+
+/* 강의실: 맥의 세그먼트처럼 한 줄 안에 */
+.rooms { gap: var(--space-2xs); padding: var(--space-3xs); border-radius: 12px; background: var(--tint-ink); width: fit-content; max-width: 100%; }
+.room, .room-add { margin: 0; min-height: 34px; box-shadow: none; background: transparent; }
+.room[aria-current="true"] { background: var(--color-paper-3); color: var(--color-ink); box-shadow: var(--shadow-control); }
+
+.task { border: 0; border-radius: 14px; background: var(--glass); box-shadow: var(--shadow-glass);
+  -webkit-backdrop-filter: blur(24px) saturate(1.6); backdrop-filter: blur(24px) saturate(1.6); }
+.task .what b { background: none; color: var(--color-accent); font-family: var(--font-body); font-weight: 600; padding: 0; }
+.task[data-status="waiting"] .what b { background: none; color: var(--apricot-ink); }
+
+/* 대화: 맥 메시지처럼 */
+.intro { border-left: 0; padding-left: 0; }
+.intro h1 { font-weight: 700; font-size: clamp(2rem, 3.2vw, 2.8rem); letter-spacing: -0.03em; line-height: 1.1; }
+.intro p { color: var(--color-muted); }
+.msg.user { background: var(--color-accent); color: var(--color-accent-ink); border: 0; border-radius: 18px 18px 6px 18px; }
+.msg.assistant { border-left: 0; padding: var(--space-xs) var(--space-md); background: var(--glass); border-radius: 18px 18px 18px 6px; box-shadow: var(--shadow-glass);
+  -webkit-backdrop-filter: blur(24px) saturate(1.6); backdrop-filter: blur(24px) saturate(1.6); }
+.msg.note { border-left: 2px solid var(--color-rule); color: var(--color-muted); }
+.msg.note[data-kind="warn"] { border-left-color: var(--color-error); }
+.msg.note[data-kind="done"] { border-left-color: var(--color-accent); color: var(--color-ink); font-weight: 500; }
+.msg .meta { font-family: var(--font-body); color: var(--color-muted); }
+.msg .plan { border: 0; border-radius: 10px; background: var(--tint-ink); color: var(--color-ink-2); }
+
+.composer { background: none; gap: var(--space-xs); }
+/* 입력줄 뒤: 네모 판 대신, 위로 갈수록 사라지는 흐림 (배경 화면 색을 가리지 않게) */
+.composer::before { content: ""; position: absolute; inset: calc(-1 * var(--space-lg)) calc(-1 * var(--space-md)) 0; z-index: -1; pointer-events: none;
+  -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
+  -webkit-mask-image: linear-gradient(transparent, black 45%); mask-image: linear-gradient(transparent, black 45%); }
+.composer textarea { border: 0; border-radius: 22px; background: var(--glass-strong); color: var(--color-ink); box-shadow: var(--shadow-glass); padding-inline: var(--space-lg);
+  -webkit-backdrop-filter: blur(24px) saturate(1.6); backdrop-filter: blur(24px) saturate(1.6); }
+.composer textarea:hover { box-shadow: var(--shadow-glass), 0 0 0 1px var(--tint-peri-2); }
+.composer button.primary { width: 52px; min-height: 52px; border-radius: 50%; }
+
+/* 오른쪽: 젖빛 유리 위젯 */
+.vitals { border: 0; border-radius: 22px; background: var(--glass); color: var(--color-ink); box-shadow: var(--shadow-glass), inset 0 1px 0 var(--glass-edge);
+  -webkit-backdrop-filter: blur(30px) saturate(1.8); backdrop-filter: blur(30px) saturate(1.8); }
+.v-label { font-family: var(--font-body); font-weight: 500; color: var(--color-muted); }
+.v-ap { font-weight: 700; font-size: clamp(1.8rem, 2.6vw, 2.4rem); letter-spacing: -0.03em; }
+.v-meta { font-family: var(--font-body); color: var(--color-muted); }
+.v-meta .tag { border-radius: var(--radius-pill); background: var(--tint-peri); color: var(--color-accent-soft-ink); font-weight: 600; }
+.v-state { border-radius: var(--radius-pill); font-size: var(--text-md); font-weight: 600; padding: var(--space-xs) var(--space-md); border: 0; background: var(--tint-ink); color: var(--color-ink-2); }
+.vitals[data-state="좋음"] .v-state { background: var(--state-good-tint); color: var(--state-good-ink); border: 0; }
+.vitals[data-state="보통"] .v-state { background: var(--state-mid-tint); color: var(--state-mid-ink); border: 0; }
+.vitals[data-state="나쁨"] .v-state, .vitals[data-state="끊김"] .v-state { background: var(--tint-rose); color: var(--color-error); border: 0; }
+.vitals[data-state="옮기는 중"] .v-state { background: var(--tint-ink); color: var(--color-ink-2); }
+
+/* 그래프: 밝은 유리 안의 페리윙클 선과 아래로 옅어지는 채움 */
+.trace { height: 230px; border: 0; border-radius: 14px; background: var(--tint-ink); padding: var(--space-md) 0 var(--space-lg) var(--space-md); }
+.trace svg { width: calc(100% - 56px); }
+.trace .grid { stroke: var(--tint-ink-2); }
+.trace .tick { display: inline; stroke: var(--color-rule); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.trace .area { display: inline; fill: url(#trace-fill); }
+.trace .tf-top { stop-color: var(--tint-peri-fill); }
+.trace .tf-bot { stop-color: var(--tint-peri-none); }
+.trace .line { stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.trace .line[data-s="좋음"] { stroke: var(--state-good); }
+.trace .line[data-s="보통"] { stroke: var(--state-mid); }
+.trace .line { fill: none; }
+.trace .line[data-s="나쁨"] { stroke: var(--color-error); }
+.trace .loss { stroke: none; fill: var(--color-error); }
+.trace .off { fill: var(--color-error); fill-opacity: 0.10; }
+.trace .now-dot { fill: var(--color-accent); rx: 4px; }
+.trace .mark[data-by="넷닥"] { stroke: var(--color-accent); stroke-width: 1; stroke-dasharray: 2 4; }
+.trace .mark[data-by="Windows"] { stroke: var(--color-muted); stroke-width: 1; }
+.trace-axis { top: var(--space-md); bottom: var(--space-lg); right: var(--space-sm); padding-block: 0; font-family: var(--font-body); font-size: 10px; color: var(--color-muted); }
+.trace-time { display: flex; justify-content: space-between; position: absolute; left: var(--space-md); right: 56px; bottom: var(--space-2xs); margin: 0;
+  font-family: var(--font-body); font-size: 10px; color: var(--color-muted); }
+.trace-tags { inset: var(--space-md) 56px var(--space-lg) var(--space-md); }
+.trace-tags span { border-radius: var(--radius-pill); font-family: var(--font-body); font-weight: 600; padding: 1px 8px; background: var(--color-paper-3); color: var(--color-ink); box-shadow: var(--shadow-control); }
+.trace-tags span[data-by="넷닥"] { background: var(--color-accent); color: var(--color-accent-ink); }
+.trace-tags span[data-kind="drop"] { background: var(--color-error); color: var(--color-accent-ink); }
+
+/* 숫자: 맥 위젯처럼 굵고 또렷하게 */
+.v-nums { border-bottom: 0; margin-top: var(--space-sm); gap: var(--space-xs); }
+.v-nums div { padding: var(--space-sm) var(--space-md); border-radius: 12px; background: var(--tint-ink); }
+.v-nums div + div { border-left: 0; padding-left: var(--space-md); }
+.v-nums dt { font-family: var(--font-body); font-weight: 500; color: var(--color-muted); }
+.v-nums b { font-family: var(--font-display); font-weight: 700; font-size: var(--text-2xl); letter-spacing: -0.03em; color: var(--color-ink); }
+.v-nums dd span { font-family: var(--font-body); color: var(--color-muted); }
+.v-events li { border-bottom: 0.5px solid var(--color-rule); }
+.v-events time { font-family: var(--font-body); color: var(--color-muted); }
+.v-events li[data-by="넷닥"] span { color: var(--color-accent); font-weight: 600; }
+.v-events li[data-kind="drop"] span { color: var(--color-error); }
+@keyframes board { 0% { background: var(--tint-peri); } 100% { background: transparent; } }
+@keyframes board-ink { 0% { color: var(--color-ink); } 100% { color: inherit; } }
+.v-brain { color: var(--color-muted); border-top: 0.5px solid var(--color-rule); }
+.v-brain b { color: var(--color-ink); font-weight: 600; }
+
+/* 고치는 중: 같은 유리, 따로 선 판 */
+.sheet { border: 0; border-radius: 22px; background: var(--glass-strong); color: var(--color-ink); box-shadow: var(--shadow-glass);
+  -webkit-backdrop-filter: blur(30px) saturate(1.8); backdrop-filter: blur(30px) saturate(1.8); }
+.sheet .steps li { font-family: var(--font-body); border-top-width: 2px; }
+.ask { border-radius: 14px; background: var(--tint-apricot); border: 0; color: var(--color-ink); }
+.log li, .block { border-color: var(--color-rule); }
+.fold { border-top: 0.5px solid var(--color-rule); }
+input:not([type="checkbox"]), select { border-radius: 8px; border: 0; background: var(--glass-strong); box-shadow: var(--shadow-control); color: var(--color-ink); }
+.col-log, #llm-input, .doc pre { border-radius: 10px; border: 0; background: var(--tint-ink); color: var(--color-ink-2); }
+.records thead { background: var(--wash-fog); }
+
+:focus-visible { outline: 3px solid var(--color-focus); outline-offset: 2px; }
+::selection { background: var(--tint-peri-2); color: var(--color-ink); }
+html { scrollbar-color: var(--color-rule) transparent; }
+.intro h1, .v-ap { text-wrap: balance; }
+@media (prefers-reduced-motion: reduce) {
+  button.primary, button.secondary, .chip, .room, .room-add { transition: none; }
+  .v-events li.fresh, .v-events li.fresh span, .v-events li.fresh time { animation: none; }
+}
+@media (max-width: 60rem) { .trace { height: 150px; } .v-nums { gap: var(--space-2xs); } .v-nums div { padding: var(--space-xs); } }
+
+/* 해·달 버튼: 흰 유리 동그라미 */
+.mode-toggle { border: 0; background: var(--glass-strong); color: var(--color-ink-2); box-shadow: var(--shadow-control);
+  -webkit-backdrop-filter: blur(20px) saturate(1.6); backdrop-filter: blur(20px) saturate(1.6); }
+.mode-toggle:hover { background: var(--color-paper-3); color: var(--color-accent); }
+
+/* 입체: 위가 살짝 밝은 면, 가는 테두리, 위쪽 빛줄·아래쪽 그늘, 바닥 그림자. 판은 같은 결로 옅게, 그래프·입력 홈은 들어가 보이게.
+   밝은·어두운 화면이 같은 규칙, 색은 --raise-* 토큰만 다름 (html을 붙여 hover 규칙보다 앞서게).
+   버튼·알약·말풍선은 모두 보내기 버튼과 같은 한 단계 (빛 면은 위 절반, 바닥 그림자는 작게) (11/26) */
+html :is(button.secondary, .chip:not(.yes), .room[aria-current="true"], .mode-toggle, .trace-tags span:not([data-by]):not([data-kind]), .v-nums div, .here, .ai, .msg.assistant) {
+  background-image: linear-gradient(180deg, var(--raise-sheen), var(--raise-sheen-end) 50%);
+  box-shadow: 0 0 0 1px var(--raise-edge), inset 0 1px 0 var(--raise-hi), inset 0 -1px 0 var(--raise-lo), 0 2px 6px -2px var(--raise-shade);
+}
+html :is(button.primary, .chip.yes, .msg.user, .trace-tags span[data-by], .trace-tags span[data-kind]) {
+  background-image: linear-gradient(180deg, var(--raise-accent-sheen), var(--raise-sheen-end) 50%);
+  box-shadow: 0 0 0 1px var(--raise-accent-edge), inset 0 1px 0 var(--tint-btn-edge), inset 0 -1px 0 var(--raise-accent-lo), 0 2px 6px -2px var(--tint-btn-shade);
+}
+/* 오른쪽 칸은 스크롤 상자라 판 그림자가 잘림: 그림자 들어갈 여백을 안쪽에 두고 바깥으로 같은 만큼 당김 */
+.watch { padding: var(--space-sm) var(--space-sm) var(--space-xl); margin: calc(-1 * var(--space-sm)) calc(-1 * var(--space-sm)) calc(-1 * var(--space-xl)); }
+html :is(.vitals, .sheet) {
+  background-image: linear-gradient(180deg, var(--raise-sheen), var(--raise-sheen-end) 40%);
+  box-shadow: 0 0 0 1px var(--raise-edge), inset 0 1px 0 var(--raise-hi), var(--shadow-glass);
+}
+html :is(.rooms, .trace, .col-log, #llm-input) { box-shadow: var(--raise-well); }
+
+/* 입력칸·작업 줄은 입체 대신 가는 테두리와 아주 옅은 그림자 */
+html :is(.task, .composer textarea) { background-image: none; box-shadow: var(--shadow-control); }
+html .composer textarea:hover { box-shadow: var(--shadow-control), 0 0 0 1px var(--tint-peri-2); }
+html .composer textarea:focus-visible { outline: 0; box-shadow: 0 0 0 1px var(--color-accent), 0 0 0 4px var(--tint-peri); }
+
+/* 강의실 줄은 위에 붙어 있으니 뒤로 지나가는 대화가 비치지 않게 */
+.rooms { background: var(--glass-strong); -webkit-backdrop-filter: blur(24px) saturate(1.6); backdrop-filter: blur(24px) saturate(1.6); }
+
+/* 대화 다듬기: 같은 쪽 말이 이어지면 붙이고, 말풍선 폭·여백·작은 글씨를 맞춤 */
+.thread { gap: var(--space-sm); }
+.msg { max-width: min(34rem, 86%); }
+.msg.user + .msg.user, .msg.assistant + .msg.assistant { margin-top: calc(-1 * var(--space-2xs)); }
+.msg.user { padding: var(--space-xs) var(--space-md); line-height: 1.5; }
+.msg.assistant { padding: var(--space-sm) var(--space-md); line-height: 1.6; }
+.msg .meta { margin-top: var(--space-2xs); font-size: 11px; }
+.msg .plan { margin-top: var(--space-xs); padding: var(--space-xs) var(--space-sm); border-left: 2px solid var(--tint-peri-2); border-radius: 4px 10px 10px 4px; }
+.msg .answers { margin-top: var(--space-sm); }
+.msg.note { padding-block: 2px; line-height: 1.55; }
+.msg.thinking p { animation: think 1.2s var(--ease-out) infinite alternate; }
+@keyframes think { from { opacity: 0.45; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .msg.thinking p { animation: none; } }
+/* 생각하는 동안: 보내기 버튼이 멈추기(네모), 색은 잉크 (밝은 화면은 짙은 동그라미, 어두운 화면은 밝은 동그라미) */
+html .composer button.primary[data-mode="stop"] { background-color: var(--color-ink); color: var(--color-paper);
+  box-shadow: 0 0 0 1px var(--raise-edge), inset 0 1px 0 var(--raise-hi), 0 2px 6px -2px var(--raise-shade); }
+html .composer button.primary[data-mode="stop"]:hover { background-color: var(--color-ink-2); color: var(--color-paper); }
+.composer textarea::placeholder { color: var(--color-muted); opacity: 0.6; }
+
+html :is(button.primary, button.secondary, .chip):disabled { background-image: none; box-shadow: none; }
+html :is(button.primary, button.secondary, .chip, .room):active { box-shadow: 0 0 0 1px var(--raise-edge), var(--raise-well); }

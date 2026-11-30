@@ -28,3 +28,10 @@ eval/holdout/
 
 # Gemini API key (never commit)
 ai_settings.json
+
+# 개발용 화면 시험 도구 (npm)
+node_modules/
+.hallmark/
+
+# 실사용 시험의 Gemini 답 기록 (eval/soak.py)
+eval/tape/

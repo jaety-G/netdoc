@@ -2,14 +2,15 @@
 
 ## 대화
 - 모든 대답은 한국어로. 전문 용어보다 쉬운 말로 (예: "부품으로 조립" 같은 개발자 말투 피하기).
+- 단, 표준 기술 용어는 원어로 (latency/RTT, jitter, packet loss, throughput, BSSID, RSSI 등). "흔들림"처럼 바꿔 부르지 않는다 (11/26).
 - 글(발표자료·README 문장)은 고치기 전에 먼저 알려 주고, 요청받았을 때만 고친다.
 
 ## 무엇인가
-2026 안양대학교 AI 경진대회 출품작. Windows 노트북용 와이파이 비서.
+2026 안양대학교 AI 경진대회 출품작. Windows 노트북용 와이파이 AI. 이름 넷닥 = 네트워크 닥터 (화면 부제도 '네트워크 닥터', '와이파이 비서'는 안 씀, 11/30).
 - 메인 기능(0.10.0): 채팅으로 부탁하면 AI가 작업 계획(언제·무엇을·얼마 동안·우선순위·제한)을 만들고 실행.
   정해진 모드는 없다. 부탁은 무궁무진하므로 AI가 when/steps/until/goal/limits 칸을 매번 채운다 (`assist/plan.py`).
 - 강의실별 최적 공유기(BSSID) 학습: 밴딧(톰슨 샘플링, `assist/bandit.py`) + 자동 연결·지키기(`assist/runner.py`).
-- 화면(0.10.0): 탭 없이 왼쪽 대화 + 오른쪽 실시간 모니터(`/api/assist/live`, 공유기가 바뀐 순간 표시). 공유기는 MAC 대신 이름('3번 공유기', `Brain.ap_name`), AI에도 이름만.
+- 화면(0.10.0): 탭 없이 왼쪽 대화 + 오른쪽 실시간 모니터(`/api/assist/live`, 공유기가 바뀐 순간 표시). 공유기는 MAC 대신 이름('아리관306호 1번 공유기', 강의실마다 1번부터, `Brain.ap_name`·`ap_room_number`), AI에도 이름만.
 - 고장 고치기(진단 C01~C10 → 처방 P01~P25)와 속도 개선은 부가 기능. 대화로 부탁("인터넷이 안 돼")하고 진행은 오른쪽 칸.
 - 설계 원칙: 판정은 규칙, 추론은 AI. AI가 틀리거나 꺼져도 규칙(`quick_parse`)으로 동작.
 
@@ -20,10 +21,10 @@
 - `gateway/` 명령 화이트리스트·인자 검사, `checks/ps/*.ps1` PowerShell 스크립트
 - `web/` 화면 (index.html, chat.js/css 대화·실시간 모니터, app.js 공통 함수·고치는 중, style.css 바탕), `eval/` 로컬 LLM 비교, `tests/`
 - `assist/collect.py` 강의실 공유기 데이터 모으기 (Windows 전용, `python -m assist.collect 장소`)
-- 문서: `docs/설계_방향.md`, `docs/해야할_일.md`, `docs/목적과_목표.md`, `README.md`
+- 문서: `README.md`, `docs/설계_방향.md`, `docs/목적과_목표.md`, `docs/해야할_일.md`, `docs/검증_기록.md`, `docs/고장_목록.md`
 
 ## 실행·확인
-- 테스트: `python -m pytest` (전부 통과해야 함, 마지막 기준 362개 통과·1개 건너뜀)
+- 테스트: `python -m pytest` (전부 통과해야 함, 마지막 기준 390개 통과·1개 건너뜀)
 - 실행: `시작.bat`, exe 빌드: `build.bat` (PyInstaller, `netdoc.spec` — 새 모듈·웹 파일은 spec에도 추가)
 - Windows가 아닌 곳이나 `--sim`(`tools\가상캠퍼스.bat`, 8766번 포트)에서는 SimNet(가상 캠퍼스)·SimClock으로 동작
 

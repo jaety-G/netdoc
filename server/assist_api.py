@@ -1,6 +1,7 @@
 """비서 API (/api/assist/...). 채팅 화면이 쓴다. 보안 규칙(127.0.0.1, X-NetDoc 헤더)은 server/main.py 미들웨어 그대로."""
 from __future__ import annotations
 
+import os
 import sys
 import threading
 import time
@@ -22,6 +23,10 @@ class RoomIn(BaseModel):
     name: str
 
 
+class HereIn(BaseModel):
+    room_id: int | None = None
+
+
 class PressIn(BaseModel):
     goal: str = "stable"
 
@@ -40,11 +45,14 @@ class SimIn(BaseModel):
     degrade: str | None = None      # 공유기 주소
     loss: float | None = None       # None이면 원래대로
     speed: float | None = None      # 시뮬레이션 시계 배속
+    radio: str | None = None        # 와이파이 켜짐 흉내: On / Off / Disabled (학교 가상 캠퍼스, 11/27)
+    portal: bool | None = None      # 학교 와이파이 로그인 만료 흉내 (공유기는 되는데 인터넷만 안 됨)
 
 
 class CollectIn(BaseModel):
     place: str
     fixed: bool = False             # False: 상위 5개 찾기, True: 상위 5개 쌓기
+    cycles: int = 0                 # 돌릴 사이클 수 (0 = 멈출 때까지)
 
 
 def make_router(get_assistant) -> APIRouter:
@@ -74,7 +82,9 @@ def make_router(get_assistant) -> APIRouter:
         if a.runner.active():       # 지키기 작업과 수집이 서로 공유기를 바꾸지 않게
             raise HTTPException(409, "진행 중인 작업이 있어요. 끝나거나 취소한 뒤 모아 주세요")
         try:
-            col.start(a.net, place, body.fixed)
+            col.start(a.net, place, body.fixed, body.cycles)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
         except RuntimeError as e:
             raise HTTPException(409, str(e))
         return col.view()
@@ -103,9 +113,16 @@ def make_router(get_assistant) -> APIRouter:
             raise HTTPException(400, "할 말을 적어 주세요")
         return {"messages": A().chat(body.text)}
 
+    @r.post("/chat/stop")
+    def chat_stop():
+        return {"ok": A().stop_chat()}
+
     @r.post("/confirm")
     def confirm(body: ConfirmIn):
-        res = A().confirm(body.id, body.yes)
+        a = A()
+        if body.id in a.confirms:      # 버튼으로 고른 것도 대화 기록에 (11/27 시험: 화면에 '보내는 중'으로 남고 다음 말 자리가 밀림)
+            a.db.add_chat("user", "네, 해 주세요" if body.yes else "아니요", a.clock.now())
+        res = a.confirm(body.id, body.yes)
         if not res.get("ok"):
             raise HTTPException(404, "이미 처리했거나 없는 확인이에요")
         return res
@@ -133,6 +150,13 @@ def make_router(get_assistant) -> APIRouter:
         if not A().db.delete_room(room_id):
             raise HTTPException(404, "없는 강의실")
         return {"ok": True}
+
+    @r.post("/here")
+    def set_here(body: HereIn):
+        try:
+            return A().set_here(body.room_id)
+        except KeyError:
+            raise HTTPException(404, "없는 강의실")
 
     @r.post("/rooms/{room_id}/connect")
     def press(room_id: int, body: PressIn):
@@ -191,6 +215,10 @@ def make_router(get_assistant) -> APIRouter:
             net.set_download(body.download)
         if body.degrade:
             net.degrade(body.degrade.lower(), body.loss)
+        if body.radio in ("On", "Off", "Disabled") and hasattr(net, "set_radio"):
+            net.set_radio(body.radio)
+        if body.portal is not None and hasattr(net, "set_portal"):
+            net.set_portal(body.portal)
         if body.speed and hasattr(a.clock, "speed") and hasattr(a.clock, "_t0"):
             a.clock.speed = max(1.0, min(120.0, body.speed))
         return net.state()
@@ -226,14 +254,20 @@ def fix_summary(rep: dict | None) -> str:
 
 
 def make_assistant(store, llm, orch, *, background: bool):
-    """서버가 쓸 비서. Windows가 아니거나 --sim이면 시뮬레이션 캠퍼스 (30배 빠른 시계)"""
+    """서버가 쓸 비서. Windows가 아니거나 --sim이면 학교 가상 캠퍼스 (30배 빠른 시계, 실제 기록으로 움직임 assist/campusnet.py)"""
     import netdoc_paths
     from assist.clock import RealClock, SimClock
     from assist.net import LiveNet, SimNet
     from assist.service import Assistant
     live = netdoc_paths.LIVE
     clock = RealClock() if live else SimClock(30)
-    net = LiveNet() if live else SimNet(clock)
+    if live:
+        net = LiveNet()
+    elif os.environ.get("NETDOC_SIM_CAMPUS") == "old":     # 옛 가상 캠퍼스 (손으로 정한 공유기 6개)
+        net = SimNet(clock)
+    else:
+        from assist.campusnet import CampusNet
+        net = CampusNet(clock, faults=os.environ.get("NETDOC_SIM_FAULTS", "1") != "0")
 
     box = {}
 
@@ -256,8 +290,14 @@ def make_assistant(store, llm, orch, *, background: bool):
                     if e.get("type") == "done" and isinstance(e.get("data"), dict)), None)
         box["a"].say(fix_summary(rep), {"kind": "done", "job": getattr(job, "id", None)})
 
-    asst = Assistant(store, llm, net=net, clock=clock, autostart=background,
-                     hooks={"repair": lambda: start("A", "F06", "고장 고치기를"),
+    def repair_sim() -> str:
+        """가상 캠퍼스의 고장 고치기 장면: 학교 캠퍼스는 지금 상태대로 (와이파이 꺼짐 = F11, 아니면 정상 F10), 옛 캠퍼스는 방화벽 차단 F06"""
+        if getattr(net, "radio", None) and net.radio() == "Off":
+            return "F11"
+        return "F10" if getattr(net, "state", lambda: {})().get("campus") else "F06"
+
+    asst = Assistant(store, llm, net=net, clock=clock, autostart=background, wait_place=background,
+                     hooks={"repair": lambda: start("A", repair_sim(), "고장 고치기를"),
                             "speedup": lambda: start("B", "F10", "속도 개선을")})
     box["a"] = asst
     return asst

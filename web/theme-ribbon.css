@@ -1,0 +1,251 @@
+/* Hallmark · shape: app screen · genre: atmospheric · theme: Ribbon (by request, "Lull") on the light screen's frame · redesign: full
+ * nav: translucent top bar · signature: the same frosted panels as the light screen, at night: a lit amber trace with a glow fading beneath it, slow light behind · states: waiting, running, fixing, asking, result, error, offline · ribbon: two-in-the-morning
+ * axes: dark/grotesk-sans/warm-amber · posture: committed · contrast: pass · v2.0.0 */
+/* Hallmark · pre-emit critique: P4 H4 E4 S4 R4 V4 · weakest: S (the night is CSS light, not the theme's generated canvas), kept still: the live trace is the only thing that moves */
+/* waive theme faces: one face for both screens (the user asked the dark screen to match the light one): the system face, then IBM Plex Sans KR */
+/* waive 29: frosted panels on purpose, the same surfaces as the light screen so the two modes read as one app */
+/* 넷닥 어두운 화면 (11/26): 밝은 화면(theme-dusk.css)과 같은 규칙, 색만 밤. 빛 그라데이션·빗줄기·그래프 빛 번짐은 이 파일 끝에만 */
+
+:root {
+  color-scheme: dark;
+  --color-paper: oklch(15.6% 0.022 258); --color-paper-2: oklch(18.6% 0.022 258); --color-paper-3: oklch(23% 0.022 258);
+  --color-ink: oklch(94% 0.010 85); --color-ink-2: oklch(84% 0.014 85); --color-muted: oklch(72% 0.02 255);
+  --color-rule: oklch(32% 0.02 258); --color-rule-2: oklch(26% 0.02 258); --color-ink-rule: oklch(32% 0.02 258);
+  --color-accent: oklch(82% 0.095 68); --color-accent-hi: oklch(87% 0.085 72); --color-accent-ink: oklch(20% 0.03 62);
+  --color-accent-2: oklch(80% 0.06 235); --color-focus: oklch(82% 0.095 68);
+  --color-accent-on-ink: oklch(82% 0.095 68); --color-muted-on-ink: oklch(70% 0.02 255);
+  --color-error: oklch(72% 0.14 32); --color-error-on-ink: oklch(72% 0.14 32);
+  --color-accent-soft: oklch(30% 0.05 68); --color-accent-soft-ink: oklch(88% 0.08 72);
+  --wash-apricot: oklch(70% 0.10 70 / 0.16); --wash-peri: oklch(42% 0.07 245 / 0.42); --wash-rose: oklch(30% 0.06 240 / 0.5); --wash-fog: oklch(15.6% 0.022 258);
+  --rain: oklch(80% 0.03 240 / 0.035);
+  --glass: oklch(22.5% 0.022 258 / 0.62); --glass-strong: oklch(24.5% 0.022 258 / 0.78); --glass-bar: oklch(17.5% 0.022 258 / 0.6);
+  --glass-edge: oklch(99% 0.005 85 / 0.08); --glass-line: oklch(99% 0.005 85 / 0.08);
+  --tint-peri: oklch(82% 0.095 68 / 0.14); --tint-peri-2: oklch(82% 0.095 68 / 0.28); --tint-peri-fill: oklch(82% 0.095 68 / 0.30); --tint-peri-none: oklch(82% 0.095 68 / 0);
+  --tint-apricot: oklch(80% 0.06 235 / 0.16); --tint-rose: oklch(72% 0.14 32 / 0.16); --tint-ink: oklch(99% 0.005 85 / 0.05); --tint-ink-2: oklch(99% 0.005 85 / 0.08);
+  --tint-btn-shade: oklch(82% 0.095 68 / 0.35); --tint-btn-edge: oklch(99% 0.005 85 / 0.4);
+  --apricot-ink: oklch(86% 0.05 235);
+  --state-good: oklch(80% 0.06 235); --state-good-tint: oklch(80% 0.06 235 / 0.16); --state-good-ink: oklch(86% 0.05 235);
+  --state-mid: oklch(82% 0.095 68); --state-mid-tint: oklch(82% 0.095 68 / 0.14); --state-mid-ink: oklch(88% 0.08 72);
+  --amber-glow: oklch(82% 0.095 68 / 0.55);
+  --shadow-glass: 0 0 0 0.5px var(--glass-line), 0 1px 2px oklch(5% 0.01 258 / 0.4), 0 24px 48px -20px oklch(5% 0.01 258 / 0.7);
+  --shadow-control: 0 0 0 0.5px var(--glass-line), 0 1px 2px oklch(5% 0.01 258 / 0.5);
+  --font-body: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Apple SD Gothic Neo", "IBM Plex Sans KR", "Malgun Gothic", sans-serif;
+  --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Apple SD Gothic Neo", "IBM Plex Sans KR", "Malgun Gothic", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "IBM Plex Mono", monospace;
+  --radius-card: 18px; --radius-inner: 12px; --radius-control: 10px; --radius-pill: 999px;
+  --raise-sheen: oklch(99% 0.005 85 / 0.08); --raise-sheen-end: oklch(99% 0.005 85 / 0);
+  --raise-hi: oklch(99% 0.005 85 / 0.13); --raise-lo: oklch(4% 0.01 258 / 0.55); --raise-edge: oklch(99% 0.005 85 / 0.11);
+  --raise-drop: 0 1px 2px oklch(4% 0.01 258 / 0.60), 0 8px 18px -8px oklch(4% 0.01 258 / 0.85);
+  --raise-shade: oklch(4% 0.01 258 / 0.70);
+  --raise-accent-sheen: oklch(100% 0 0 / 0.28); --raise-accent-edge: oklch(92% 0.06 72 / 0.55); --raise-accent-lo: oklch(42% 0.08 60 / 0.50);
+  --raise-accent-drop: 0 1px 2px oklch(4% 0.01 258 / 0.60), 0 6px 20px -10px var(--amber-glow);
+  --raise-well: inset 0 1px 3px oklch(4% 0.01 258 / 0.55), inset 0 0 0 1px oklch(99% 0.005 85 / 0.04);
+  --display-weight: 600; --tracking-display: -0.022em;
+}
+
+/* 바탕: 밤. 위는 푸른 빛, 아래는 지평선의 호박빛, 아주 옅은 빗줄기 (밝은 화면의 배경 화면 자리) */
+body {
+  background:
+    repeating-linear-gradient(103deg, transparent 0 46px, var(--rain) 46px 47px, transparent 47px 140px),
+    radial-gradient(70% 45% at 78% 0%, var(--wash-peri), transparent 72%),
+    radial-gradient(120% 40% at 50% 112%, var(--wash-apricot), transparent 62%),
+    radial-gradient(90% 60% at 10% 100%, var(--wash-rose), transparent 70%),
+    var(--wash-fog);
+  background-attachment: fixed;
+}
+
+/* 머리줄: 반투명 막대 */
+.desk-page .bar { background: var(--glass-bar); border-bottom: 0; box-shadow: 0 0.5px 0 var(--glass-line);
+  -webkit-backdrop-filter: blur(24px) saturate(1.8); backdrop-filter: blur(24px) saturate(1.8); }
+.brand { font-weight: 600; letter-spacing: -0.02em; }
+.brand .mark { border-radius: 8px; overflow: hidden; box-shadow: var(--shadow-control); }
+.brand .mark rect { fill: var(--color-accent); }
+.brand .mark path { stroke: var(--color-accent-ink); stroke-linecap: round; stroke-linejoin: round; }
+.brand-sub { font-family: var(--font-body); font-weight: 400; color: var(--color-muted); }
+.here { border: 0; border-radius: var(--radius-pill); padding: var(--space-3xs) var(--space-sm); background: var(--tint-ink); font-weight: 500; color: var(--color-ink-2); }
+.ai { border-radius: var(--radius-pill); border: 0; background: var(--tint-ink); color: var(--color-ink-2); font-family: var(--font-body); font-weight: 500; padding: 0 var(--space-sm); min-height: 28px; }
+.ai[data-state="ready"] { background: var(--tint-peri); color: var(--color-accent-soft-ink); }
+.ai[data-state="local"] { background: var(--tint-apricot); color: var(--apricot-ink); }
+
+/* 버튼: 둥근 사각, 유리 버튼과 호박색 버튼 */
+button.primary, button.secondary, .chip, .room, .room-add {
+  border-radius: var(--radius-control); border: 0; background: var(--glass-strong); color: var(--color-ink); font-weight: 500;
+  box-shadow: var(--shadow-control);
+  transition: background-color var(--dur-short) var(--ease-out), box-shadow var(--dur-short) var(--ease-out), transform var(--dur-micro) var(--ease-out);
+}
+button.primary, .chip.yes { background: var(--color-accent); color: var(--color-accent-ink); box-shadow: 0 1px 2px var(--tint-btn-shade), inset 0 0.5px 0 var(--tint-btn-edge); }
+button.primary:hover, .chip.yes:hover { background: var(--color-accent-hi); color: var(--color-accent-ink); }
+button.secondary:hover, .chip:hover, .room:hover, .room-add:hover { background: var(--color-paper-3); color: var(--color-ink); transform: none; }
+button.primary:active, button.secondary:active, .chip:active, .room:active { transform: scale(0.98); }
+button.primary:disabled, button.secondary:disabled, .chip:disabled, .chip:disabled:hover { background: var(--tint-ink); color: var(--color-muted); box-shadow: none; }
+
+/* 강의실: 맥의 세그먼트처럼 한 줄 안에 */
+.rooms { gap: var(--space-2xs); padding: var(--space-3xs); border-radius: 12px; background: var(--tint-ink); width: fit-content; max-width: 100%; }
+.room, .room-add { margin: 0; min-height: 34px; box-shadow: none; background: transparent; }
+.room[aria-current="true"] { background: var(--color-paper-3); color: var(--color-ink); box-shadow: var(--shadow-control); }
+
+.task { border: 0; border-radius: 14px; background: var(--glass); box-shadow: var(--shadow-glass);
+  -webkit-backdrop-filter: blur(24px) saturate(1.6); backdrop-filter: blur(24px) saturate(1.6); }
+.task .what b { background: none; color: var(--color-accent); font-family: var(--font-body); font-weight: 600; padding: 0; }
+.task[data-status="waiting"] .what b { background: none; color: var(--apricot-ink); }
+
+/* 대화: 맥 메시지처럼 */
+.intro { border-left: 0; padding-left: 0; }
+.intro h1 { font-weight: 700; font-size: clamp(2rem, 3.2vw, 2.8rem); letter-spacing: -0.03em; line-height: 1.1; }
+.intro p { color: var(--color-muted); }
+.msg.user { background: var(--color-accent); color: var(--color-accent-ink); border: 0; border-radius: 18px 18px 6px 18px; }
+.msg.assistant { border-left: 0; padding: var(--space-xs) var(--space-md); background: var(--glass); border-radius: 18px 18px 18px 6px; box-shadow: var(--shadow-glass);
+  -webkit-backdrop-filter: blur(24px) saturate(1.6); backdrop-filter: blur(24px) saturate(1.6); }
+.msg.note { border-left: 2px solid var(--color-rule); color: var(--color-muted); }
+.msg.note[data-kind="warn"] { border-left-color: var(--color-error); }
+.msg.note[data-kind="done"] { border-left-color: var(--color-accent); color: var(--color-ink); font-weight: 500; }
+.msg .meta { font-family: var(--font-body); color: var(--color-muted); }
+.msg .plan { border: 0; border-radius: 10px; background: var(--tint-ink); color: var(--color-ink-2); }
+
+.composer { background: none; gap: var(--space-xs); }
+/* 입력줄 뒤: 네모 판 대신, 위로 갈수록 사라지는 흐림 (배경 화면 색을 가리지 않게) */
+.composer::before { content: ""; position: absolute; inset: calc(-1 * var(--space-lg)) calc(-1 * var(--space-md)) 0; z-index: -1; pointer-events: none;
+  -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
+  -webkit-mask-image: linear-gradient(transparent, black 45%); mask-image: linear-gradient(transparent, black 45%); }
+.composer textarea { border: 0; border-radius: 22px; background: var(--glass-strong); color: var(--color-ink); box-shadow: var(--shadow-glass); padding-inline: var(--space-lg);
+  -webkit-backdrop-filter: blur(24px) saturate(1.6); backdrop-filter: blur(24px) saturate(1.6); }
+.composer textarea:hover { box-shadow: var(--shadow-glass), 0 0 0 1px var(--tint-peri-2); }
+.composer button.primary { width: 52px; min-height: 52px; border-radius: 50%; }
+
+/* 오른쪽: 젖빛 유리 위젯 */
+.vitals { border: 0; border-radius: 22px; background: var(--glass); color: var(--color-ink); box-shadow: var(--shadow-glass), inset 0 1px 0 var(--glass-edge);
+  -webkit-backdrop-filter: blur(30px) saturate(1.8); backdrop-filter: blur(30px) saturate(1.8); }
+.v-label { font-family: var(--font-body); font-weight: 500; color: var(--color-muted); }
+.v-ap { font-weight: 700; font-size: clamp(1.8rem, 2.6vw, 2.4rem); letter-spacing: -0.03em; }
+.v-meta { font-family: var(--font-body); color: var(--color-muted); }
+.v-meta .tag { border-radius: var(--radius-pill); background: var(--tint-peri); color: var(--color-accent-soft-ink); font-weight: 600; }
+.v-state { border-radius: var(--radius-pill); font-size: var(--text-md); font-weight: 600; padding: var(--space-xs) var(--space-md); border: 0; background: var(--tint-ink); color: var(--color-ink-2); }
+.vitals[data-state="좋음"] .v-state { background: var(--state-good-tint); color: var(--state-good-ink); border: 0; }
+.vitals[data-state="보통"] .v-state { background: var(--state-mid-tint); color: var(--state-mid-ink); border: 0; }
+.vitals[data-state="나쁨"] .v-state, .vitals[data-state="끊김"] .v-state { background: var(--tint-rose); color: var(--color-error); border: 0; }
+.vitals[data-state="옮기는 중"] .v-state { background: var(--tint-ink); color: var(--color-ink-2); }
+
+/* 그래프: 밝은 유리 안의 페리윙클 선과 아래로 옅어지는 채움 */
+.trace { height: 230px; border: 0; border-radius: 14px; background: var(--tint-ink); padding: var(--space-md) 0 var(--space-lg) var(--space-md); }
+.trace svg { width: calc(100% - 56px); }
+.trace .grid { stroke: var(--tint-ink-2); }
+.trace .tick { display: inline; stroke: var(--color-rule); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.trace .area { display: inline; fill: url(#trace-fill); }
+.trace .tf-top { stop-color: oklch(80% 0.06 235 / 0.26); }
+.trace .tf-bot { stop-color: oklch(80% 0.06 235 / 0); }
+.trace .line { stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.trace .line[data-s="좋음"] { stroke: var(--state-good); }
+.trace .line[data-s="보통"] { stroke: var(--state-mid); }
+.trace .line { fill: none; }
+.trace .line[data-s="나쁨"] { stroke: var(--color-error); }
+.trace .loss { stroke: none; fill: var(--color-error); }
+.trace .off { fill: var(--color-error); fill-opacity: 0.10; }
+.trace .now-dot { fill: var(--color-accent); rx: 4px; }
+.trace .mark[data-by="넷닥"] { stroke: var(--color-accent); stroke-width: 1; stroke-dasharray: 2 4; }
+.trace .mark[data-by="Windows"] { stroke: var(--color-muted); stroke-width: 1; }
+.trace-axis { top: var(--space-md); bottom: var(--space-lg); right: var(--space-sm); padding-block: 0; font-family: var(--font-body); font-size: 10px; color: var(--color-muted); }
+.trace-time { display: flex; justify-content: space-between; position: absolute; left: var(--space-md); right: 56px; bottom: var(--space-2xs); margin: 0;
+  font-family: var(--font-body); font-size: 10px; color: var(--color-muted); }
+.trace-tags { inset: var(--space-md) 56px var(--space-lg) var(--space-md); }
+.trace-tags span { border-radius: var(--radius-pill); font-family: var(--font-body); font-weight: 600; padding: 1px 8px; background: var(--color-paper-3); color: var(--color-ink); box-shadow: var(--shadow-control); }
+.trace-tags span[data-by="넷닥"] { background: var(--color-accent); color: var(--color-accent-ink); }
+.trace-tags span[data-kind="drop"] { background: var(--color-error); color: var(--color-accent-ink); }
+
+/* 숫자: 맥 위젯처럼 굵고 또렷하게 */
+.v-nums { border-bottom: 0; margin-top: var(--space-sm); gap: var(--space-xs); }
+.v-nums div { padding: var(--space-sm) var(--space-md); border-radius: 12px; background: var(--tint-ink); }
+.v-nums div + div { border-left: 0; padding-left: var(--space-md); }
+.v-nums dt { font-family: var(--font-body); font-weight: 500; color: var(--color-muted); }
+.v-nums b { font-family: var(--font-display); font-weight: 700; font-size: var(--text-2xl); letter-spacing: -0.03em; color: var(--color-ink); }
+.v-nums dd span { font-family: var(--font-body); color: var(--color-muted); }
+.v-events li { border-bottom: 0.5px solid var(--color-rule); }
+.v-events time { font-family: var(--font-body); color: var(--color-muted); }
+.v-events li[data-by="넷닥"] span { color: var(--color-accent); font-weight: 600; }
+.v-events li[data-kind="drop"] span { color: var(--color-error); }
+@keyframes board { 0% { background: var(--tint-peri); } 100% { background: transparent; } }
+@keyframes board-ink { 0% { color: var(--color-ink); } 100% { color: inherit; } }
+.v-brain { color: var(--color-muted); border-top: 0.5px solid var(--color-rule); }
+.v-brain b { color: var(--color-ink); font-weight: 600; }
+
+/* 고치는 중: 같은 유리, 따로 선 판 */
+.sheet { border: 0; border-radius: 22px; background: var(--glass-strong); color: var(--color-ink); box-shadow: var(--shadow-glass);
+  -webkit-backdrop-filter: blur(30px) saturate(1.8); backdrop-filter: blur(30px) saturate(1.8); }
+.sheet .steps li { font-family: var(--font-body); border-top-width: 2px; }
+.ask { border-radius: 14px; background: var(--tint-apricot); border: 0; color: var(--color-ink); }
+.log li, .block { border-color: var(--color-rule); }
+.fold { border-top: 0.5px solid var(--color-rule); }
+input:not([type="checkbox"]), select { border-radius: 8px; border: 0; background: var(--glass-strong); box-shadow: var(--shadow-control); color: var(--color-ink); }
+.col-log, #llm-input, .doc pre { border-radius: 10px; border: 0; background: var(--tint-ink); color: var(--color-ink-2); }
+.records thead { background: var(--wash-fog); }
+
+:focus-visible { outline: 3px solid var(--color-focus); outline-offset: 2px; }
+::selection { background: var(--tint-peri-2); color: var(--color-ink); }
+html { scrollbar-color: var(--color-rule) transparent; }
+.intro h1, .v-ap { text-wrap: balance; }
+@media (prefers-reduced-motion: reduce) {
+  button.primary, button.secondary, .chip, .room, .room-add { transition: none; }
+  .v-events li.fresh, .v-events li.fresh span, .v-events li.fresh time { animation: none; }
+}
+@media (max-width: 60rem) { .trace { height: 150px; } .v-nums { gap: var(--space-2xs); } .v-nums div { padding: var(--space-xs); } }
+
+/* 해·달 버튼: 유리 동그라미 */
+.mode-toggle { border: 0; background: var(--glass-strong); color: var(--color-ink-2); box-shadow: var(--shadow-control);
+  -webkit-backdrop-filter: blur(20px) saturate(1.6); backdrop-filter: blur(20px) saturate(1.6); }
+.mode-toggle:hover { background: var(--color-paper-3); color: var(--color-accent); }
+
+/* 입체: 위가 살짝 밝은 면, 가는 테두리, 위쪽 빛줄·아래쪽 그늘, 바닥 그림자. 판은 같은 결로 옅게, 그래프·입력 홈은 들어가 보이게.
+   밝은·어두운 화면이 같은 규칙, 색은 --raise-* 토큰만 다름 (html을 붙여 hover 규칙보다 앞서게).
+   버튼·알약·말풍선은 모두 보내기 버튼과 같은 한 단계 (빛 면은 위 절반, 바닥 그림자는 작게) (11/26) */
+html :is(button.secondary, .chip:not(.yes), .room[aria-current="true"], .mode-toggle, .trace-tags span:not([data-by]):not([data-kind]), .v-nums div, .here, .ai, .msg.assistant) {
+  background-image: linear-gradient(180deg, var(--raise-sheen), var(--raise-sheen-end) 50%);
+  box-shadow: 0 0 0 1px var(--raise-edge), inset 0 1px 0 var(--raise-hi), inset 0 -1px 0 var(--raise-lo), 0 2px 6px -2px var(--raise-shade);
+}
+html :is(button.primary, .chip.yes, .msg.user, .trace-tags span[data-by], .trace-tags span[data-kind]) {
+  background-image: linear-gradient(180deg, var(--raise-accent-sheen), var(--raise-sheen-end) 50%);
+  box-shadow: 0 0 0 1px var(--raise-accent-edge), inset 0 1px 0 var(--tint-btn-edge), inset 0 -1px 0 var(--raise-accent-lo), 0 2px 6px -2px var(--tint-btn-shade);
+}
+/* 오른쪽 칸은 스크롤 상자라 판 그림자가 잘림: 그림자 들어갈 여백을 안쪽에 두고 바깥으로 같은 만큼 당김 */
+.watch { padding: var(--space-sm) var(--space-sm) var(--space-xl); margin: calc(-1 * var(--space-sm)) calc(-1 * var(--space-sm)) calc(-1 * var(--space-xl)); }
+html :is(.vitals, .sheet) {
+  background-image: linear-gradient(180deg, var(--raise-sheen), var(--raise-sheen-end) 40%);
+  box-shadow: 0 0 0 1px var(--raise-edge), inset 0 1px 0 var(--raise-hi), var(--shadow-glass);
+}
+html :is(.rooms, .trace, .col-log, #llm-input) { box-shadow: var(--raise-well); }
+
+/* 입력칸·작업 줄은 입체 대신 가는 테두리와 아주 옅은 그림자 */
+html :is(.task, .composer textarea) { background-image: none; box-shadow: var(--shadow-control); }
+html .composer textarea:hover { box-shadow: var(--shadow-control), 0 0 0 1px var(--tint-peri-2); }
+html .composer textarea:focus-visible { outline: 0; box-shadow: 0 0 0 1px var(--color-accent), 0 0 0 4px var(--tint-peri); }
+
+/* 강의실 줄은 위에 붙어 있으니 뒤로 지나가는 대화가 비치지 않게 */
+.rooms { background: var(--glass-strong); -webkit-backdrop-filter: blur(24px) saturate(1.6); backdrop-filter: blur(24px) saturate(1.6); }
+
+/* 대화 다듬기: 같은 쪽 말이 이어지면 붙이고, 말풍선 폭·여백·작은 글씨를 맞춤 */
+.thread { gap: var(--space-sm); }
+.msg { max-width: min(34rem, 86%); }
+.msg.user + .msg.user, .msg.assistant + .msg.assistant { margin-top: calc(-1 * var(--space-2xs)); }
+.msg.user { padding: var(--space-xs) var(--space-md); line-height: 1.5; }
+.msg.assistant { padding: var(--space-sm) var(--space-md); line-height: 1.6; }
+.msg .meta { margin-top: var(--space-2xs); font-size: 11px; }
+.msg .plan { margin-top: var(--space-xs); padding: var(--space-xs) var(--space-sm); border-left: 2px solid var(--tint-peri-2); border-radius: 4px 10px 10px 4px; }
+.msg .answers { margin-top: var(--space-sm); }
+.msg.note { padding-block: 2px; line-height: 1.55; }
+.msg.thinking p { animation: think 1.2s var(--ease-out) infinite alternate; }
+@keyframes think { from { opacity: 0.45; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .msg.thinking p { animation: none; } }
+/* 생각하는 동안: 보내기 버튼이 멈추기(네모), 색은 잉크 (밝은 화면은 짙은 동그라미, 어두운 화면은 밝은 동그라미) */
+html .composer button.primary[data-mode="stop"] { background-color: var(--color-ink); color: var(--color-paper);
+  box-shadow: 0 0 0 1px var(--raise-edge), inset 0 1px 0 var(--raise-hi), 0 2px 6px -2px var(--raise-shade); }
+html .composer button.primary[data-mode="stop"]:hover { background-color: var(--color-ink-2); color: var(--color-paper); }
+.composer textarea::placeholder { color: var(--color-muted); opacity: 0.6; }
+
+html :is(button.primary, button.secondary, .chip):disabled { background-image: none; box-shadow: none; }
+html :is(button.primary, button.secondary, .chip, .room):active { box-shadow: 0 0 0 1px var(--raise-edge), var(--raise-well); }
+
+/* 밤에만: 빛나는 선과 점, 달 아이콘의 빛 */
+.trace .line { filter: drop-shadow(0 0 5px oklch(80% 0.06 235 / 0.5)); }
+.trace .line[data-s="보통"] { filter: drop-shadow(0 0 5px var(--amber-glow)); }
+.trace .line[data-s="나쁨"] { filter: drop-shadow(0 0 5px oklch(72% 0.14 32 / 0.5)); }
+.trace .now-dot { fill: var(--color-ink); filter: drop-shadow(0 0 6px var(--amber-glow)); }
+.vitals[data-state="좋음"] .v-state { box-shadow: 0 0 22px -8px var(--amber-glow); }
+.mode-toggle .moon { color: var(--color-accent); filter: drop-shadow(0 0 4px var(--amber-glow)); }
