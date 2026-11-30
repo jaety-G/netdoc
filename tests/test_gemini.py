@@ -3,8 +3,6 @@ import io
 import json
 import urllib.error
 
-import pytest
-
 from ai.gemini import ExternalDown, GeminiClient, HybridClient, to_gemini_schema
 from tests.fakes import FakeLLM, GOOD_F01
 

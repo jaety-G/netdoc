@@ -17,7 +17,7 @@ from collections import deque
 from datetime import datetime, timedelta
 
 from . import bandit, plan as planlib, quality, timetable
-from .agent import Agent, apply_choice, clarify, offline_reply, quick_parse
+from .agent import Agent, apply_choice, clarify, offline_reply
 from .brain import Brain
 from .clock import RealClock
 from .db import AssistStore

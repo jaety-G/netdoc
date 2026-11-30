@@ -15,7 +15,6 @@ import time
 from typing import Callable
 
 from checks.c02_wifi import band_of, band_peer, bss_score, channel_of
-from checks.runner import run_all
 from prescriptions import engine
 from . import speed as speed_mode
 import netdoc_cancel

@@ -31,12 +31,6 @@ def host(url: str) -> str:
     return url.split("//", 1)[-1].split("/", 1)[0].split(":", 1)[0].lower()
 
 
-def on_campus(findings: dict, prof: dict | None = None) -> bool:
-    prof = prof or profile()
-    ssid = (findings["C02"].metrics.get("ssid") if "C02" in findings else None) or ""
-    return ssid in prof["ssids"]
-
-
 RunFn = Callable[..., dict]
 
 

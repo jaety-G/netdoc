@@ -5,8 +5,7 @@
    - Cisco: 요소 133 (Aironet), 10번째 바이트부터 16바이트가 AP 이름 (예: ARI-3F-AP02)
    - Aruba: 제조사 요소 00:0B:86, 하위 종류 3 = AP 이름
    - 집 공유기: WPS 요소 00:50:F2 종류 4의 Device Name / 제조사·모델 (예: ipTIME A2004MU)
-2. 이름을 알리지 않으면, 처음 기록한 장소로 별명: '도서관 3층 공유기', 같은 곳에 둘째면 '도서관 3층 공유기 2'
-   같은 공유기 안테나가 와이파이 이름(SSID)·주파수마다 주소를 따로 쓰므로, 앞 다섯 바이트가 같으면 한 공유기로 본다.
+2. 이름을 알리지 않으면 넷닥이 '아리관306호 1번 공유기'처럼 번호를 붙인다 (assist/brain.py ap_name)
 """
 from __future__ import annotations
 
@@ -75,40 +74,3 @@ def parse_ies(raw: str | bytes | None) -> dict:
         if src in found:
             return {"name": found[src], "source": src}
     return {"name": None, "source": None}
-
-
-def group_key(bssid: str | None) -> str:
-    """같은 공유기(안테나)로 볼 키: 앞 다섯 바이트"""
-    parts = str(bssid or "").lower().replace("-", ":").split(":")
-    return ":".join(parts[:5]) if len(parts) == 6 else str(bssid or "").lower()
-
-
-def short(bssid: str | None) -> str:
-    """끝 두 바이트만 (같은 이름이 둘일 때 구분용)"""
-    parts = str(bssid or "").upper().split(":")
-    return ":".join(parts[-2:]) if len(parts) == 6 else str(bssid or "")
-
-
-def labels(records: list[dict]) -> dict[str, str]:
-    """기록(시간 순)에서 공유기 별명 {group_key: 별명}. 공유기가 알린 이름이 있으면 그것을 씀"""
-    out: dict[str, str] = {}
-    per_place: dict[str, int] = {}
-    for r in sorted(records, key=lambda x: (x.get("created_at") or "", x.get("id") or 0)):
-        info = r.get("aps_info") or {}
-        for b, a in info.items():                                    # 공유기가 알린 이름은 어디서 봤든 그대로
-            if a.get("name") and group_key(b) not in out:
-                out[group_key(b)] = a["name"]
-        cur = r.get("bssid")
-        if not cur or group_key(cur) in out:
-            continue
-        place = r.get("place") or "이름 없는 장소"
-        per_place[place] = per_place.get(place, 0) + 1
-        k = per_place[place]
-        out[group_key(cur)] = f"{place} 공유기" + (f" {k}" if k > 1 else "")
-    return out
-
-
-def name_of(bssid: str | None, names: dict[str, str], announced: str | None = None) -> str | None:
-    if announced:
-        return announced
-    return names.get(group_key(bssid)) if bssid else None

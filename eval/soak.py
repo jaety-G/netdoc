@@ -141,7 +141,7 @@ def main() -> None:
         last_chat, last_confirm, seen = 0.0, None, 0
 
         def chat(text):
-            nonlocal last_chat, last_confirm, seen
+            nonlocal last_chat, last_confirm
             wait = a.gap - (time.time() - last_chat)
             if wait > 0:
                 time.sleep(wait)

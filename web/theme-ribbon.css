@@ -164,8 +164,6 @@ button.primary:disabled, button.secondary:disabled, .chip:disabled, .chip:disabl
 .v-events li[data-kind="drop"] span { color: var(--color-error); }
 @keyframes board { 0% { background: var(--tint-peri); } 100% { background: transparent; } }
 @keyframes board-ink { 0% { color: var(--color-ink); } 100% { color: inherit; } }
-.v-brain { color: var(--color-muted); border-top: 0.5px solid var(--color-rule); }
-.v-brain b { color: var(--color-ink); font-weight: 600; }
 
 /* 고치는 중: 같은 유리, 따로 선 판 */
 .sheet { border: 0; border-radius: 22px; background: var(--glass-strong); color: var(--color-ink); box-shadow: var(--shadow-glass);

@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import random
 import threading
-from datetime import datetime
 
 from . import quality
 
@@ -367,5 +366,3 @@ class SimNet:
                 "now": self.clock.now().isoformat(timespec="seconds"), "forced": self.forced}
 
 
-def now_str(t: datetime) -> str:
-    return t.strftime("%H:%M")

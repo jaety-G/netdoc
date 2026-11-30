@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 import pytest
 
 from assist import bandit, plan as P, quality, timetable
-from assist.agent import Agent, invented_numbers, quick_parse
+from assist.agent import invented_numbers, quick_parse
 from assist.brain import Brain
 from assist.clock import FakeClock
 from assist.db import AssistStore
@@ -393,7 +393,7 @@ def test_advisor_decides_during_guard():
     """지키는 중 옮길지 애매할 때 AI에게 물음 (AI가 '기다리자'면 안 옮김)"""
     llm = AgentLLM(*[{"move": False, "why": "잠깐 나쁜 것일 수 있어 조금 더 지켜볼게요"}] * 5)
     a, net, c = make_asst(llm, here="아리관306호", start=datetime(2026, 11, 17, 9, 0))
-    rid = a.add_room("아리관306호")["id"]
+    a.add_room("아리관306호")
     net.connect(A1, "ANYANG_UNIV")
     net.degrade(A1, 0.6)
     p = P.resolve(P.validate({"room": "아리관306호", "when": {"type": "now"}, "steps": [{"do": "guard"}],

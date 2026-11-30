@@ -157,25 +157,6 @@ class Store:
                 (*ssids, since)).fetchall()
         return [r[0] for r in rows]
 
-    def save_place(self, rec: dict) -> int:
-        """캠퍼스 와이파이 지도 기록 (modes/campus.py)"""
-        from modes.campus import to_row
-        with self._lock, self._db:
-            cur = self._db.execute(
-                "INSERT INTO places (place,created_at,ssid,bssid,quality,down_mbps,gw_ms,school_quality,aps,fingerprint,"
-                "aps_info) VALUES (?,?,?,?,?,?,?,?,?,?,?)", to_row(rec))
-            return int(cur.lastrowid)
-
-    def places(self) -> list[dict]:
-        with self._lock:
-            rows = self._db.execute("SELECT * FROM places ORDER BY id").fetchall()
-        return [{k: r[k] for k in r.keys()} | {"fingerprint": json.loads(r["fingerprint"] or "{}"),
-                                               "aps_info": json.loads(r["aps_info"] or "{}")} for r in rows]
-
-    def delete_place_record(self, rec_id: int) -> bool:
-        with self._lock, self._db:
-            return self._db.execute("DELETE FROM places WHERE id = ?", (rec_id,)).rowcount > 0
-
     def save_comparison(self, before_run: str, after_run: str, data: dict) -> None:
         with self._lock, self._db:
             self._db.execute(

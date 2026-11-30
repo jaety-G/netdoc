@@ -30,10 +30,6 @@ def period_of(t: datetime) -> str:
     return "오전" if h < 12 else ("오후" if h < 18 else "저녁")
 
 
-def _dt(x) -> datetime:
-    return x if isinstance(x, datetime) else datetime.fromisoformat(str(x))
-
-
 def weight(obs: dict, now: datetime, period: str | None) -> float:
     w = float(obs.get("weight", 1.0))
     if period and obs.get("period") and obs["period"] != period:

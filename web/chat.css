@@ -203,15 +203,13 @@ button.ai:active { transform: scale(0.96); }
 .v-events li.fresh span, .v-events li.fresh time { animation: board-ink 1.6s steps(1) 1; }
 @keyframes board-ink { 0% { color: var(--color-ink); } 100% { color: inherit; } }
 
-.v-brain { margin-top: var(--space-md); font-size: var(--text-xs); color: var(--color-muted-on-ink); }
-.v-brain b { color: var(--color-paper); font-weight: 700; }
 
 /* 고치는 중: 판 아래에 따로 선 종이 (판 안에 넣지 않음) */
 .watch[data-mode="fix"] .trace { height: 120px; }
 /* 평소(실시간)에는 판 하나뿐이라 스크롤 없이. 고치는 중 종이가 붙어 길어질 때만 오른쪽 칸 안에서 스크롤 */
 .watch[data-mode="live"] { overflow: visible; }
 @media (max-height: 720px) and (min-width: 60.01rem) { .watch[data-mode="live"] .trace { height: 170px; } }   /* 낮은 노트북 화면에서도 판이 한 화면에 */
-.watch[data-mode="fix"] .v-events, .watch[data-mode="fix"] .v-brain { display: none; }
+.watch[data-mode="fix"] .v-events { display: none; }
 .sheet { padding: var(--space-lg); background: var(--color-paper-3); color: var(--color-ink); border: var(--rule-bar) solid var(--color-ink); }
 .sheet .now { font-size: var(--text-lg); }
 .sheet .verdict h2 { font-size: var(--text-xl); max-width: 24ch; }
@@ -235,7 +233,7 @@ button.secondary.text { width: auto; padding: 0 var(--space-sm); }
   .watch { position: static; order: -1; max-height: none; overflow: visible; }
   .vitals { padding: var(--space-md); }
   .trace { height: 120px; margin-top: var(--space-md); }
-  .v-events, .v-brain { display: none; }
+  .v-events { display: none; }
   .talk { min-height: 0; }
   .intro { margin-top: var(--space-md); }
 }

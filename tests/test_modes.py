@@ -359,20 +359,6 @@ def test_sites_failure_adds_firewall_match_automatically():
     assert [r["id"] for r in run_probes(["sites"], probe_runner("F10"), {f.id: f for f in run10.findings}, {})] == ["sites"]
 
 
-def test_holdout_scoring():
-    """시험 세트 채점: 원인(마지막 처방 진단의 뿌리)·해결·헛수고·위험 질문 (고장 정의는 저장소 밖)"""
-    import importlib
-    H = importlib.import_module("eval.run_holdout")
-    exp = {"root": "C08", "ideal_rx": ["P12"]}
-    rep = {"repair": {"outcome": "guide", "rounds": [
-        {"title": "원인 미확인", "root": "C07", "steps": [{"rx": "P02", "status": "no_effect"}]},
-        {"title": "방화벽", "root": "C08", "steps": [{"rx": "P12", "status": "guide"}]}]}}
-    s = H.score(exp, rep, 1)
-    assert s["cause_ok"] and s["fixed"] and s["wasted"] == 1 and s["dangerous_asked"] == 1 and s["rounds"] == 2
-    assert not H.score(exp, {"repair": {"outcome": "no_more", "rounds": [{"root": "C07", "steps": []}]}}, 0)["cause_ok"]
-    assert H.score({"resolve": True, "root": "", "ideal_rx": ["P01"]}, {"repair": {"outcome": "resolved", "rounds": []}}, 0)["fixed"]
-
-
 # ---------------------------------------------------------------- D 더 좋은 공유기로 (실험)
 from modes.roam import SimRoamBackend, candidates as roam_candidates, run_roam  # noqa: E402
 

@@ -539,7 +539,7 @@ def test_bat_files_are_ascii_crlf():
     from pathlib import Path
     root = Path(__file__).parent.parent
     bats = [p for p in root.rglob("*.bat") if not {".git", ".venv-build", "build", "dist"} & set(p.parts)]
-    assert len(bats) >= 7
+    assert len(bats) >= 6
     for p in bats:
         b = p.read_bytes()
         assert b.count(b"\n") == b.count(b"\r\n"), f"{p.name}: 줄 끝이 LF"

@@ -240,9 +240,6 @@ class AssistStore:
             r["data"] = json.loads(r["data"] or "{}")
         return rows
 
-    def clear_chat(self) -> None:
-        self._run("DELETE FROM chat")
-
     # ---------------------------------------------------------------- 시간표
     def timetable(self) -> list[dict]:
         return self._all("SELECT * FROM timetable ORDER BY day, start")

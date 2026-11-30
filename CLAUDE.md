@@ -24,7 +24,7 @@
 - 문서: `README.md`, `docs/설계_방향.md`, `docs/목적과_목표.md`, `docs/해야할_일.md`, `docs/검증_기록.md`, `docs/고장_목록.md`
 
 ## 실행·확인
-- 테스트: `python -m pytest` (전부 통과해야 함, 마지막 기준 390개 통과·1개 건너뜀)
+- 테스트: `python -m pytest` (전부 통과해야 함, 마지막 기준 382개 통과·1개 건너뜀)
 - 실행: `시작.bat`, exe 빌드: `build.bat` (PyInstaller, `netdoc.spec` — 새 모듈·웹 파일은 spec에도 추가)
 - Windows가 아닌 곳이나 `--sim`(`tools\가상캠퍼스.bat`, 8766번 포트)에서는 SimNet(가상 캠퍼스)·SimClock으로 동작
 
@@ -33,7 +33,7 @@
 - Gemini API 키는 절대 커밋 금지 (`ai_settings.json`은 gitignore). 키는 URL이 아니라 `x-goog-api-key` 헤더로.
   exe에 키를 넣지 않는다. 설정 GET은 가린 키만 돌려준다. `dist/NetDoc_data/ai_settings.json`의 키 값을 출력·인용하지 않는다.
 - 모든 PC 변경 명령은 gateway(화이트리스트·인자 검사·승인·백업)를 거친다.
-- 개인정보: 저장/연결 가능한 SSID만 기록, 핫스팟 이름은 저장 안 함 (`modes/campus.py` keepable).
+- 개인정보: 저장/연결 가능한 SSID만 기록, 핫스팟 이름은 저장 안 함 (`assist/net.py` normalize: 연결할 수 있는 공유기만 남김).
 - 커밋·푸시는 사용자가 직접 한다. Claude는 커밋 메시지를 `.git/NETDOC_MSG.txt`에 써 둔다.
   사용자는 `git add -A` → `git commit -F .git\NETDOC_MSG.txt` → `git push`.
 

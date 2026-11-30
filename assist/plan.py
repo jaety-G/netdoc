@@ -247,6 +247,3 @@ def needs_confirm(p: dict) -> bool:
     return bool((p.get("when") or {}).get("repeat") or p.get("keep_pin"))
 
 
-def changes_connection(p: dict) -> bool:
-    return any(s["do"] in ("connect_best", "connect", "pin", "release", "guard", "repair", "speedup", "wifi_on")
-               for s in p.get("steps") or [])

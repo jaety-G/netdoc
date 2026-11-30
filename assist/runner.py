@@ -90,10 +90,6 @@ class Runner:
             if t.thread:
                 t.thread.join(timeout)
 
-    def stop_all(self) -> None:
-        for t in self.active():
-            t.cancel_ev.set()
-
     # ---------------------------------------------------------------- 기록
     def _log(self, t: Task, text: str, kind: str = "log", tell: bool = False) -> None:
         t.log.append({"t": self.clock.now().strftime("%H:%M"), "text": text, "kind": kind})

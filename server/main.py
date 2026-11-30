@@ -49,14 +49,6 @@ class AiSettingsIn(BaseModel):
     external: bool | None = None
 
 
-class CampusIn(BaseModel):
-    kind: str = "recommend"         # record 여기 기록 / recommend 잘 터지는 곳 찾기
-    place: str = ""
-    mode: str = "live"
-    sim: str | None = None
-    use_llm: bool = True
-
-
 class AnswerIn(BaseModel):
     key: str
     yes: bool
@@ -119,39 +111,6 @@ def create_app(*, store: Store | None = None, llm: OllamaClient | None = None, r
     @app.get("/")
     def index():
         return FileResponse(WEB / "index.html")
-
-    @app.post("/api/campus")
-    def campus_start(body: CampusIn):
-        if body.mode == "live" and not netdoc_paths.LIVE:
-            raise HTTPException(400, "실제 기록은 Windows에서만 됩니다. 개발 도구에서 시뮬레이션을 고르세요")
-        try:
-            job = orch.start_campus(body.kind, body.place, body.mode, body.sim, body.use_llm)
-        except Busy as e:
-            raise HTTPException(409, {"message": "이미 진행 중입니다", "job_id": str(e)})
-        except ValueError as e:
-            raise HTTPException(400, str(e))
-        return {"job_id": job.id}
-
-    @app.get("/api/campus/places")
-    def campus_places():
-        from modes.campus import place_stats
-        from modes import apinfo
-        recs = store.places()
-        names = apinfo.labels(recs)
-        rows = []
-        for r in recs:
-            ann = ((r.get("aps_info") or {}).get(r.get("bssid") or "") or {}).get("name")
-            rows.append({k: v for k, v in r.items() if k not in ("fingerprint", "aps_info")}
-                        | {"label": apinfo.name_of(r.get("bssid"), names, ann),
-                           "nearby": len(r.get("aps_info") or {}) or r.get("aps")})
-        from modes.campus import ap_groups
-        return {"places": place_stats(recs), "records": rows, "groups": ap_groups(recs, names)}
-
-    @app.delete("/api/campus/records/{rec_id}")
-    def campus_delete(rec_id: int):
-        if not store.delete_place_record(rec_id):
-            raise HTTPException(404, "기록이 없어요")
-        return {"ok": True}
 
     @app.get("/api/ai/usage")
     def ai_usage():
