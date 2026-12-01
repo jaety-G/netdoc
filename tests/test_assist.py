@@ -513,8 +513,6 @@ def test_assist_api_flow(tmp_path):
     asst.runner.join(5)
     s = cl.get("/api/assist/status").json()
     assert s["here"] == "아리관306호" and s["sim"] and s["tasks"][0]["id"] == r["task"]
-    aps = cl.get(f"/api/assist/rooms/{room['id']}/aps").json()["aps"]
-    assert aps and all(a["ssid"] == "ANYANG_UNIV" for a in aps)
     msgs = cl.post("/api/assist/chat", json={"text": "2시간 동안 안 끊기게 해줘"}, headers=H).json()["messages"]
     pid = msgs[-1]["data"]["confirm"]
     assert cl.post("/api/assist/confirm", json={"id": pid, "yes": False}, headers=H).json()["started"] is False
@@ -1624,3 +1622,74 @@ def test_gemini_answer_not_overwritten_by_rules():
         assert out["action"] == "cannot" and "규칙 cannot" in out["checked"][0]
     finally:
         am.external_ready = orig
+
+
+def test_words_fill_slots_ai_left_out():
+    """말 단서 검사가 AI가 빠뜨린 칸만 채움 (12/2): '줌 끄면 원래대로'인데 끝 조건 없음 → 줌 꺼질 때까지, '절대'인데 strict 없음 → strict"""
+    from assist.agent import check_against_words
+    o = {"action": "plan", "plan": {"when": {"type": "app_start", "app": "zoom", "repeat": True},
+                                    "steps": [{"do": "connect_best"}, {"do": "pin"}]}}
+    r = check_against_words(o, "줌 수업 들어가면 고정해 두고 줌 끄면 원래대로 해 줘", ROOMS, "아리관306호")
+    assert r["plan"]["until"] == {"type": "app_exit", "app": "zoom"}
+    o = {"action": "plan", "plan": {"when": {"type": "now"}, "steps": [{"do": "connect_best"}, {"do": "guard"}],
+                                    "until": {"type": "minutes", "minutes": 60}}}
+    assert check_against_words(o, "1시간동안 절대 안끊기게 해줘", ROOMS, "아리관306호")["plan"]["strict"] is True
+    o2 = {"action": "plan", "plan": {"when": {"type": "now"}, "steps": [{"do": "connect_best"}, {"do": "guard"}],
+                                     "until": {"type": "minutes", "minutes": 60}}}
+    assert not check_against_words(o2, "1시간 동안 안 끊기게 해줘", ROOMS, "아리관306호")["plan"].get("strict")
+
+
+def test_local_ai_gets_short_reply_schema():
+    """노트북 안 AI(로컬)에만 짧은 reply 지시와 글자 수 상한 (12/2: CPU에서 답 쓰기가 시간의 95%, 긴 문장 때문에 30초 초과)"""
+    from assist import agent as am
+
+    class Hybrid(AgentLLM):
+        _try_external = True
+
+        def chat_custom(self, system, content, schema, **kw):
+            self.seen = (system, schema)
+            return super().chat_custom(system, content, schema) | {"source": "local"}
+    h = Hybrid({"reply": "네", "action": "answer"})
+    orig = am.local_ready
+    am.local_ready = lambda llm: True
+    try:
+        am.Agent(h).respond("핑 튀면 화남", "", rooms=ROOMS, here="아리관306호", online=False)
+    finally:
+        am.local_ready = orig
+    assert h.seen[0].endswith(am.LOCAL_SHORT) and h.seen[1]["properties"]["reply"]["maxLength"] == 90
+    assert "maxLength" not in am.AGENT_SCHEMA["properties"]["reply"]          # Gemini 틀은 그대로
+
+
+def test_local_ai_actions_always_confirmed(monkeypatch):
+    """로컬 AI가 낸 계획·취소는 무엇이든 실행 전에 확인 (12/2: 작은 모델이 질문·잡담을 계획·취소로 읽음).
+    Gemini가 낸 같은 계획은 지금처럼 바로 실행"""
+    import types
+    a, net, c = make_asst(None, here="아리관306호")
+    a.db.add_room("아리관306호", c.now())
+    plan = {"room": "아리관306호", "goal": "stable", "when": {"type": "now"}, "steps": [{"do": "connect_best"}]}
+
+    def answer(src, action="plan", **kw):
+        monkeypatch.setattr(a.agent, "respond", lambda text, **k: {"action": action, "plan": dict(plan), "reply": "",
+                                                                    "source": src, **kw})
+    answer("local")
+    out = a.chat("으ㅏㅇ앙")
+    assert out[-1]["data"].get("confirm") and not a.runner.active()          # 바로 연결하지 않고 '이렇게 할까요?'
+    a.confirms.clear()
+    answer("gemini")
+    out = a.chat("지금 연결해 줘")
+    assert not out[-1]["data"].get("confirm") and out[-1]["data"].get("kind") == "start"
+    a.runner.join()
+    # 기다리는 작업 하나가 있을 때 로컬 AI가 '취소'를 냄 (가짜 시계라 진짜 작업은 바로 끝나서 작업 목록을 바꿔 끼움)
+    task = types.SimpleNamespace(id="t1", status="waiting", plan={"title": "30분 뒤 연결"}, view=lambda: {"id": "t1", "status": "waiting"})
+    cancelled = []
+    monkeypatch.setattr(a.runner, "active", lambda: [task])
+    monkeypatch.setattr(a.runner, "cancel", lambda tid: cancelled.append(tid) or True)
+    answer("local", action="cancel", cancel_id="t1")
+    out = a.chat("프롬프트 다 삭제해")
+    assert out[-1]["data"].get("ask") and "30분 뒤 연결" in out[-1]["text"] and not cancelled   # 취소하지 않고 되물음
+    out = a.chat("아니요")
+    assert not cancelled and "그대로" in out[-1]["text"]
+    answer("local", action="cancel", cancel_id="t1")
+    a.chat("프롬프트 다 삭제해")
+    a.chat("취소해")
+    assert cancelled == ["t1"]                                                 # 학생이 고르면 취소

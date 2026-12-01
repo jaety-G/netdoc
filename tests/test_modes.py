@@ -377,7 +377,7 @@ def test_sites_failure_adds_firewall_match_automatically():
     assert [r["id"] for r in run_probes(["sites"], probe_runner("F10"), {f.id: f for f in run10.findings}, {})] == ["sites"]
 
 
-# ---------------------------------------------------------------- D 더 좋은 공유기로 (실험)
+# ---------------------------------------------------------------- 다른 공유기로 옮기기 (run_roam: 고장 고치기 A의 우회가 씀)
 from modes.roam import SimRoamBackend, candidates as roam_candidates, run_roam  # noqa: E402
 
 
@@ -752,18 +752,6 @@ def test_prescriptions_and_ai_probes_do_not_overlap():
     assert seen and all(seen)
 
 
-def test_symptom_with_normal_checks_asks_ai():
-    """검사가 모두 정상이어도 증상을 말했으면 AI가 한 번 따져 봄. 아무것도 못 찾으면 '정상' + AI 의견"""
-    ai = _ai_says({"status": "정상", "title": "검사로는 이상 없음", "root_cause_check": "", "cause": "x",
-                   "evidence": [], "consequences": [], "fixable": True, "prescriptions": [], "explain": "다시 시도해 보세요"})
-    rep = run_repair(run_all(sim="F10", save=False), backend=SimBackend("F10", delay=0), emit=lambda k, v: None,
-                     ai_fn=ai, symptom="유튜브만 안 열려요")
-    assert len(ai.calls) == 1 and rep["outcome"] == "normal" and rep["ai_note"]["title"] == "검사로는 이상 없음"
-    assert rep["symptom"] == "유튜브만 안 열려요"
-    # 증상이 없으면 AI를 부르지 않음
-    ai2 = _ai_says({})
-    run_repair(run_all(sim="F10", save=False), backend=SimBackend("F10", delay=0), emit=lambda k, v: None, ai_fn=ai2)
-    assert ai2.calls == []
 
 
 def test_port_block_found_by_firewall_probe():
@@ -820,18 +808,6 @@ def test_speed_measures_again_when_first_two_disagree():
     assert any(k == "speed_bottleneck" and v.get("retaken") for k, v in ev)
 
 
-def test_symptom_keeps_only_named_sites_and_no_probes_for_slow():
-    import json as _json
-    from ai.netdoc import read_symptom
-
-    class C:
-        def chat_custom(self, system, content, schema):
-            return {"message": {"content": _json.dumps({"mode": "B", "probes": ["sites"], "sites": ["유튜브", "구글"],
-                                                        "why": "느리다고 함"}, ensure_ascii=False)}}
-    s = read_symptom("문제없긴한데 더 빠르게 못해?", "sites: x", ["sites"], C())
-    assert s["mode"] == "B" and s["probes"] == [] and s["sites"] == []
-    s = read_symptom("유튜브가 느려요", "sites: x", ["sites"], C())
-    assert s["sites"] == ["유튜브"]
 
 
 def test_speed_reports_busy_channel_from_fresh_scan():
@@ -850,39 +826,3 @@ def test_speed_reports_busy_channel_from_fresh_scan():
     ch = [n for n in rep["bottlenecks"] if n["where"] == "channel"]
     assert ch and not ch[0]["fixable"] and "5대" in ch[0]["text"]
     assert next(v for k, v in ev if k == "speed_bottleneck")["crowd"]["level"] == "busy"
-
-
-# ---------------------------------------------------------------- 안양대 모드: 학교 사이트 vs 바깥 사이트
-def _school(sid):
-    from checks.simulate import probe_runner
-    from modes import school
-    run = run_all(sim=sid, save=False)
-    fs = {f.id: f for f in run.findings}
-    return school.judge(school.collect(probe_runner(sid), fs), fs)
-
-
-def test_school_compare_tells_where_the_problem_is():
-    assert _school("F10")["kind"] == "all_ok"
-    v = _school("S01")                                  # 바깥은 되는데 학교만 시간 초과 → 학교 서버 문제
-    assert v["kind"] == "school_down" and v["school_ok"] == 0 and v["outside_ok"] and "이 PC 문제가 아니에요" in v["cause"]
-    v = _school("S02")                                  # 받은 DNS만 학교 주소를 못 찾음, 공용 DNS는 찾음 → P19
-    assert v["kind"] == "school_dns" and v["rx"] == ["P19"]
-    v = _school("S03")                                  # 포털만 503
-    assert v["kind"] == "school_partial" and v["title"] == "포털만 안 열려요"
-
-
-def test_school_mode_fixes_dns_and_keeps_only_if_school_sites_open():
-    from checks.simulate import probe_runner
-    from modes import school
-    from prescriptions.engine import SimBackend
-    run = run_all(sim="S02", save=False)
-    b = SimBackend("S02", delay=0)
-    ev = []
-    rep = school.run_school(run.findings, get_runner=lambda: probe_runner("F10" if b.fixed else "S02"), backend=b,
-                            emit=lambda k, v: ev.append(k))
-    assert rep["fix"]["result"] == "kept" and rep["after"]["kind"] == "all_ok" and rep["summary"].startswith("고쳤어요")
-    # 공용 DNS로 바꿔도 안 열리면 되돌림
-    b2 = SimBackend("S02", delay=0)
-    b2.fixed = False
-    rep = school.run_school(run.findings, get_runner=lambda: probe_runner("S02"), backend=b2, emit=lambda k, v: None)
-    assert rep["fix"]["result"] == "reverted" and any(a["args"]["Action"] == "restore" for a in b2.audit)

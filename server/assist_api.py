@@ -164,14 +164,6 @@ def make_router(get_assistant) -> APIRouter:
         except KeyError:
             raise HTTPException(404, "없는 강의실")
 
-    @r.get("/rooms/{room_id}/aps")
-    def aps(room_id: int, goal: str = "stable"):
-        return A().ranking(room_id, goal)
-
-    @r.get("/tasks")
-    def tasks():
-        return {"tasks": A().runner.views()}
-
     @r.post("/tasks/{task_id}/cancel")
     def cancel(task_id: str):
         if not A().runner.cancel(task_id):

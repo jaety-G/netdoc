@@ -1,9 +1,8 @@
-"""진단 오케스트레이터: 기본 검사 → 규칙 판정 → AI 진단 → 병합 → 저장.
+"""고장 고치기(A)·속도 개선(B) 실행기: 기본 검사 → 규칙 판정 → 처방(백업·적용·확인·되돌림) → 필요하면 AI 정밀 진단·우회.
 
-화면은 이벤트를 차례로 받는다 (SSE):
-  start → check ×10 → checks_done → rule → (ai_start → ai | ai_fail | ai_skip) → done
-규칙 결과가 먼저 나가므로 AI가 느리거나 실패해도 화면은 바로 원인을 보여준다.
-화면의 큰 진단명은 규칙 기준, 처방 후보는 AI가 성공하면 AI 선택(카탈로그 검증 후), 아니면 규칙 선택.
+채팅에서 '인터넷이 안 돼'(A), '설정까지 고쳐 줘'(B)를 부탁하면 start_auto로 시작하고, 화면은 이벤트를 차례로 받는다 (SSE):
+  start → check ×10 → checks_done → auto_round·rx (A) / speed_* (B) → done
+규칙이 원인을 확정하면 규칙 처방을 쓰고, AI는 규칙이 '짐작'일 때만 원인과 추가 검사를 고른다.
 """
 from __future__ import annotations
 
@@ -18,7 +17,7 @@ from netdoc_cancel import JobCancelled
 from ai.netdoc import Cancelled, LLMUnavailable, OllamaClient, diagnose
 from gateway import Gateway
 from checks.diagnose import rule_diagnosis
-from checks.models import Status
+
 from checks.runner import CHECKS, run_all
 from checks.simulate import SCENARIOS
 from checks.summary import llm_text, overall
@@ -28,7 +27,6 @@ from prescriptions import engine
 from storage import Store
 
 SIM_DELAY_SEC = 0.25          # 시뮬레이션에서도 검사가 하나씩 끝나는 모습이 보이게
-DEFAULT_LLM_SEC = 45          # 기록이 없을 때 AI 답변 예상 시간 (사전 테스트 40~50초)
 CONFIRM_WAIT_SEC = 120        # 자동 모드에서 P22·P23 허락을 기다리는 시간. 답이 없으면 '안 함'
 
 
@@ -48,12 +46,11 @@ class Job:
         self._lock = threading.Lock()
         self._asks: dict[str, dict] = {}
         self.net_lock = threading.Lock()     # 설정을 바꾸는 처방과 AI 추가 검사가 겹치지 않게
-        self.symptom: dict | None = None     # 한 줄 증상을 AI가 읽은 결과
         self.cancel_ev = threading.Event()   # 화면의 취소 버튼 (netdoc_cancel)
         self.changing = False                # 설정을 바꾸기 시작했는지: 그 뒤로는 끊지 않고 처방 사이에서 멈춤
         self._cancel_raised = False
 
-    CHANGE_EVENTS = ("apply_start", "speed_try", "roam_try", "school_fix", "rx")
+    CHANGE_EVENTS = ("apply_start", "speed_try", "roam_try", "rx")
     NO_RAISE = ("done", "failed", "cancelled", "cancel_request")
 
     def cancel(self) -> dict:
@@ -147,7 +144,6 @@ class Orchestrator:
         self.current: Job | None = None
         self._lock = threading.Lock()
         self._ai = {"state": "unknown", "detail": "", "warm_sec": None}
-        self.sessions: dict[str, dict] = {}     # 이번 실행에서 진단한 기록 (처방은 여기 있는 진단에만)
         self.version = ""
 
     # ---------------------------------------------------------- AI 상태
@@ -197,33 +193,12 @@ class Orchestrator:
                 self._ai.update(state="error", detail=f"예열 실패: {e}")
         threading.Thread(target=work, name="llm-warmup", daemon=True).start()
 
-    def llm_estimate_sec(self) -> int:
-        ms = self.store.recent_llm_ms()
-        return round(sum(ms) / len(ms) / 1000) if ms else DEFAULT_LLM_SEC
-
     # ---------------------------------------------------------- 진단
-    def start(self, mode: str = "live", sim: str | None = None, use_llm: bool = True) -> Job:
-        if mode == "sim" and (not sim or sim.upper() not in SCENARIOS):
-            raise ValueError(f"시나리오를 골라야 함: {', '.join(SCENARIOS)}")
-        if mode not in ("live", "sim"):
-            raise ValueError(f"모드 오류: {mode}")
-        with self._lock:
-            if self.current and not self.current.done:
-                raise Busy(self.current.id)
-            job = Job({"mode": mode, "sim": sim.upper() if sim else None, "use_llm": use_llm})
-            self.jobs[job.id] = job
-            self.current = job
-        threading.Thread(target=self._work, args=(job,), name=f"job-{job.id}", daemon=True).start()
-        return job
-
     # ---------------------------------------------------------- 자동 모드 (버튼 하나 = 승인)
     def start_auto(self, mode: str = "A", run_mode: str = "live", sim: str | None = None, use_llm: bool = True,
-                   *, backend=None, symptom: str = "") -> Job:
-        symptom = " ".join(str(symptom or "").split())[:120]
-        if mode not in ("A", "B", "S", "D", "auto"):
-            raise ValueError(f"없는 자동 모드: {mode} (A 연결 복구, B 속도 개선, S 안양대 사이트, auto 증상으로 고르기, D 더 좋은 공유기로 (실험))")
-        if mode == "auto" and not symptom:
-            raise ValueError("증상을 한 줄로 적어 주세요")
+                   *, backend=None) -> Job:
+        if mode not in ("A", "B"):
+            raise ValueError(f"없는 자동 모드: {mode} (A 연결 복구, B 속도 개선)")
         if run_mode == "sim" and (not sim or sim.upper() not in SCENARIOS):
             raise ValueError(f"시나리오를 골라야 함: {', '.join(SCENARIOS)}")
         if run_mode not in ("live", "sim"):
@@ -232,7 +207,7 @@ class Orchestrator:
             if self.current and not self.current.done:
                 raise Busy(self.current.id)
             job = Job({"kind": "auto", "auto": mode, "mode": run_mode, "sim": sim.upper() if sim else None,
-                       "use_llm": use_llm, "symptom": symptom})
+                       "use_llm": use_llm})
             self.jobs[job.id] = job
             self.current = job
         threading.Thread(target=self._auto_work, args=(job, backend), name=f"auto-{job.id}", daemon=True).start()
@@ -252,11 +227,6 @@ class Orchestrator:
 
     PROBE_STAGES = 3      # AI 정밀 진단: 처음 고른 검사 + 결과를 보고 이어서 고르기 최대 2번
 
-    @staticmethod
-    def _sym_text(job: Job) -> str:
-        s = job.params.get("symptom")
-        return f"\n[사용자가 말한 증상]\n{s}" if s else ""
-
     def _deep(self, job: Job, findings, history, run, cancel=None) -> str:
         """AI 정밀 진단 1단계: AI가 원인 후보를 세우고 추가 검사(읽기 전용)를 골라 실행. 결과를 보고 더 볼 검사를
         이어서 고르거나 멈춘다 (최대 PROBE_STAGES단계). 결과 글을 돌려준다."""
@@ -270,15 +240,13 @@ class Orchestrator:
             if cancel is not None and cancel.is_set():
                 raise Cancelled()
         job.emit("auto_probe_start", {})
-        base = llm_text(findings) + self._sym_text(job) + history_text(history)
+        base = llm_text(findings) + history_text(history)
         plan = plan_probes(base, probe.catalog_text(), list(probe.PROBES), self.llm, cancel=cancel)
         check()
-        forced = [i for i in ((job.symptom or {}).get("probes") or []) if i in probe.PROBES]
-        if not plan and not forced:
+        if not plan:
             job.emit("auto_probe_plan", {"ok": False})
             return ""
-        plan = plan or {"hypotheses": [], "probes": [], "why": "말씀하신 증상에 맞춰 고른 검사"}
-        plan["probes"] = list(dict.fromkeys(forced + plan["probes"]))[:probe.MAX_PROBES]
+        plan["probes"] = list(dict.fromkeys(plan["probes"]))[:probe.MAX_PROBES]
         job.emit("auto_probe_plan", {"ok": True, **plan, "names": [probe.PROBES[i][0] for i in plan["probes"]]})
         if job.params["mode"] == "sim":
             runner = probe_runner(job.params["sim"])
@@ -339,7 +307,7 @@ class Orchestrator:
                                                     "prescriptions": after["prescriptions"]})
                     return {"ok": True, "result": after | {"source": "probe"}, "warnings": [], "attempts": 0}
             try:
-                ai = diagnose(findings, self.llm, history=history, extra=self._sym_text(job) + extra, cancel=cancel)
+                ai = diagnose(findings, self.llm, history=history, extra=extra, cancel=cancel)
             except LLMUnavailable as e:
                 ai = {"ok": False, "error": str(e), "attempts": 1, "duration_ms": 0}
             if ai.get("cancelled"):
@@ -356,100 +324,11 @@ class Orchestrator:
             """처방이 없는 원인: AI가 사용자용 안내(원인·근거·직접 고치는 단계)를 쓴다"""
             if not hasattr(self.llm, "chat_custom"):
                 return None
-            return write_guide(llm_text(findings) + self._sym_text(job) + st["extra"] + history_text(history),
+            return write_guide(llm_text(findings) + st["extra"] + history_text(history),
                                diag, self.llm)
         fn.cancellable = True
         fn.guide = guide
         return fn
-
-    def _school_work(self, job: Job, run, backend=None) -> None:
-        """안양대 모드: (내 연결이 끊겼으면 연결 복구 먼저) → 학교 사이트·바깥 사이트 비교 → 학교 주소만 못 찾으면 공용 DNS
-        → AI가 결과를 보고 할 일을 씀 (학교 서버 장애면 이 PC에서 할 수 있는 것과 없는 것)"""
-        from checks.simulate import probe_runner
-        from modes import school
-        p = job.params
-        sim = p["mode"] == "sim"
-        if backend is None:
-            backend = engine.SimBackend(p["sim"], delay=engine.SIM_DELAY) if sim else engine.LiveBackend(run.context)
-        if sim:
-            get_runner = lambda: probe_runner("F10" if getattr(backend, "fixed", False) else p["sim"])   # noqa: E731
-        else:
-            gw = Gateway()
-            get_runner = lambda: (lambda cmd, **a: gw.run(cmd, requester="rule", **a).data)                 # noqa: E731
-        rep_a, last = None, run
-        first = rule_diagnosis(run.findings)
-        web_dead = any(f.id == "C07" and f.status.value in ("problem", "error") for f in run.findings)
-        if first["status"] == "문제" and web_dead:
-            # 바깥 사이트도 안 되면 학교 문제가 아니라 내 연결 문제: 연결 복구(A)부터
-            n = {"i": 0}
-
-            def confirm(rx, why):
-                n["i"] += 1
-                return job.ask(f"{rx}-{n['i']}", {"rx": rx, "name": engine.CATALOG[rx].name, "why": why})
-            ai_fn = self._ai_fn(job, run)
-            rep_a = run_repair(run, backend=backend, emit=job.emit, ai_fn=ai_fn, confirm=confirm, store=self.store,
-                               version=self.version, guide_fn=getattr(ai_fn, "guide", None), net_lock=job.net_lock)
-            last = rep_a.pop("last_run")
-        srep = school.run_school(last.findings, get_runner=get_runner, backend=backend, emit=job.emit)
-        v = srep["after"]
-        # AI가 비교 결과를 보고 사용자가 할 일을 씀 (학교 서버 쪽 문제는 넷닥이 고칠 수 없으니 무엇을 하면 되는지)
-        if v["kind"] not in ("all_ok",) and not (srep.get("fix") or {}).get("result") == "kept" \
-                and p["use_llm"] and self.ai_status()["state"] not in ("off", "no_model") and hasattr(self.llm, "chat_custom"):
-            from ai.netdoc import write_guide
-            job.emit("auto_guide_start", {"title": v["title"]})
-            try:
-                g = write_guide(llm_text(last.findings) + self._sym_text(job) + "\n[안양대 사이트 비교]\n" + school.text(v),
-                                {"title": v["title"], "cause": v["cause"]}, self.llm)
-            except Exception:
-                g = None
-            if g:
-                g["model"] = getattr(self.llm, "model", "")
-                srep["ai_guide"] = g
-                job.emit("auto_guide", g)
-        rep = {"repair": rep_a, "speed": None, "mode": "S", "school": srep}
-        if last.run_id != run.run_id:
-            d = rule_diagnosis(last.findings)
-            self.sessions[last.run_id] = {"run": last, "final": d | {"rule": d, "ai": None, "prescriptions_source": "rule"},
-                                          "mode": p["mode"], "sim": p["sim"], "applied": False}
-        job.final = rep
-        self._save_auto(job, rep)
-        job.emit("done", {"kind": "auto", "report": rep, "run_id": last.run_id, "total_ms": job.elapsed_ms()})
-
-    def _read_symptom_async(self, job: Job):
-        """한 줄 증상을 AI가 읽어 A/B와 먼저 볼 추가 검사를 고른다 (검사 10가지와 동시에, AI가 없으면 낱말 규칙)"""
-        text = job.params.get("symptom")
-        if not text:
-            return None
-        from ai.netdoc import read_symptom
-        from modes import probe
-        llm = self.llm if job.params["use_llm"] and self.ai_status()["state"] not in ("off", "no_model") else None
-        job.emit("auto_symptom_start", {"text": text, "ai": llm is not None})
-
-        def work():
-            try:
-                job.symptom = read_symptom(text, probe.catalog_text(), list(probe.PROBES), llm)
-            except Exception:  # 읽기가 실패해도 낱말 규칙으로
-                from ai.netdoc import symptom_fallback
-                job.symptom = symptom_fallback(text)
-        th = threading.Thread(target=work, daemon=True)
-        th.start()
-        return th
-
-    def _apply_symptom(self, job: Job, run) -> None:
-        from ai.netdoc import symptom_fallback
-        p = job.params
-        sym = job.symptom or symptom_fallback(p["symptom"])
-        job.symptom = sym
-        mode = sym["mode"]
-        # 검사에서 고장이 나왔으면 '느려요'라고 해도 연결 복구부터 (B도 고장이 있으면 A부터 하지만, 화면 단계를 맞추려고)
-        if mode == "B" and rule_diagnosis(run.findings)["status"] == "문제":
-            mode, why = "A", "검사에서 고장이 나와 연결 복구부터 해요"
-        else:
-            why = sym.get("why") or ""
-        if p["auto"] == "auto":
-            p["auto"] = mode
-        job.emit("auto_symptom", {"text": p["symptom"], "mode": p["auto"], "why": why, "source": sym.get("source"),
-                                  "probes": sym.get("probes") or [], "sites": sym.get("sites") or []})
 
     def _plan_fn(self, job: Job):
         from ai.netdoc import plan_speed
@@ -468,25 +347,7 @@ class Orchestrator:
         try:
             job.emit("start", {"mode": p["mode"], "sim": p["sim"], "use_llm": p["use_llm"], "auto": p["auto"],
                                "checks": [{"id": c.ID, "name": c.NAME} for c in CHECKS]})
-            sym_th = self._read_symptom_async(job)       # 한 줄 증상: 검사와 동시에 AI가 읽음
             run = self._checks(job)
-            if sym_th is not None:
-                sym_th.join(timeout=150)
-                self._apply_symptom(job, run)
-            if p["auto"] == "S":       # 안양대 모드: 학교 사이트와 바깥 사이트 비교 (modes/school.py)
-                self._school_work(job, run, backend)
-                return
-            if p["auto"] == "D":       # 실험 기능: 더 좋은 공유기로 옮기기 (modes/roam.py)
-                from modes import roam
-                if backend is None:
-                    backend = (roam.SimRoamBackend(p["sim"], delay=engine.SIM_DELAY) if p["mode"] == "sim"
-                               else roam.LiveRoamBackend(run.context))
-                rep = {"repair": None, "speed": None, "mode": "D",
-                       "roam": roam.run_roam(run.findings, backend=backend, emit=job.emit, store=self.store)}
-                job.final = rep
-                self._save_auto(job, rep)
-                job.emit("done", {"kind": "auto", "report": rep, "run_id": run.run_id, "total_ms": job.elapsed_ms()})
-                return
             if backend is None:
                 if p["auto"] == "B":
                     backend = (speed_mode.SimSpeedBackend(p["sim"], delay=engine.SIM_DELAY) if p["mode"] == "sim"
@@ -511,7 +372,7 @@ class Orchestrator:
                 ai_fn = self._ai_fn(job, run)
                 rep = run_repair(run, backend=backend, emit=job.emit, ai_fn=ai_fn, confirm=confirm,
                                  store=self.store, version=self.version, guide_fn=getattr(ai_fn, "guide", None),
-                                 net_lock=job.net_lock, symptom=p.get("symptom") or "")
+                                 net_lock=job.net_lock)
                 last = rep.pop("last_run")
                 # PC 밖 문제라 못 고쳤으면 다른 공유기로 우회해 본다 (학교 실제 PC 11/9: 공유기만 바꿔 8.7 → 66Mbps)
                 from modes import roam
@@ -544,11 +405,6 @@ class Orchestrator:
                 else:
                     job.emit("speed_skip", {"reason": "인터넷이 연결되지 않아 속도를 잴 수 없어요"})
             rep = {"repair": rep, "speed": speed_rep, "mode": p["auto"]}
-            if last.run_id != run.run_id:
-                d = rule_diagnosis(last.findings)
-                self.sessions[last.run_id] = {"run": last, "final": d | {"rule": d, "ai": None,
-                                                                          "prescriptions_source": "rule"},
-                                              "mode": p["mode"], "sim": p["sim"], "applied": False}
             job.final = rep
             self._save_auto(job, rep)
             job.emit("done", {"kind": "auto", "report": rep, "run_id": last.run_id, "total_ms": job.elapsed_ms()})
@@ -561,7 +417,7 @@ class Orchestrator:
 
     KEEP = ("auto_ai", "auto_probe_plan", "auto_probe", "auto_round", "auto_confirm", "speed_measure", "speed_plan",
             "speed_result", "speed_bottleneck", "speed_retry", "roam_start", "roam_measure", "roam_result",
-            "roam_release", "auto_symptom", "school_compare", "school_fix", "auto_probe_followup", "auto_ai_bg", "auto_ai_cancel", "auto_guide",
+            "roam_release", "auto_probe_followup", "auto_ai_bg", "auto_ai_cancel", "auto_guide",
             "failed", "cancel_request", "cancelled")
 
     def _save_auto(self, job: Job, rep: dict) -> None:
@@ -593,108 +449,3 @@ class Orchestrator:
         job.emit("checks_done", {"run_id": run.run_id, "duration_ms": run.duration_ms, "overall": ov.value,
                                  "notes": run.notes, "llm_input": llm_text(run.findings)})
         return run
-
-    # ---------------------------------------------------------- 처방
-    def start_apply(self, run_id: str, rx_ids: list[str], *, backend=None) -> Job:
-        sess = self.sessions.get(run_id)
-        if not sess:
-            raise ValueError("이번 실행에서 진단한 기록에만 처방을 적용할 수 있습니다. 다시 진단해 주세요")
-        if sess["applied"]:
-            raise ValueError("이미 처방을 적용한 진단입니다. 다시 진단한 뒤 적용해 주세요")
-        final = sess["final"]
-        proposed = (set(final.get("prescriptions") or []) | set((final.get("rule") or {}).get("prescriptions") or [])
-                    | set(final.get("ai_prescriptions") or []))
-        rx_ids = [r for r in dict.fromkeys(rx_ids)]
-        extra = [r for r in rx_ids if r not in proposed]
-        if not rx_ids:
-            raise ValueError("적용할 처방을 하나 이상 고르세요")
-        if extra:
-            raise ValueError(f"진단에서 제안하지 않은 처방은 적용할 수 없습니다: {', '.join(extra)}")
-        with self._lock:
-            if self.current and not self.current.done:
-                raise Busy(self.current.id)
-            job = Job({"kind": "apply", "run_id": run_id, "rx": rx_ids})
-            self.jobs[job.id] = job
-            self.current = job
-            sess["applied"] = True
-        if backend is None:
-            backend = (engine.SimBackend(sess["sim"]) if sess["mode"] == "sim"
-                       else engine.LiveBackend(sess["run"].context))
-        threading.Thread(target=self._apply_work, args=(job, sess, backend), name=f"apply-{job.id}",
-                         daemon=True).start()
-        return job
-
-    def _apply_work(self, job: Job, sess: dict, backend) -> None:
-        netdoc_cancel.bind(job.cancel_ev)
-        try:
-            run = sess["run"]
-            out = engine.execute(job.params["rx"], run_id=run.run_id, findings=run.findings, final=sess["final"],
-                                 backend=backend, emit=job.emit, store=self.store,
-                                 chosen_by=engine.chosen_by_map(sess["final"]), version=self.version)
-            after = out["after_run"]
-            ad = out["compare"]["after"]["diagnosis"]
-            if out["compare"].get("rechecked"):
-                self.sessions[after.run_id] = {"run": after, "final": ad | {"rule": ad, "ai": None,
-                                                                             "prescriptions_source": "rule"},
-                                               "mode": sess["mode"], "sim": sess["sim"], "applied": False}
-            job.emit("done", {"kind": "apply", "steps": out["steps"], "compare": out["compare"],
-                              "after_run_id": after.run_id, "total_ms": job.elapsed_ms()})
-        except JobCancelled:
-            job.emit("cancelled", {"changing": job.changing})
-        except Exception as e:
-            job.emit("failed", {"message": f"{type(e).__name__}: {e}"})
-        finally:
-            job.done = True
-
-    def _work(self, job: Job) -> None:
-        p = job.params
-        netdoc_cancel.bind(job.cancel_ev)
-        try:
-            job.emit("start", {"mode": p["mode"], "sim": p["sim"], "use_llm": p["use_llm"],
-                               "checks": [{"id": c.ID, "name": c.NAME} for c in CHECKS]})
-            run = self._checks(job)
-            ov = overall(run.findings)
-
-            rule = rule_diagnosis(run.findings)
-            self.store.save_diagnosis(run.run_id, "rule", result=rule)
-            job.emit("rule", rule)
-
-            ai = None
-            if not p["use_llm"]:
-                job.emit("ai_skip", {"reason": "AI 진단을 끈 상태 (규칙만)"})
-            elif ov == Status.NORMAL:
-                job.emit("ai_skip", {"reason": "모든 검사가 정상이라 AI 진단을 생략"})
-            else:
-                st = self.ai_status()
-                if st["state"] in ("off", "no_model"):
-                    job.emit("ai_fail", {"error": st["detail"], "attempts": 0})
-                else:
-                    job.emit("ai_start", {"estimate_sec": self.llm_estimate_sec(), "warm": st["state"] == "ready"})
-                    try:
-                        ai = diagnose(run.findings, self.llm)
-                    except LLMUnavailable as e:
-                        ai = {"ok": False, "error": str(e), "attempts": 1, "duration_ms": 0}
-                    self.store.save_diagnosis(
-                        run.run_id, "llm", ok=ai["ok"], result=ai.get("result"), warnings=ai.get("warnings"),
-                        errors=ai.get("errors"), raw_text=ai.get("raw", ""), attempts=ai.get("attempts", 0),
-                        duration_ms=ai.get("duration_ms", 0), model=self.llm.model, stats=ai.get("stats"))
-                    if ai["ok"]:
-                        self._ai.update(state="ready", detail="준비됨")
-                        job.emit("ai", {k: ai.get(k) for k in ("result", "warnings", "attempts", "errors",
-                                                                "duration_ms", "stats")})
-                    else:
-                        job.emit("ai_fail", {"error": ai.get("error"), "errors": ai.get("errors", []),
-                                             "attempts": ai.get("attempts")})
-
-            final = merge(rule, ai)
-            self.store.save_diagnosis(run.run_id, "final", result=final, rule_only=final["ai"] is None)
-            job.final = final
-            self.sessions[run.run_id] = {"run": run, "final": final, "mode": p["mode"], "sim": p["sim"],
-                                         "applied": False}
-            job.emit("done", final | {"run_id": run.run_id, "total_ms": job.elapsed_ms()})
-        except JobCancelled:
-            job.emit("cancelled", {"changing": job.changing})
-        except Exception as e:
-            job.emit("failed", {"message": f"{type(e).__name__}: {e}"})
-        finally:
-            job.done = True

@@ -35,6 +35,11 @@ AGENT_SCHEMA = {
     },
     "required": ["reply", "action"],
 }
+# 노트북 안 AI(로컬)는 CPU에서 1초에 약 7토큰을 써서 답이 길면 LOCAL_CHAT_SEC(30초)를 넘김 (12/2 실측: 시간의 95%가 답 쓰기,
+# 긴 reply 문장 88~145토큰 → 11~22초, 때로 30초 초과). 그래서 로컬에만 짧은 reply를 지시하고 글자 수 상한을 둠 (가장 긴 경우 22 → 15초)
+LOCAL_SHORT = "\n- (노트북 안 AI) reply는 존댓말 한 문장, 30자 안팎으로 짧게. 지금 연결 상태를 다시 설명하지 않는다."
+LOCAL_SCHEMA = {**AGENT_SCHEMA, "properties": {**AGENT_SCHEMA["properties"],
+                                               "reply": {**AGENT_SCHEMA["properties"]["reply"], "maxLength": 90}}}
 
 AGENT_SYSTEM = """너는 '넷닥'(네트워크 닥터), 대학생 노트북의 와이파이를 돌보는 AI다. 학생의 말을 듣고 (1) 기록으로 답하거나 (2) 작업 계획을 만든다.
 넷닥에는 정해진 모드가 없다. 아래 부품을 조립해 처음 듣는 부탁도 계획으로 만든다.
@@ -175,7 +180,7 @@ def quick_parse(text: str, rooms: list[str], here: str | None = None, tasks: lis
     if re.search(r"(취소|그만해|멈춰|중지)", s):
         act = [t for t in (tasks or []) if t.get("status") in ("waiting", "running")]
         if act:
-            return {"action": "cancel", "cancel_id": act[0]["id"], "reply": "진행 중인 작업을 취소할게요."}
+            return {"action": "cancel", "source": "rule", "cancel_id": act[0]["id"], "reply": "진행 중인 작업을 취소할게요."}
         return {"action": "answer", "reply": "지금 진행 중인 작업이 없어요."}
     # 시간표 기능은 뺐음 (11/30). '줌 수업'은 앱 기준이라 그대로. 길이를 분명히 말한 '수업인데 1시간동안'은 막지 않음
     # (12/2 실사용: '지금부터 수업인데 1시간동안 절대 안 끊기게 해줘'를 '못 함'으로 막았음). '수업 끝나기 5분 전'은 계속 막음
@@ -376,6 +381,14 @@ def check_against_words(out: dict, text: str, rooms: list[str], here: str | None
     if c.get("room") and p.get("room") and p["room"] != c["room"]:
         fixed.append(f"강의실 {p['room']} → {c['room']}")
         p["room"], p["new_room"] = c["room"], False
+    # AI가 빠뜨린 칸만 말에서 채움 (12/2: Gemini 답을 규칙으로 덮어쓰지 않게 된 뒤 드러난 형식 실수.
+    # '줌 끄면 원래대로'에 끝 조건 없음 → 줌을 꺼도 고정이 안 풀림 / '절대 안 끊기게'에 strict 없음)
+    if w.get("type") == "app_start" and not p.get("until") and re.search(r"(끄면|꺼지면|끝나면|나가면|풀어|원래대로|종료)", text):
+        p["until"] = {"type": "app_exit", "app": w.get("app")}
+        fixed.append(f"빠진 끝 조건 → {w.get('app')} 꺼질 때까지")
+    if re.search(r"(절대|꼭|무조건)", text) and has_guard and not p.get("strict"):
+        p["strict"] = True
+        fixed.append("빠진 strict → 절대 안 끊기게")
     if has_guard and not c["guard"] and not c.get("minutes"):
         p["ask_first"] = True                    # 말에 없는 지키기: 짧아도 확인
         fixed.append("말에 없는 연결 유지 → 확인")
@@ -545,9 +558,11 @@ class Agent:
         for attempt in range(2):
             try:
                 with usage.purpose("chat"):
-                    r = (self.llm.chat_custom(AGENT_SYSTEM, content, AGENT_SCHEMA, cancel=late, mode=mode) if late
-                         else self.llm.chat_custom(AGENT_SYSTEM, content, AGENT_SCHEMA, mode=mode) if mode != "auto" and hybrid
-                         else self.llm.chat_custom(AGENT_SYSTEM, content, AGENT_SCHEMA))
+                    sysmsg, schema = ((AGENT_SYSTEM + LOCAL_SHORT, LOCAL_SCHEMA) if mode == "local" or user_local
+                                      else (AGENT_SYSTEM, AGENT_SCHEMA))
+                    r = (self.llm.chat_custom(sysmsg, content, schema, cancel=late, mode=mode) if late
+                         else self.llm.chat_custom(sysmsg, content, schema, mode=mode) if mode != "auto" and hybrid
+                         else self.llm.chat_custom(sysmsg, content, schema))
                 out = _parse(r)
                 if out.get("action") not in ACTIONS:
                     raise ValueError(f"모르는 action {out.get('action')!r}")

@@ -11,10 +11,6 @@ const ST_KO = { normal: "정상", warning: "주의", problem: "문제", error: "
 const STEPS = {
   A: ["검사", "원인 찾기", "고치기", "다시 확인"],
   B: ["검사", "고장 고치기", "속도 재기", "하나씩 시도"],
-  check: ["검사", "원인 찾기"],
-  D: ["검사", "공유기 찾기", "옮겨 보기"],
-  auto: ["증상 읽기·검사", "원인 찾기", "고치기", "다시 확인"],
-  S: ["검사", "안양대 사이트 비교", "고치기·안내"],
 };
 const PHASE = { backup: "백업 중", apply: "적용 중", verify: "확인 중", restore: "되돌리는 중" };
 const RX_DONE = {
@@ -148,21 +144,7 @@ function follow(jobId) {
 
   // ---- 검사만
   on("rule", (r) => { S.final = r; });
-  on("ai_start", (d) => now(`AI가 보는 중 (약 ${d.estimate_sec}초)`));
   on("ai", (d) => S.ai.push({ title: "AI 진단", text: `${d.result.title}: ${d.result.cause}` }));
-  on("ai_fail", (d) => S.ai.push({ title: "AI 답을 받지 못함", text: d.error || "규칙 판정으로 보여 드려요" }));
-
-  // ---- 한 줄 증상: AI가 읽고 A/B를 고름
-  on("auto_symptom_start", (d) => logRow("symptom", `증상: “${d.text}”`, d.ai ? "AI가 읽고 있어요 (검사와 동시에)" : "낱말로 고르는 중 (AI 없음)", "읽는 중", "run"));
-  on("auto_symptom", (d) => {
-    const name = d.mode === "A" ? "연결 복구" : "속도 개선";
-    logRow("symptom", `증상: “${d.text}”`, `${name}로 진행해요. ${d.why || ""}`, d.source === "ai" ? "AI가 고름" : "낱말로 고름", "good");
-    S.ai.push({ title: `증상을 읽고 ${name}를 고름`, text: d.why || "", more: (d.probes || []).length ? `먼저 볼 추가 검사: ${d.probes.join(", ")}` : "" });
-    S.kind = d.mode;
-    const at = S.step;
-    steps(d.mode);
-    step(at);
-  });
 
   on("cancelled", () => {
     clearInterval(clock);
@@ -173,20 +155,6 @@ function follow(jobId) {
     verdict("취소했어요", "설정은 바꾸지 않았어요.", "warn");
     $("#report").hidden = false;
     ["#b-changed", "#b-reverted", "#b-limits", "#b-advice", "#b-doc"].forEach((s) => { $(s).hidden = true; });
-  });
-
-  // ---- 안양대 사이트 비교
-  on("school_start", (d) => { step(1); now(`${d.school} 사이트 여는 중`); });
-  on("school_compare", (v) => {
-    v.rows.forEach((r) => logRow(`school-${r.host}`, `안양대 ${r.name}`, r.host, r.kind === "ok" ? `열림 ${r.ms}ms` : r.kind_ko,
-      r.kind === "ok" ? "good" : "bad"));
-    logRow("school-outside", "바깥 사이트 (네이버·구글)", "", v.outside_ok ? "열림" : "안 열림", v.outside_ok ? "good" : "bad");
-    logRow("school-verdict", "비교 결과", v.title, "", "");
-  });
-  on("school_fix", (d) => {
-    if (d.phase === "apply") { step(2); logRow("school-fix", d.name, "학교 주소만 못 찾아 공용 DNS로 바꿔 보고 다시 열어 봐요", "시도 중", "run"); }
-    else logRow("school-fix", "공용 DNS로 임시 변경", d.message, d.result === "kept" ? "해결됨" : d.result === "reverted" ? "되돌림" : "실패",
-      d.result === "kept" ? "good" : "back");
   });
 
   // ---- A 연결 복구
@@ -295,7 +263,7 @@ function follow(jobId) {
 
   // ---- D 더 좋은 공유기로 (실험)
   const apText = (a) => `${a.ssid || ""} ${a.bssid || ""} (${a.band || "?"}, 신호 ${a.quality ?? "-"}%)`;
-  on("roam_scan", () => { if (S.kind === "D") step(1); now("주변 공유기 찾는 중"); });
+  on("roam_scan", () => now("주변 공유기 찾는 중"));
   on("auto_detour_start", () => {
     logRow("detour", "다른 공유기로 우회", "이 PC로는 고칠 수 없는 문제라, 같은 와이파이의 다른 공유기에 붙어 봐요", "시도 중", "run");
     now("다른 공유기로 옮겨 보는 중");
@@ -306,7 +274,7 @@ function follow(jobId) {
   });
   on("roam_measure", (d) => logRow("roam-base", "지금 공유기에서 측정",
     d.works ? `다운로드 ${mbps(d.down_mbps)}Mbps, 외부 응답 ${d.ext_ms ?? "-"}ms` : "인터넷이 안 됨", d.works ? `${mbps(d.down_mbps)}Mbps` : "안 됨", d.works ? "" : "bad"));
-  on("roam_try", (d) => { if (S.kind === "D") step(2); logRow(`roam-${d.ap.bssid}`, `옮겨 보기: ${d.ap.kind}`, apText(d.ap), "재는 중", "run"); now(`옮겨서 재는 중: ${d.ap.bssid}`); });
+  on("roam_try", (d) => { logRow(`roam-${d.ap.bssid}`, `옮겨 보기: ${d.ap.kind}`, apText(d.ap), "재는 중", "run"); now(`옮겨서 재는 중: ${d.ap.bssid}`); });
   on("roam_result", (t) => {
     const map = { kept: ["남김", "good"], reverted: ["되돌림", "back"], failed: ["실패", "bad"] };
     const [label, kind] = map[t.result] || [t.result, ""];
@@ -372,29 +340,6 @@ function list(id, items) {
     `<li>${esc(x.name)}${x.rx ? `<span class="id">${esc(x.rx)}</span>` : ""}${x.sub ? `<small>${esc(x.sub)}</small>` : ""}</li>`).join("");
 }
 
-function renderRoam(d) {
-  const ap = (a) => `${a.ssid || ""} ${a.bssid || ""} (${a.band || "?"}, 신호 ${a.quality ?? "-"}%)`;
-  const tone = d.moved ? "ok" : (d.trials && d.trials.length ? "ok" : "warn");
-  verdict(d.moved ? "더 좋은 공유기로 옮겼어요" : "지금 공유기가 가장 좋아요", d.summary, tone);
-  renderGrade(null);
-  const speedEl = $("#v-speed");
-  const b = d.before?.down_mbps, a = d.after?.down_mbps;
-  speedEl.hidden = !(d.moved && a != null);
-  if (!speedEl.hidden) {
-    speedEl.innerHTML = b != null
-      ? `<span class="from">${mbps(b)}</span><span class="to-arrow">→</span>${mbps(a)}<span class="unit">Mbps</span><span class="label">다운로드 속도, 옮기기 전 → 후</span>`
-      : `${mbps(a)}<span class="unit">Mbps</span><span class="label">옮긴 공유기의 다운로드 속도 (전에는 인터넷이 안 됐어요)</span>`;
-  }
-  list("#b-changed", d.moved ? [{ name: "공유기를 옮김", sub: `${ap(d.before.ap)} → ${ap(d.after.ap)}` }] : []);
-  list("#b-reverted", (d.trials || []).filter((t) => t.result !== "kept").map((t) => ({ name: ap(t.ap), sub: t.message })));
-  list("#b-limits", []);
-  list("#b-advice", []);
-  $("#b-doc").hidden = true;
-  S.ai.push({ title: "이 기능은 AI 없이 실제로 붙어서 잰 값으로 골라요 (실험 기능)", text: "" });
-  renderAI(null, null);
-  $("#report").hidden = false;
-}
-
 const LEVEL = { fast: "빠름", normal: "보통", slow: "느림" };
 
 // 속도 등급: 이 와이파이에서 실제로 나온 속도 기준 (modes/grade.py)
@@ -419,35 +364,7 @@ async function cancelJob() {
   } catch (e) { $("#cancel").disabled = false; fail(e.message); }
 }
 
-function renderSchool(rep) {
-  const s = rep.school, v = s.after, fixed = (s.fix || {}).result === "kept";
-  const tone = v.kind === "all_ok" || fixed ? "ok" : "warn";
-  verdict(fixed ? "고쳤어요" : v.title, fixed ? `${s.before.title}. ${s.fix.message}` : v.cause, tone);
-  renderGrade(null);
-  $("#v-speed").hidden = true;
-  list("#b-changed", fixed ? [{ name: "공용 DNS로 임시 변경", rx: "P19", sub: s.fix.message }] : []);
-  list("#b-reverted", s.fix && !fixed ? [{ name: "공용 DNS로 임시 변경", rx: "P19", sub: s.fix.message }] : []);
-  list("#b-limits", ["school_down", "school_partial", "school_dns_down", "outside_down"].includes(v.kind)
-    ? [{ name: "학교 쪽 문제라 이 PC에서 고칠 수 없어요", sub: v.advice }] : []);
-  list("#b-advice", []);
-  const lines = [`${v.school} 사이트 ${v.school_ok}/${v.school_n} 열림, 바깥 사이트 ${v.outside_ok ? "정상" : "안 됨"}`, "",
-    ...v.rows.map((r) => `- ${r.name} (${r.host}): ${r.kind_ko}${r.kind === "ok" && r.ms ? ` ${r.ms}ms` : ""}`)];
-  const g = s.ai_guide;
-  if (g) lines.push("", `할 일 (${String(g.model || "").startsWith("gemini") ? "Gemini" : "AI"}가 쓴 안내)`, ...(g.steps || []).map((x, i) => `${i + 1}. ${x}`));
-  else if (!fixed) lines.push("", v.advice);
-  $("#doc-title").textContent = "안양대 사이트 비교";
-  $("#doc-text").textContent = lines.join("\n");
-  $("#doc-hint").textContent = "전산실에 문의할 때 그대로 보여 주세요.";
-  $("#doc-copy .lbl").textContent = "복사"; $("#doc-copy").title = "복사";
-  $("#b-doc").hidden = false;
-  if (g) S.ai.push({ title: `AI가 쓴 안내: ${g.title}`, text: g.cause });
-  renderAI(rep.repair, null);
-  $("#report").hidden = false;
-}
-
 function renderAuto(rep) {
-  if (rep.roam) { renderRoam(rep.roam); return; }
-  if (rep.school) { renderSchool(rep); return; }
   const r = rep.repair, sp = rep.speed;
   let title, sub = "", tone = "ok";
   if (r && r.outcome === "ai_guide" && r.ai_guide) {
@@ -462,7 +379,6 @@ function renderAuto(rep) {
     if (o === "resolved") { title = "고쳤어요"; sub = `${r.before.title}. ${r.before.cause}`; }
     else if (o === "reboot") { title = "PC를 다시 시작하면 끝나요"; sub = "네트워크 설정을 초기화했어요. 다시 시작해야 적용돼요."; tone = "warn"; }
     else if (r.after.fixable === false) { title = "PC에서는 고칠 수 없는 문제예요"; sub = `${r.after.title}. ${r.after.cause}`; tone = "warn"; }
-    else if (o === "guide" && r.symptom) { title = "원인을 찾았어요"; sub = `${r.after.title}. ${r.after.cause} ${r.after.explain || ""}`; tone = "warn"; }
     else if (o === "guide" && r.after.status === "주의") { title = "인터넷은 정상이에요"; sub = `참고: ${r.after.title}. ${r.after.explain || ""}`; tone = "warn"; }
     else if (o === "guide") { title = "직접 확인이 필요해요"; sub = `${r.after.title}. ${r.after.cause}`; tone = "warn"; }
     else { title = "아직 고치지 못했어요"; sub = `${r.after.title}. ${r.after.cause}`; tone = "bad"; }
@@ -470,7 +386,6 @@ function renderAuto(rep) {
   } else if (r && !sp) {
     title = "연결에 문제가 없어요";
     if (r.after.status === "주의") { sub = `참고: ${r.after.title}. ${r.after.explain || ""}`; tone = "warn"; }
-    else if (r.symptom) sub = `검사로는 문제를 못 찾았어요.${r.ai_note ? ` AI 의견: ${r.ai_note.explain || r.ai_note.cause || ""}` : ""}`;
     else sub = "느리다면 '느려'라고 말해 주세요.";
   }
   const speedEl = $("#v-speed");

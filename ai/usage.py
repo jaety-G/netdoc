@@ -11,7 +11,7 @@ import contextvars
 _purpose: contextvars.ContextVar[str] = contextvars.ContextVar("ai_purpose", default="")
 
 PURPOSE_KO = {"diagnose": "원인 판단", "probe_plan": "정밀 진단 계획", "probe_followup": "추가 검사 이어 하기",
-              "guide": "직접 고치는 방법", "symptom": "증상 읽기", "speed_plan": "속도 처방 순서",
+              "guide": "직접 고치는 방법", "speed_plan": "속도 처방 순서",
               "chat": "채팅",
               "advise": "연결 유지 중 판단", "": "기타"}
 

@@ -104,12 +104,11 @@ def _ai_event(n: int, ai: dict | None, **more) -> dict:
 def run_repair(run: Run, *, backend, emit: Callable[[str, dict], None], ai_fn: AiFn | None = None,
                confirm: ConfirmFn | None = None, store=None, version: str = "",
                max_rounds: int = MAX_ROUNDS, guide_fn: GuideFn | None = None, parallel: bool = True,
-               net_lock=None, symptom: str = "") -> dict:
+               net_lock=None) -> dict:
     """run: 처음 기본 검사 결과. 반환: 보고서 dict (화면·기록용)
     guide_fn: 처방이 없는 원인을 AI가 짚었을 때 사용자용 안내를 쓰는 함수 (없으면 AI 판단의 설명으로)
     parallel: 규칙 처방을 하는 동안 AI가 미리 원인을 따져 둠 (규칙이 '짐작'일 때). 처방이 안 들으면 기다림 없이 이어서 씀
-    net_lock: 설정을 바꾸는 처방과 AI의 추가 검사가 겹치지 않게 (재연결 중에 검사하면 엉뚱한 결과)
-    symptom: 사용자가 한 줄로 적은 증상. 검사가 모두 정상이어도 AI가 그 증상을 추가 검사로 따져 봄"""
+    net_lock: 설정을 바꾸는 처방과 AI의 추가 검사가 겹치지 않게 (재연결 중에 검사하면 엉뚱한 결과)"""
     first = rule_diagnosis(run.findings)
     cur = run
     history: list[dict] = []
@@ -122,12 +121,6 @@ def run_repair(run: Run, *, backend, emit: Callable[[str, dict], None], ai_fn: A
     pool = ThreadPoolExecutor(max_workers=1) if ai_fn is not None and parallel else None
     bg: dict | None = None          # 미리 돌리는 AI {future, cancel, title, used}
     ready: dict | None = None       # 지금 검사 결과에 대해 이미 받아 둔 AI 판단
-
-    # 증상을 말했는데 검사가 모두 정상: AI가 증상을 단서로 추가 검사를 골라 따져 봄 (예: '유튜브만 안 열려요')
-    if symptom and ai_fn is not None and first["status"] == "정상":
-        emit("auto_ai_start", {"round": 1, "why": "검사 10가지는 정상이라, 말씀하신 증상을 AI가 추가 검사로 따져 봐요"})
-        ready = _call_ai(ai_fn, run.findings, [])
-        emit("auto_ai", _ai_event(1, ready))
 
     try:
         for n in range(1, max_rounds + 1):
@@ -292,7 +285,6 @@ def run_repair(run: Run, *, backend, emit: Callable[[str, dict], None], ai_fn: A
                    for s in steps if s["status"] in ("guide", "report")],
         "ai_guide": guide,
         "ai_note": {k: note.get(k) for k in ("title", "cause", "explain", "root_cause_check")} if note else None,
-        "symptom": symptom or None,
         "needs_reboot": stop == "reboot",
         "rounds": rounds, "history": history,
         "first_run_id": run.run_id, "last_run_id": cur.run_id,

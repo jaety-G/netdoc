@@ -157,43 +157,6 @@ def test_applicable_rules():
 
 
 # ---------------------------------------------------------- API
-def test_api_apply_flow(tmp_path, monkeypatch):
-    from fastapi.testclient import TestClient
-
-    from server.main import create_app
-    from storage import Store
-    from tests.fakes import FakeLLM
-    monkeypatch.setattr("server.orchestrator.SIM_DELAY_SEC", 0)
-    monkeypatch.setattr("prescriptions.engine.SIM_DELAY", 0)
-    app = create_app(store=Store(tmp_path / "t.db"), llm=FakeLLM(), runs_dir=tmp_path / "runs", warmup=False)
-    c = TestClient(app, base_url="http://127.0.0.1:8765")
-    H = {"X-NetDoc": "1"}
-
-    def events(job):
-        out, et = [], None
-        with c.stream("GET", f"/api/jobs/{job}/events") as r:
-            for line in r.iter_lines():
-                if line.startswith("event: "):
-                    et = line[7:]
-                elif line.startswith("data: "):
-                    out.append((et, json.loads(line[6:])["data"]))
-        return out
-
-    job = c.post("/api/diagnose", json={"mode": "sim", "sim": "F01"}, headers=H).json()["job_id"]
-    run_id = events(job)[-1][1]["run_id"]
-    assert c.post(f"/api/runs/{run_id}/apply", json={"rx": ["P07"]}, headers=H).status_code == 400   # 제안 밖
-    assert c.post(f"/api/runs/{run_id}/apply", json={"rx": ["P01"]}).status_code == 403             # 헤더 없음
-    r = c.post(f"/api/runs/{run_id}/apply", json={"rx": ["P02", "P01"]}, headers=H)
-    assert r.status_code == 200
-    ev = events(r.json()["job_id"])
-    done = ev[-1][1]
-    assert done["kind"] == "apply" and done["compare"]["after"]["title"] == "이상 없음"
-    assert [s["status"] for s in done["steps"]] == ["no_effect", "fixed"]
-    assert c.post(f"/api/runs/{run_id}/apply", json={"rx": ["P01"]}, headers=H).status_code == 400  # 두 번 적용
-    audit = c.get(f"/api/runs/{run_id}/audit").json()
-    writes = [a for a in audit if a["kind"] == "write"]
-    assert writes and all(a["approved"] == 1 for a in writes)
-    assert any(a["args"].get("chosen_by") == "ai" for a in writes)
 
 
 def test_real_eval_f05_ai_p06_falls_back_to_rule_p07():

@@ -264,12 +264,21 @@ class Assistant:
             if q.get("action") == "ask":        # 불확실: 한 가지만 되물음 (11/30)
                 self._ask(q, meta)
                 return
+            if r.get("source") == "local":      # 로컬 AI가 만든 계획은 무엇이든 실행 전에 확인 (12/2: 작은 모델이 질문·잡담을 계획으로 읽음)
+                p = dict(p, ask_first=True)
             self._start_plan(p, r.get("reply") or "", meta)
         elif a == "cancel":
             q = clarify(r, text, rooms, [t.view() for t in self.runner.active()])
             if q.get("action") == "ask":
                 self._ask(q, meta)
                 return
+            if r.get("source") == "local":      # 로컬 AI의 취소도 확인 (12/2: '프롬프트 다 삭제해'를 취소로 읽음)
+                t = next((x for x in self.runner.active() if x.id == str(r.get("cancel_id") or "")), None)
+                if t:
+                    name = (t.plan.get("title") or planlib.describe(t.plan))[:24]
+                    self._ask({"reply": f"'{name}' 작업을 취소할까요?", "quick": ["취소해", "아니요"],
+                               "draft": {"kind": "cancel", "ids": [t.id], "options": ["취소해", "아니요"], "asked": 1}}, meta)
+                    return
             ok = self.runner.cancel(str(r.get("cancel_id") or ""))
             self.say(r.get("reply") if ok else "취소할 작업을 찾지 못했어요.", meta)
         else:
@@ -680,7 +689,3 @@ class Assistant:
             return "rule"
         return "local" if local_ready(llm) else "rule"
 
-    def ranking(self, room_id: int, goal: str = "stable") -> dict:
-        ranked, scan = self.brain.rank(room_id, goal, explore=False)
-        return {"aps": [{k: a.get(k) for k in ("bssid", "ssid", "band", "quality", "mean", "raw", "current", "label")}
-                        for a in ranked], "hidden": scan.get("hidden", 0)}

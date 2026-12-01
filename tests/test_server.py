@@ -1,4 +1,4 @@
-"""서버: 진단 전체 흐름(SSE), 127.0.0.1 전용 보호, 기록 저장."""
+"""서버: 고장 고치기·속도 개선 흐름(SSE), 127.0.0.1 전용 보호."""
 import json
 
 import pytest
@@ -36,70 +36,44 @@ def events(client, job_id):
     return out
 
 
-def run_sim(client, sim, use_llm=True):
-    r = client.post("/api/diagnose", json={"mode": "sim", "sim": sim, "use_llm": use_llm}, headers=H)
-    assert r.status_code == 200, r.text
-    return events(client, r.json()["job_id"])
+class _Started:
+    """옛 /api/auto 응답 모양 (12/2: 화면이 안 쓰는 API를 지움. 고장 고치기·속도 개선은 채팅이 orchestrator를 바로 부름)"""
+    status_code, text = 200, ""
+
+    def __init__(self, job_id):
+        self._j = {"job_id": job_id}
+
+    def json(self):
+        return self._j
 
 
-def test_full_flow_with_ai(make):
-    c = make()
-    ev = run_sim(c, "F01")
-    types = [t for t, _ in ev]
-    assert types[0] == "start" and types.count("check") == 10
-    assert types.index("rule") < types.index("ai_start") < types.index("ai") < types.index("done")
-    final = ev[-1][1]
-    assert final["title"] == "DNS 설정 오류" and final["prescriptions_source"] == "ai"
-    assert final["ai"]["agree_root"] is True
-    runs = c.get("/api/runs").json()
-    assert runs[0]["title"] == "DNS 설정 오류" and runs[0]["used_ai"] is True
-    detail = c.get(f"/api/runs/{final['run_id']}").json()
-    assert [d["source"] for d in detail["diagnoses"]] == ["rule", "llm", "final"]
-    assert len(detail["findings"]) == 10
+def post_auto(client, body):
+    b = {"auto": "A", "mode": "sim", "use_llm": True} | body
+    return _Started(client.app.state.orch.start_auto(b["auto"], b["mode"], b.get("sim"), b["use_llm"]).id)
 
 
-def test_llm_failure_falls_back_to_rule(make):
-    c = make(FakeLLM(["x", "y", "z"]))
-    ev = run_sim(c, "F03")
-    types = [t for t, _ in ev]
-    assert "ai_fail" in types
-    final = ev[-1][1]
-    assert final["ai"] is None and final["prescriptions"] == ["P05"] and final["prescriptions_source"] == "rule"
 
 
-def test_ollama_off(make):
-    c = make(FakeLLM(running=False))
-    ev = run_sim(c, "F07")
-    assert ("ai_fail" in [t for t, _ in ev]) and ev[-1][1]["prescriptions"] == ["P09", "P10"]
-    assert c.get("/api/status").json()["ai"]["state"] == "off"
 
 
-def test_normal_skips_ai(make):
-    llm = FakeLLM()
-    c = make(llm)
-    ev = run_sim(c, "F10")
-    assert "ai_skip" in [t for t, _ in ev] and llm.calls == []
-    assert ev[-1][1]["title"] == "이상 없음"
 
 
-def test_rule_only_mode(make):
-    llm = FakeLLM()
-    c = make(llm)
-    ev = run_sim(c, "F09", use_llm=False)
-    assert llm.calls == [] and ev[-1][1]["prescriptions"] == ["P13"]
 
 
-def test_busy_returns_409(make):
+
+
+def test_busy_refuses_second_job(make):
+    from server.orchestrator import Busy
     c = make(FakeLLM(delay=0.5))
-    r1 = c.post("/api/diagnose", json={"mode": "sim", "sim": "F01"}, headers=H)
-    r2 = c.post("/api/diagnose", json={"mode": "sim", "sim": "F02"}, headers=H)
-    assert r2.status_code == 409 and r2.json()["detail"]["job_id"] == r1.json()["job_id"]
+    r1 = post_auto(c, {"sim": "F01"})
+    with pytest.raises(Busy):
+        post_auto(c, {"sim": "F02"})
     events(c, r1.json()["job_id"])
 
 
 def test_reconnect_with_last_event_id(make):
     c = make()
-    job = c.post("/api/diagnose", json={"mode": "sim", "sim": "F01"}, headers=H).json()["job_id"]
+    job = post_auto(c, {"sim": "F01", "use_llm": False}).json()["job_id"]
     events(c, job)
     with c.stream("GET", f"/api/jobs/{job}/events", headers={"Last-Event-ID": "12"}) as r:
         ids = [int(line[4:]) for line in r.iter_lines() if line.startswith("id: ")]
@@ -110,19 +84,11 @@ def test_security_host_and_csrf(make):
     c = make()
     assert c.get("/api/status").status_code == 200
     assert c.get("/api/status", headers={"Host": "evil.example:8765"}).status_code == 403   # DNS 리바인딩
-    body = {"mode": "sim", "sim": "F01"}
-    assert c.post("/api/diagnose", json=body).status_code == 403                            # 헤더 없음
-    assert c.post("/api/diagnose", json=body,
+    assert c.post("/api/assist/chat", json={"text": "안녕"}).status_code == 403                 # 헤더 없음
+    assert c.post("/api/assist/chat", json={"text": "안녕"},
                   headers=H | {"Origin": "http://evil.example"}).status_code == 403           # 다른 사이트
-    assert c.post("/api/diagnose", json={"mode": "sim", "sim": "F99"}, headers=H).status_code == 400
 
 
-def test_live_rejected_off_windows(make):
-    import sys
-    if sys.platform == "win32":
-        pytest.skip("Windows에서는 실제 검사가 됨")
-    c = make()
-    assert c.post("/api/diagnose", json={"mode": "live"}, headers=H).status_code == 400
 
 
 def test_pages_served(make):
@@ -139,7 +105,7 @@ def test_auto_repair_one_button(make, monkeypatch):
     """버튼 하나(자동 모드 A): 검사 → 처방 자동 적용 → 재검사까지, 승인 요청 없이 끝남"""
     monkeypatch.setattr("prescriptions.engine.SIM_DELAY", 0)
     c = make()
-    r = c.post("/api/auto", json={"auto": "A", "mode": "sim", "sim": "F01"}, headers=H)
+    r = post_auto(c, {"auto": "A", "mode": "sim", "sim": "F01"})
     assert r.status_code == 200, r.text
     ev = events(c, r.json()["job_id"])
     types = [t for t, _ in ev]
@@ -153,7 +119,7 @@ def test_auto_speed_one_button(make, monkeypatch):
     """속도 개선(B): 고장이 없으면 바로 속도 측정 → 시도 → 남김/되돌림"""
     monkeypatch.setattr("prescriptions.engine.SIM_DELAY", 0)
     c = make()
-    r = c.post("/api/auto", json={"auto": "B", "mode": "sim", "sim": "F25"}, headers=H)
+    r = post_auto(c, {"auto": "B", "mode": "sim", "sim": "F25"})
     ev = events(c, r.json()["job_id"])
     types = [t for t, _ in ev]
     assert "auto_round" not in types and "speed_plan" in types and types.count("speed_try") == 3   # 공유기 2 + P10
@@ -165,7 +131,7 @@ def test_auto_speed_repairs_first_when_broken(make, monkeypatch):
     """B를 눌렀는데 DNS가 고장(F01) → A로 먼저 고친 뒤 속도 측정"""
     monkeypatch.setattr("prescriptions.engine.SIM_DELAY", 0)
     c = make()
-    r = c.post("/api/auto", json={"auto": "B", "mode": "sim", "sim": "F01"}, headers=H)
+    r = post_auto(c, {"auto": "B", "mode": "sim", "sim": "F01"})
     ev = events(c, r.json()["job_id"])
     types = [t for t, _ in ev]
     assert types.index("auto_round") < types.index("speed_start")
@@ -178,7 +144,7 @@ def test_auto_speed_runs_when_only_ping_loses(make, monkeypatch):
     monkeypatch.setattr("prescriptions.engine.SIM_DELAY", 0)
     monkeypatch.setattr("modes.roam.SETTLE_SEC", 0, raising=False)
     c = make()
-    r = c.post("/api/auto", json={"auto": "B", "mode": "sim", "sim": "X05"}, headers=H)
+    r = post_auto(c, {"auto": "B", "mode": "sim", "sim": "X05"})
     ev = events(c, r.json()["job_id"])
     types = [t for t, _ in ev]
     assert ev[-1][0] == "done", ev[-1]
@@ -191,7 +157,8 @@ def test_auto_speed_runs_when_only_ping_loses(make, monkeypatch):
 
 def test_auto_rejects_unknown_mode_and_missing_answer(make):
     c = make()
-    assert c.post("/api/auto", json={"auto": "Z", "mode": "sim", "sim": "F01"}, headers=H).status_code == 400
+    with pytest.raises(ValueError):
+        post_auto(c, {"auto": "Z", "sim": "F01"})
     assert c.post("/api/jobs/nope/answer", json={"key": "P22-1", "yes": True}, headers=H).status_code == 404
 
 
@@ -242,7 +209,7 @@ def test_auto_repair_ai_deep_check_beats_rule(make, monkeypatch):
             return {"message": {"content": _json.dumps(r, ensure_ascii=False)}}
     llm = Deep()
     c = make(llm)
-    r = c.post("/api/auto", json={"auto": "A", "mode": "sim", "sim": "F28"}, headers=H)
+    r = post_auto(c, {"auto": "A", "mode": "sim", "sim": "F28"})
     ev = events(c, r.json()["job_id"])
     types = [t for t, _ in ev]
     assert types.index("auto_probe_plan") < types.index("auto_probe") < types.index("auto_round")
@@ -257,17 +224,6 @@ def test_auto_repair_ai_deep_check_beats_rule(make, monkeypatch):
     assert rep["rounds"][0]["title"] == "방화벽이 일부 사이트 주소를 막음"
 
 
-def test_auto_roam_experimental_mode(make, monkeypatch):
-    monkeypatch.setattr("prescriptions.engine.SIM_DELAY", 0)
-    monkeypatch.setattr("modes.roam.SETTLE_SEC", 0)
-    c = make()
-    r = c.post("/api/auto", json={"auto": "D", "mode": "sim", "sim": "F25"}, headers=H)
-    assert r.status_code == 200, r.text
-    ev = events(c, r.json()["job_id"])
-    types = [t for t, _ in ev]
-    assert "roam_start" in types and types.count("roam_try") == 2 and ev[-1][0] == "done"
-    rep = ev[-1][1]["report"]
-    assert rep["mode"] == "D" and rep["roam"]["trials"] and rep["repair"] is None
 
 
 def test_auto_repair_detours_through_other_ap(make, monkeypatch):
@@ -275,7 +231,7 @@ def test_auto_repair_detours_through_other_ap(make, monkeypatch):
     monkeypatch.setattr("prescriptions.engine.SIM_DELAY", 0)
     monkeypatch.setattr("modes.roam.SETTLE_SEC", 0)
     c = make()
-    r = c.post("/api/auto", json={"auto": "A", "mode": "sim", "sim": "F09", "use_llm": False}, headers=H)
+    r = post_auto(c, {"auto": "A", "mode": "sim", "sim": "F09", "use_llm": False})
     ev = events(c, r.json()["job_id"])
     types = [t for t, _ in ev]
     assert "auto_detour_start" in types and "roam_start" in types
@@ -285,17 +241,17 @@ def test_auto_repair_detours_through_other_ap(make, monkeypatch):
 
 # ---------------------------------------------------------------- AI 활용 (11/11)
 class Scripted(FakeLLM):
-    """지시문(system)마다 정해 둔 답을 주는 가짜 AI: 추가 검사 고르기·이어 가기·안내 쓰기·증상 읽기"""
-    def __init__(self, probe=None, follow=None, guide=None, symptom=None, diag=None):
+    """지시문(system)마다 정해 둔 답을 주는 가짜 AI: 추가 검사 고르기·이어 가기·안내 쓰기"""
+    def __init__(self, probe=None, follow=None, guide=None, diag=None):
         super().__init__()
-        self.probe, self.follow, self.guide, self.symptom, self.diag = probe, follow, guide, symptom, diag
+        self.probe, self.follow, self.guide, self.diag = probe, follow, guide, diag
         self.kinds = []
 
     def chat_custom(self, system, content, schema):
         import json as _json
         from ai import netdoc
         table = {netdoc.PROBE_SYSTEM: ("probe", self.probe), netdoc.FOLLOWUP_SYSTEM: ("follow", self.follow),
-                 netdoc.GUIDE_SYSTEM: ("guide", self.guide), netdoc.SYMPTOM_SYSTEM: ("symptom", self.symptom)}
+                 netdoc.GUIDE_SYSTEM: ("guide", self.guide)}
         kind, ans = table.get(system, ("other", None))
         self.kinds.append(kind)
         if ans is None:
@@ -319,7 +275,7 @@ def test_auto_ai_keeps_probing_until_it_finds_the_rule(make, monkeypatch):
                    diag={"status": "문제", "title": "x", "root_cause_check": "C06", "cause": "x", "evidence": ["C06"],
                          "consequences": [], "fixable": True, "prescriptions": ["P02"], "explain": "x"})
     c = make(llm)
-    r = c.post("/api/auto", json={"auto": "A", "mode": "sim", "sim": "X07"}, headers=H)
+    r = post_auto(c, {"auto": "A", "mode": "sim", "sim": "X07"})
     ev = events(c, r.json()["job_id"])
     types = [t for t, _ in ev]
     stages = [d["stage"] for t, d in ev if t == "auto_probe"]
@@ -346,7 +302,7 @@ def test_auto_ai_writes_guide_when_no_prescription(make, monkeypatch):
                          "evidence": ["C08"], "consequences": ["C07"], "fixable": True, "prescriptions": [],
                          "explain": "x"})
     c = make(llm)
-    r = c.post("/api/auto", json={"auto": "A", "mode": "sim", "sim": "X06"}, headers=H)
+    r = post_auto(c, {"auto": "A", "mode": "sim", "sim": "X06"})
     ev = events(c, r.json()["job_id"])
     types = [t for t, _ in ev]
     rep = ev[-1][1]["report"]["repair"]
@@ -357,79 +313,21 @@ def test_auto_ai_writes_guide_when_no_prescription(make, monkeypatch):
     assert llm.kinds.index("diagnose") < llm.kinds.index("guide")
 
 
-def test_auto_symptom_lets_ai_pick_mode_and_find_site_block(make, monkeypatch):
-    """한 줄 증상 '유튜브만 안 열려요'(X08: 검사 10가지는 정상): AI가 연결 복구(A)와 사이트별 연결 검사를 고름
-    → 방화벽이 유튜브 주소를 막는 규칙을 찾아 안내"""
-    monkeypatch.setattr("prescriptions.engine.SIM_DELAY", 0)
-    llm = Scripted(symptom={"mode": "A", "probes": ["sites"], "sites": ["유튜브"], "why": "한 사이트만 안 됨"},
-                   probe={"hypotheses": ["방화벽", "DNS"], "probes": ["dns"], "why": "x"},
-                   follow={"done": True, "probes": [], "finding": "x"},
-                   diag={"status": "정상", "title": "x", "root_cause_check": "", "cause": "x", "evidence": [],
-                         "consequences": [], "fixable": True, "prescriptions": [], "explain": "x"})
-    c = make(llm)
-    r = c.post("/api/auto", json={"auto": "auto", "mode": "sim", "sim": "X08", "symptom": "유튜브만 안 열려요"}, headers=H)
-    ev = events(c, r.json()["job_id"])
-    sym = next(d for t, d in ev if t == "auto_symptom")
-    assert sym["mode"] == "A" and sym["source"] == "ai" and sym["probes"] == ["sites"]
-    probes = next(d for t, d in ev if t == "auto_probe")["results"]
-    assert probes[0]["id"] == "sites" and "firewall" in [p["id"] for p in probes]
-    rep = ev[-1][1]["report"]["repair"]
-    assert rep["outcome"] == "guide" and rep["rounds"][0]["plan"] == ["P12"]
-    assert "NetDoc X08 block YouTube" in rep["guides"][0]["text"] and rep["symptom"] == "유튜브만 안 열려요"
-    # 증상이 AI 입력에 들어감
-    assert any("유튜브만 안 열려요" in x for x in llm.calls)
 
 
-def test_auto_symptom_without_ai_uses_words(make, monkeypatch):
-    monkeypatch.setattr("prescriptions.engine.SIM_DELAY", 0)
-    c = make()
-    r = c.post("/api/auto", json={"auto": "auto", "mode": "sim", "sim": "F25", "symptom": "유튜브가 자꾸 버퍼링 걸리고 느려요",
-                                  "use_llm": False}, headers=H)
-    ev = events(c, r.json()["job_id"])
-    sym = next(d for t, d in ev if t == "auto_symptom")
-    assert sym["mode"] == "B" and sym["source"] == "rule"
-    assert ev[-1][1]["report"]["speed"] is not None
-    assert c.post("/api/auto", json={"auto": "auto", "mode": "sim", "sim": "F10"}, headers=H).status_code == 400
 
 
-def test_school_mode_server_down_with_ai_advice(make, monkeypatch):
-    """안양대 모드 S01(학교 서버 장애): 비교 → 학교 쪽 문제 → AI가 할 일을 씀. 설정은 바꾸지 않음"""
-    monkeypatch.setattr("prescriptions.engine.SIM_DELAY", 0)
-    llm = Scripted(guide={"title": "안양대 서버 응답 없음", "cause": "학교 사이트만 시간 초과",
-                          "evidence": ["안양대 사이트 비교: 3곳 모두 응답 없음, 바깥 정상"],
-                          "steps": ["휴대폰 데이터로 포털을 열어 보세요", "학교 공지를 확인하세요"]})
-    c = make(llm)
-    r = c.post("/api/auto", json={"auto": "S", "mode": "sim", "sim": "S01"}, headers=H)
-    ev = events(c, r.json()["job_id"])
-    types = [t for t, _ in ev]
-    assert "school_compare" in types and "auto_guide" in types and "rx" not in types
-    s = ev[-1][1]["report"]["school"]
-    assert s["after"]["kind"] == "school_down" and s["fix"] is None and len(s["ai_guide"]["steps"]) == 2
 
 
-def test_school_mode_dns_fixed(make, monkeypatch):
-    monkeypatch.setattr("prescriptions.engine.SIM_DELAY", 0)
-    c = make()
-    r = c.post("/api/auto", json={"auto": "S", "mode": "sim", "sim": "S02", "use_llm": False}, headers=H)
-    s = events(c, r.json()["job_id"])[-1][1]["report"]["school"]
-    assert s["fix"]["result"] == "kept" and s["after"]["school_ok"] == 2
 
 
-def test_symptom_about_portal_goes_to_school_mode(make, monkeypatch):
-    monkeypatch.setattr("prescriptions.engine.SIM_DELAY", 0)
-    c = make()
-    r = c.post("/api/auto", json={"auto": "auto", "mode": "sim", "sim": "S03", "symptom": "포털만 안 들어가져요",
-                                  "use_llm": False}, headers=H)
-    ev = events(c, r.json()["job_id"])
-    assert next(d for t, d in ev if t == "auto_symptom")["mode"] == "S"
-    assert ev[-1][1]["report"]["school"]["after"]["kind"] == "school_partial"
 
 
 def test_cancel_before_any_change_stops_right_away(make, monkeypatch):
     """취소 버튼: 검사 중(설정을 바꾸기 전)이면 바로 멈추고 처방은 하지 않음"""
     monkeypatch.setattr("server.orchestrator.SIM_DELAY_SEC", 0.2)
     c = make()
-    jid = c.post("/api/auto", json={"mode": "sim", "sim": "F05", "auto": "A", "use_llm": False}, headers=H).json()["job_id"]
+    jid = post_auto(c, {"mode": "sim", "sim": "F05", "auto": "A", "use_llm": False}).json()["job_id"]
     r = c.post(f"/api/jobs/{jid}/cancel", headers=H).json()
     assert r["ok"] and r["changing"] is False
     types = [t for t, _ in events(c, jid)]

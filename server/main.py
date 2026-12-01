@@ -19,28 +19,15 @@ from pydantic import BaseModel
 
 import netdoc_paths
 from ai.netdoc import OllamaClient
-from checks.simulate import SCENARIOS
 from prescriptions.catalog import CATALOG
 from storage import Store
 
-from .orchestrator import Busy, Orchestrator
+from .orchestrator import Orchestrator
 
 HOST = "127.0.0.1"
 PORT = 8765
 WEB = netdoc_paths.WEB_DIR
 VERSION = "1.0.0"   # 버전 기록은 README의 "버전 기록". exe 파일 정보(assets/version_info.txt)도 같이 바꿈
-
-
-class ApplyIn(BaseModel):
-    rx: list[str]
-
-
-class AutoIn(BaseModel):
-    auto: str = "A"             # A 연결 복구, B 속도 개선, auto 한 줄 증상으로 AI가 고름, D 더 좋은 공유기로 (실험)
-    mode: str = "live"          # live / sim
-    sim: str | None = None
-    use_llm: bool = True
-    symptom: str = ""           # auto: '유튜브만 안 열려요' 같은 한 줄 증상
 
 
 class AiSettingsIn(BaseModel):
@@ -52,12 +39,6 @@ class AiSettingsIn(BaseModel):
 class AnswerIn(BaseModel):
     key: str
     yes: bool
-
-
-class DiagnoseIn(BaseModel):
-    mode: str = "live"          # live / sim
-    sim: str | None = None
-    use_llm: bool = True
 
 
 _EXIT_HANDLERS: list = []
@@ -180,38 +161,11 @@ def create_app(*, store: Store | None = None, llm: OllamaClient | None = None, r
             "live_supported": netdoc_paths.LIVE,
             "ai": orch.ai_status(),
             "busy": cur.id if cur and not cur.done else None,
-            "scenarios": [{"id": k, "desc": v[0]} for k, v in SCENARIOS.items()],
-            "llm_estimate_sec": orch.llm_estimate_sec(),
         }
 
     @app.get("/api/catalog")
     def catalog():
         return {k: v.to_dict() for k, v in CATALOG.items()}
-
-    @app.post("/api/diagnose")
-    def start(body: DiagnoseIn):
-        if body.mode == "live" and not netdoc_paths.LIVE:
-            raise HTTPException(400, "실제 검사는 Windows에서만 됩니다. 개발 도구에서 시뮬레이션을 고르세요")
-        try:
-            job = orch.start(body.mode, body.sim, body.use_llm)
-        except Busy as e:
-            raise HTTPException(409, {"message": "이미 진단 중입니다", "job_id": str(e)})
-        except ValueError as e:
-            raise HTTPException(400, str(e))
-        return {"job_id": job.id}
-
-    @app.post("/api/auto")
-    def auto(body: AutoIn):
-        """버튼 하나: 검사 → 처방 자동 적용 → 실패 시 AI 재추론. 버튼을 누른 것이 승인 (P22·P23만 따로 확인)."""
-        if body.mode == "live" and not netdoc_paths.LIVE:
-            raise HTTPException(400, "실제 검사는 Windows에서만 됩니다. 개발 도구에서 시뮬레이션을 고르세요")
-        try:
-            job = orch.start_auto(body.auto, body.mode, body.sim, body.use_llm, symptom=body.symptom)
-        except Busy as e:
-            raise HTTPException(409, {"message": "이미 진행 중입니다", "job_id": str(e)})
-        except ValueError as e:
-            raise HTTPException(400, str(e))
-        return {"job_id": job.id}
 
     @app.post("/api/jobs/{job_id}/cancel")
     def cancel(job_id: str):
@@ -226,21 +180,6 @@ def create_app(*, store: Store | None = None, llm: OllamaClient | None = None, r
         if not orch.answer(job_id, body.key, body.yes):
             raise HTTPException(404, "기다리는 확인 요청이 없습니다")
         return {"ok": True}
-
-    @app.post("/api/runs/{run_id}/apply")
-    def apply(run_id: str, body: ApplyIn):
-        """사용자가 고른 처방만 적용 (이것이 승인). 진단이 제안한 처방 밖은 거부."""
-        try:
-            job = orch.start_apply(run_id, body.rx)
-        except Busy as e:
-            raise HTTPException(409, {"message": "다른 작업이 진행 중입니다", "job_id": str(e)})
-        except ValueError as e:
-            raise HTTPException(400, str(e))
-        return {"job_id": job.id}
-
-    @app.get("/api/runs/{run_id}/audit")
-    def audit(run_id: str):
-        return store.audit_for(run_id)
 
     @app.get("/api/jobs/{job_id}/events")
     async def events(job_id: str, request: Request, since: int = 0):
@@ -265,17 +204,6 @@ def create_app(*, store: Store | None = None, llm: OllamaClient | None = None, r
 
         return StreamingResponse(gen(), media_type="text/event-stream",
                                  headers={"X-Accel-Buffering": "no"})
-
-    @app.get("/api/runs")
-    def runs(limit: int = 20):
-        return store.list_runs(min(max(limit, 1), 100))
-
-    @app.get("/api/runs/{run_id}")
-    def run_detail(run_id: str):
-        r = store.get_run(run_id)
-        if not r:
-            raise HTTPException(404, "없는 기록")
-        return r
 
     app.mount("/static", StaticFiles(directory=WEB), name="static")
     return app

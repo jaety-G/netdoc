@@ -394,54 +394,6 @@ def write_guide(text: str, diag: dict, client: "OllamaClient", cancel=None) -> d
             "evidence": evidence, "steps": steps, "dropped": dropped, "source": "ai"}
 
 
-SYMPTOM_SYSTEM = (
-    "너는 노트북 인터넷 문제 접수 담당이다. 사용자가 한 줄로 말한 증상을 보고 어떤 버튼으로 처리할지 고른다. "
-    "A = 인터넷이 안 되거나, 자주 끊기거나, 일부 사이트·프로그램만 안 됨. B = 되긴 하는데 느림(버퍼링, 다운로드가 느림, 렉). "
-    "S = 안양대 사이트(학교 홈페이지·포털·학사 시스템·LMS·수강신청)만 안 되거나 느림. "
-    "그리고 원인을 가리는 데 먼저 볼 추가 검사를 목록에서 0~2개 고르고(A일 때만), 증상에 나온 사이트·서비스 이름만 sites에 "
-    "적는다(없으면 빈 목록). why에는 왜 그 버튼을 골랐는지만 쓴다. "
-    "JSON 하나만 출력한다: {\"mode\": \"A\"·\"B\"·\"S\" 중 하나, \"probes\": [ID...], \"sites\": [\"이름\"...], \"why\": \"한 문장\"}"
-)
-# '학교 와이파이가 끊겨요'는 연결 문제(A)라 '학교'만으로는 고르지 않음
-_SCHOOL = ("안양대", "포털", "학사", "lms", "이러닝", "수강신청", "학교홈페이지", "학교사이트", "anyang")
-_SLOW = ("느려", "느림", "느린", "속도", "버퍼링", "렉", "랙", "끊기듯", "로딩", "다운로드가", "핑이 높", "지연")
-
-
-def symptom_fallback(text: str) -> dict:
-    """AI가 없거나 실패할 때: 낱말로 고른다"""
-    t = (text or "").replace(" ", "").lower()
-    mode = ("S" if any(w in t for w in _SCHOOL) else
-            "B" if any(w.replace(" ", "") in t for w in _SLOW) else "A")
-    return {"mode": mode, "probes": [], "sites": [], "why": "낱말로 고름 (AI 없음)", "source": "rule"}
-
-
-def read_symptom(text: str, catalog: str, ids: list[str], client: "OllamaClient | None") -> dict:
-    """한 줄 증상 → A/B, 먼저 볼 추가 검사. AI가 실패하면 낱말 규칙으로."""
-    if client is None or not hasattr(client, "chat_custom"):
-        return symptom_fallback(text)
-    schema = {"type": "object", "properties": {
-        "mode": {"type": "string", "enum": ["A", "B", "S"]}, "probes": {"type": "array", "items": {"type": "string", "enum": ids}},
-        "sites": {"type": "array", "items": {"type": "string"}}, "why": {"type": "string"}},
-        "required": ["mode", "probes", "sites", "why"]}
-    try:
-        with usage.purpose("symptom"):
-            resp = client.chat_custom(SYMPTOM_SYSTEM, f"[증상]\n{text}\n\n[추가 검사 목록]\n{catalog}", schema)
-        obj = extract_json((resp.get("message") or {}).get("content", ""))
-    except Exception:
-        return symptom_fallback(text)
-    mode = str(obj.get("mode") or "").upper()
-    if mode not in ("A", "B", "S"):
-        return symptom_fallback(text)
-    # 증상에 실제로 나온 이름만 (실제 PC 11/11: '더 빠르게 못해?'에 유튜브·구글·네이버를 지어 붙였음).
-    # 추가 검사는 연결 복구(A)에서만 쓰므로 B면 비운다
-    t = text.replace(" ", "").lower()
-    sites = [str(s).strip()[:40] for s in obj.get("sites") or [] if str(s).strip() and str(s).strip().replace(" ", "").lower() in t]
-    return {"mode": mode, "probes": [] if mode in ("B", "S") else
-            [p for p in dict.fromkeys(str(x).lower() for x in obj.get("probes") or []) if p in ids][:2],
-            "sites": sites[:3],
-            "why": str(obj.get("why") or "").strip(), "source": "ai"}
-
-
 def plan_speed(facts: str, cands: list[str], client: "OllamaClient") -> dict | None:
     """B 모드: 시도 순서. 실패하면 None (규칙 순서로)."""
     schema = {"type": "object", "properties": {"order": {"type": "array", "items": {"type": "string", "enum": cands}},

@@ -12,7 +12,8 @@
 - 강의실별 최적 공유기(BSSID) 학습: 밴딧(톰슨 샘플링, `assist/bandit.py`) + 자동 연결·연결 유지(`assist/runner.py`, 화면·대화에서는 '지키기' 대신 '연결 유지', 11/30).
 - 화면(0.10.0): 탭 없이 왼쪽 대화 + 오른쪽 실시간 모니터(`/api/assist/live`, 공유기가 바뀐 순간 표시). 공유기는 MAC 대신 이름('아리관306호 1번 공유기', 강의실마다 1번부터, `Brain.ap_name`·`ap_room_number`), AI에도 이름만.
 - 고장 고치기(진단 C01~C10 → 처방 P01~P25)와 속도 개선은 부가 기능. 대화로 부탁("인터넷이 안 돼")하고 진행은 오른쪽 칸.
-- 설계 원칙: 판정은 규칙, 추론은 AI. AI가 틀리거나 꺼져도 규칙(`quick_parse`)으로 동작.
+- 설계 원칙: 말은 AI가 알아듣고, 판정과 안전은 규칙이 맡는다 (12/2). 연결됨은 Gemini 답을 규칙이 덮어쓰지 않고 빠진 칸 채우기·틀 검사만,
+  끊김은 규칙(`quick_parse`)이 먼저·모르는 말만 로컬 AI. 공유기 고르기·연결 품질·고장 판정은 규칙과 밴딧. AI가 꺼져도 규칙으로 동작.
 
 ## 구조
 - `assist/` 채팅 비서 (agent, plan, runner, bandit, brain, net(LiveNet/SimNet), service, db). 시간표 기능은 11/30에 뺌
@@ -24,7 +25,7 @@
 - 문서: `README.md`, `docs/설계_방향.md`, `docs/목적과_목표.md`, `docs/해야할_일.md`, `docs/검증_기록.md`, `docs/고장_목록.md`
 
 ## 실행·확인
-- 테스트: `python -m pytest` (전부 통과해야 함, 마지막 기준 395개 통과·1개 건너뜀)
+- 테스트: `python -m pytest` (전부 통과해야 함, 마지막 기준 380개 통과)
 - 실행: `시작.bat`, exe 빌드: `build.bat` (PyInstaller, `netdoc.spec` — 새 모듈·웹 파일은 spec에도 추가)
 - Windows가 아닌 곳이나 `--sim`(`tools\가상캠퍼스.bat`, 8766번 포트)에서는 SimNet(가상 캠퍼스)·SimClock으로 동작
 

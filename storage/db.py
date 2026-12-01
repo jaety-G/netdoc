@@ -156,11 +156,6 @@ class Store:
                 "INSERT INTO comparisons (before_run,after_run,data,created_at) VALUES (?,?,?,?)",
                 (before_run, after_run, _j(data), datetime.now().isoformat(timespec="seconds")))
 
-    def audit_for(self, run_id: str) -> list[dict]:
-        with self._lock:
-            rows = self._db.execute("SELECT * FROM audit WHERE run_id = ? ORDER BY id", (run_id,)).fetchall()
-        return [{k: r[k] for k in r.keys()} | {"args": json.loads(r["args"] or "{}")} for r in rows]
-
     def save_diagnosis(self, run_id: str, source: str, *, ok: bool = True, result: dict | None = None,
                        rule_only: bool | None = None, warnings=None, errors=None, raw_text: str = "",
                        attempts: int = 0, duration_ms: int = 0, model: str = "", stats: dict | None = None) -> None:
@@ -171,43 +166,3 @@ class Store:
                 (run_id, source, int(ok), None if rule_only is None else int(rule_only), _j(result),
                  _j(warnings or []), _j(errors or []), raw_text, attempts, duration_ms, model, _j(stats or {}),
                  datetime.now().isoformat(timespec="seconds")))
-
-    def list_runs(self, limit: int = 20) -> list[dict]:
-        with self._lock:
-            rows = self._db.execute(
-                "SELECT r.*, (SELECT result FROM diagnoses d WHERE d.run_id = r.run_id AND d.source = 'final' "
-                "ORDER BY d.id DESC LIMIT 1) AS final FROM runs r ORDER BY r.started_at DESC, r.run_id DESC LIMIT ?",
-                (limit,)).fetchall()
-        out = []
-        for r in rows:
-            final = json.loads(r["final"]) if r["final"] else None
-            out.append({"run_id": r["run_id"], "mode": r["mode"], "started_at": r["started_at"],
-                        "duration_ms": r["duration_ms"], "overall": r["overall"],
-                        "title": (final or {}).get("title"), "status": (final or {}).get("status"),
-                        "used_ai": final is not None and final.get("ai") is not None})
-        return out
-
-    def get_run(self, run_id: str) -> dict | None:
-        with self._lock:
-            r = self._db.execute("SELECT * FROM runs WHERE run_id = ?", (run_id,)).fetchone()
-            if not r:
-                return None
-            fs = self._db.execute("SELECT * FROM findings WHERE run_id = ? ORDER BY check_id", (run_id,)).fetchall()
-            ds = self._db.execute("SELECT * FROM diagnoses WHERE run_id = ? ORDER BY id", (run_id,)).fetchall()
-        return {
-            "run": {k: r[k] for k in r.keys()} | {"notes": json.loads(r["notes"] or "[]")},
-            "findings": [{"id": f["check_id"], "status": f["status"], "summary": f["summary"],
-                          "evidence": f["evidence"], "metrics": json.loads(f["metrics"] or "{}"),
-                          "raw_ref": f["raw_ref"], "duration_ms": f["duration_ms"]} for f in fs],
-            "diagnoses": [{"source": d["source"], "ok": bool(d["ok"]), "result": json.loads(d["result"] or "null"),
-                           "warnings": json.loads(d["warnings"] or "[]"), "errors": json.loads(d["errors"] or "[]"),
-                           "attempts": d["attempts"], "duration_ms": d["duration_ms"], "model": d["model"],
-                           "stats": json.loads(d["stats"] or "{}"), "raw_text": d["raw_text"]} for d in ds],
-        }
-
-    def recent_llm_ms(self, n: int = 5) -> list[int]:
-        with self._lock:
-            rows = self._db.execute(
-                "SELECT duration_ms FROM diagnoses WHERE source = 'llm' AND ok = 1 ORDER BY id DESC LIMIT ?",
-                (n,)).fetchall()
-        return [r[0] for r in rows]

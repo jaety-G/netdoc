@@ -207,9 +207,9 @@ def test_cancel_stops_a_running_ai_answer():
         srv.shutdown()
 
 
-def test_guide_and_symptom_helpers():
+def test_guide_helper():
     import json as _json
-    from ai.netdoc import read_symptom, symptom_fallback, write_guide
+    from ai.netdoc import write_guide
 
     class C:
         def __init__(self, ans):
@@ -221,11 +221,6 @@ def test_guide_and_symptom_helpers():
                     C({"title": "t", "cause": "c", "evidence": ["C08 x"], "steps": ["netsh int ip reset 실행", "규칙 확인"]}))
     assert g["steps"] == ["규칙 확인"] and g["dropped"]
     assert write_guide("x", {}, C({"title": "t", "cause": "c", "evidence": [], "steps": []})) is None
-    assert symptom_fallback("인터넷이 너무 느려요")["mode"] == "B"
-    assert symptom_fallback("와이파이가 자꾸 끊겨요")["mode"] == "A"
-    s = read_symptom("줌만 끊겨요", "sites: x", ["sites"], C({"mode": "A", "probes": ["sites", "nope"], "sites": ["줌"], "why": "w"}))
-    assert s["mode"] == "A" and s["probes"] == ["sites"] and s["source"] == "ai"
-    assert read_symptom("느려요", "", ["sites"], C({"mode": "Z", "probes": [], "sites": [], "why": ""}))["source"] == "rule"
 
 
 def test_base_model_change_rebuilds_netdoc(monkeypatch):
