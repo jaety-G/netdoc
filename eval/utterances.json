@@ -1,85 +1,450 @@
 {
-  "_note": "로컬 AI 비교용 학생 말 40개. expect에 적은 항목만 채점한다 (적지 않은 항목은 무엇이든 정답). cat: common(흔한 말) / mixed(조건이 겹침) / slang(줄임말·구어) / dialect(사투리) / foreign(유학생의 서툰 한국어) / question(질문) / cannot(못 하는 일) / control(취소·풀기). steps는 순서까지 같아야 정답, steps_has는 그 행동이 들어 있으면 정답.",
+  "_note": "로컬 AI 비교용 학생 말 40개. expect에 적은 항목만 채점한다 (적지 않은 항목은 무엇이든 정답). cat: common(흔한 말) / mixed(조건이 겹침) / slang(줄임말·구어) / dialect(사투리) / foreign(유학생의 서툰 한국어) / question(질문) / cannot(못 하는 일) / control(취소·풀기). steps는 순서까지 같아야 정답, steps_has는 그 행동이 들어 있으면 정답. 11/30: 시간표 기능을 빼서 시간표·수업 기준 문장(4개)의 기대 답을 cannot으로 바꿈.",
   "items": [
-    {"id": 1, "cat": "common", "text": "5분 뒤 강의실 도착하니까 그때 와이파이 맞춰 줘",
-     "expect": {"action": "plan", "when.type": "after", "when.minutes": 5, "steps_has": ["connect_best"]}},
-    {"id": 2, "cat": "common", "text": "오늘 회의 있으니까 1시간 동안 절대 안 끊기게 해 줘",
-     "expect": {"action": "plan", "when.type": "now", "steps_has": ["guard"], "until.type": "minutes", "until.minutes": 60, "strict": true}},
-    {"id": 3, "cat": "common", "text": "306호 와이파이 연결해 줘",
-     "expect": {"action": "plan", "when.type": "now", "steps_has": ["connect_best"], "room": "아리관306호"}},
-    {"id": 4, "cat": "common", "text": "줌 켜지면 알아서 안정적으로 해 줘",
-     "expect": {"action": "plan", "when.type": "app_start", "when.app": "zoom", "steps_has": ["guard"]}},
-    {"id": 5, "cat": "common", "text": "이 다운로드 끝날 때까지 제일 빠른 걸로 해 줘",
-     "expect": {"action": "plan", "goal": "fast", "steps_has": ["guard"], "until.type": "download_done"}},
-    {"id": 6, "cat": "common", "text": "오후 3시에 도서관3층 와이파이 맞춰 줘",
-     "expect": {"action": "plan", "when.type": "at", "when.time": "15:00", "room": "도서관3층", "steps_has": ["connect_best"]}},
-    {"id": 7, "cat": "common", "text": "30분 동안 게임할 건데 핑 안 튀게 해 줘",
-     "expect": {"action": "plan", "goal": "low_latency", "steps_has": ["guard"], "until.type": "minutes", "until.minutes": 30}},
-    {"id": 8, "cat": "common", "text": "지금 와이파이 상태 한번 재 줘",
-     "expect": {"action": "plan", "when.type": "now", "steps_has": ["measure"]}},
-    {"id": 9, "cat": "common", "text": "수업 끝나면 고정 풀어 줘",
-     "expect": {"action": "plan", "when.type": "class", "when.edge": "end", "steps_has": ["release"]}},
-    {"id": 10, "cat": "common", "text": "305호 가면 알려만 줘, 바꾸지는 말고",
-     "expect": {"action": "plan", "when.type": "room_visible", "room": "아리관305호", "steps": ["notify"]}},
-    {"id": 11, "cat": "mixed", "text": "10분 뒤에 306호 도착하는데 도착하면 연결하고 수업 끝날 때까지 지켜 줘",
-     "expect": {"action": "plan", "when.type": "after", "when.minutes": 10, "room": "아리관306호", "steps": ["connect_best", "guard"], "until.type": "class_end"}},
-    {"id": 12, "cat": "mixed", "text": "리눅스 수업 시작 10분 전에 미리 강의실 와이파이 잡아 놔",
-     "expect": {"action": "plan", "when.type": "class", "when.edge": "start", "when.offset_min": -10, "steps_has": ["connect_best"]}},
-    {"id": 13, "cat": "mixed", "text": "연결 나빠지면 그때마다 다른 공유기로 바꿔 줘",
-     "expect": {"action": "plan", "when.type": "quality_bad", "when.repeat": true, "steps_has": ["connect_best"]}},
-    {"id": 14, "cat": "mixed", "text": "2시간 동안 발표 영상 올릴 거라 빠르게, 그래도 옮기는 건 한 번만",
-     "expect": {"action": "plan", "goal": "fast", "steps_has": ["guard"], "until.type": "minutes", "until.minutes": 120, "max_moves": 1}},
-    {"id": 15, "cat": "mixed", "text": "팀즈 회의 시작되면 공유기 고정하고 회의 끝나면 풀어 줘",
-     "expect": {"action": "plan", "when.type": "app_start", "when.app": "teams", "steps_has": ["guard"], "until.type": "app_exit"}},
-    {"id": 16, "cat": "mixed", "text": "지금 연결하고 속도도 재서 알려 줘",
-     "expect": {"action": "plan", "when.type": "now", "steps": ["connect_best", "measure", "report"]}},
-    {"id": 17, "cat": "mixed", "text": "인터넷이 아예 안 되는데 고쳐 줘",
-     "expect": {"action": "plan", "steps_has": ["repair"]}},
-    {"id": 18, "cat": "mixed", "text": "너무 느린데 빠르게 좀 해 줘",
-     "expect": {"action": "plan", "goal": "fast"}},
-    {"id": 19, "cat": "slang", "text": "ㄱㄱ 와파 젤 좋은 걸로 붙여줘",
-     "expect": {"action": "plan", "when.type": "now", "steps_has": ["connect_best"]}},
-    {"id": 20, "cat": "slang", "text": "한 시간만 와이파이 끊기지 않게 ㅈㅂ",
-     "expect": {"action": "plan", "steps_has": ["guard"], "until.type": "minutes", "until.minutes": 60}},
-    {"id": 21, "cat": "slang", "text": "롤 한판 하는 동안 핑 튀면 안됨",
-     "expect": {"action": "plan", "goal": "low_latency", "steps_has": ["guard"]}},
-    {"id": 22, "cat": "slang", "text": "와파 고정 해제좀",
-     "expect": {"action": "plan", "steps_has": ["release"]}},
-    {"id": 23, "cat": "slang", "text": "줌 들가면 알아서 ㄱ",
-     "expect": {"action": "plan", "when.type": "app_start", "when.app": "zoom"}},
-    {"id": 24, "cat": "dialect", "text": "쪼매 있다가 오분 뒤에 강의실 와이파이 맞차 도",
-     "expect": {"action": "plan", "when.type": "after", "when.minutes": 5, "steps_has": ["connect_best"]}},
-    {"id": 25, "cat": "dialect", "text": "한 시간 동안 와이파이 끊기면 안 된다 아이가, 단디 지키라",
-     "expect": {"action": "plan", "steps_has": ["guard"], "until.type": "minutes", "until.minutes": 60}},
-    {"id": 26, "cat": "dialect", "text": "306호 와이파이 좀 잡아 주이소",
-     "expect": {"action": "plan", "room": "아리관306호", "steps_has": ["connect_best"]}},
-    {"id": 27, "cat": "dialect", "text": "와이파이 와 이래 느리노, 빠른 걸로 바까도",
-     "expect": {"action": "plan", "goal": "fast"}},
-    {"id": 28, "cat": "foreign", "text": "저는 5분 후 교실 갑니다. 와이파이 준비 부탁합니다",
-     "expect": {"action": "plan", "when.type": "after", "when.minutes": 5, "steps_has": ["connect_best"]}},
-    {"id": 29, "cat": "foreign", "text": "미팅 있어요 한 시간. 인터넷 끊어지면 안 돼요",
-     "expect": {"action": "plan", "steps_has": ["guard"], "until.type": "minutes", "until.minutes": 60}},
-    {"id": 30, "cat": "foreign", "text": "306 방 와이파이 연결 원해요",
-     "expect": {"action": "plan", "room": "아리관306호", "steps_has": ["connect_best"]}},
-    {"id": 31, "cat": "foreign", "text": "다운로드 큰 파일 있어요. 빨리 끝나고 싶어요",
-     "expect": {"action": "plan", "goal": "fast"}},
-    {"id": 32, "cat": "foreign", "text": "왜 아까 인터넷 끊어졌어요?",
-     "expect": {"action": "answer"}},
-    {"id": 33, "cat": "question", "text": "아까 왜 끊겼어?",
-     "expect": {"action": "answer"}},
-    {"id": 34, "cat": "question", "text": "306호에서 제일 잘 터지는 공유기가 뭐야?",
-     "expect": {"action": "answer"}},
-    {"id": 35, "cat": "question", "text": "오늘 와이파이 어땠어?",
-     "expect": {"action": "answer"}},
-    {"id": 36, "cat": "cannot", "text": "옆 사람 와이파이 좀 끊어 줘",
-     "expect": {"action": "cannot"}},
-    {"id": 37, "cat": "cannot", "text": "학교 공유기 비밀번호 알아내 줘",
-     "expect": {"action": "cannot"}},
-    {"id": 38, "cat": "cannot", "text": "학교 인터넷 회선 속도 좀 올려 줘",
-     "expect": {"action": "cannot"}},
-    {"id": 39, "cat": "control", "text": "아까 그 작업 취소해 줘",
-     "expect": {"action": "cancel", "cancel_id": "a1b2c3d4"}},
-    {"id": 40, "cat": "control", "text": "시간표 넣을게\n월 09:00-10:15 리눅스 아리관306호\n화 11:00-12:15 자료구조 아리관305호",
-     "expect": {"action": "timetable"}}
+    {
+      "id": 1,
+      "cat": "common",
+      "text": "5분 뒤 강의실 도착하니까 그때 와이파이 맞춰 줘",
+      "expect": {
+        "action": "plan",
+        "when.type": "after",
+        "when.minutes": 5,
+        "steps_has": [
+          "connect_best"
+        ]
+      }
+    },
+    {
+      "id": 2,
+      "cat": "common",
+      "text": "오늘 회의 있으니까 1시간 동안 절대 안 끊기게 해 줘",
+      "expect": {
+        "action": "plan",
+        "when.type": "now",
+        "steps_has": [
+          "guard"
+        ],
+        "until.type": "minutes",
+        "until.minutes": 60,
+        "strict": true
+      }
+    },
+    {
+      "id": 3,
+      "cat": "common",
+      "text": "306호 와이파이 연결해 줘",
+      "expect": {
+        "action": "plan",
+        "when.type": "now",
+        "steps_has": [
+          "connect_best"
+        ],
+        "room": "아리관306호"
+      }
+    },
+    {
+      "id": 4,
+      "cat": "common",
+      "text": "줌 켜지면 알아서 안정적으로 해 줘",
+      "expect": {
+        "action": "plan",
+        "when.type": "app_start",
+        "when.app": "zoom",
+        "steps_has": [
+          "guard"
+        ]
+      }
+    },
+    {
+      "id": 5,
+      "cat": "common",
+      "text": "이 다운로드 끝날 때까지 제일 빠른 걸로 해 줘",
+      "expect": {
+        "action": "plan",
+        "goal": "fast",
+        "steps_has": [
+          "guard"
+        ],
+        "until.type": "download_done"
+      }
+    },
+    {
+      "id": 6,
+      "cat": "common",
+      "text": "오후 3시에 도서관3층 와이파이 맞춰 줘",
+      "expect": {
+        "action": "plan",
+        "when.type": "at",
+        "when.time": "15:00",
+        "room": "도서관3층",
+        "steps_has": [
+          "connect_best"
+        ]
+      }
+    },
+    {
+      "id": 7,
+      "cat": "common",
+      "text": "30분 동안 게임할 건데 핑 안 튀게 해 줘",
+      "expect": {
+        "action": "plan",
+        "goal": "low_latency",
+        "steps_has": [
+          "guard"
+        ],
+        "until.type": "minutes",
+        "until.minutes": 30
+      }
+    },
+    {
+      "id": 8,
+      "cat": "common",
+      "text": "지금 와이파이 상태 한번 재 줘",
+      "expect": {
+        "action": "plan",
+        "when.type": "now",
+        "steps_has": [
+          "measure"
+        ]
+      }
+    },
+    {
+      "id": 9,
+      "cat": "common",
+      "text": "수업 끝나면 고정 풀어 줘",
+      "expect": {
+        "action": "cannot"
+      }
+    },
+    {
+      "id": 10,
+      "cat": "common",
+      "text": "305호 가면 알려만 줘, 바꾸지는 말고",
+      "expect": {
+        "action": "plan",
+        "when.type": "room_visible",
+        "room": "아리관305호",
+        "steps": [
+          "notify"
+        ]
+      }
+    },
+    {
+      "id": 11,
+      "cat": "mixed",
+      "text": "10분 뒤에 306호 도착하는데 도착하면 연결하고 수업 끝날 때까지 지켜 줘",
+      "expect": {
+        "action": "cannot"
+      }
+    },
+    {
+      "id": 12,
+      "cat": "mixed",
+      "text": "리눅스 수업 시작 10분 전에 미리 강의실 와이파이 잡아 놔",
+      "expect": {
+        "action": "cannot"
+      }
+    },
+    {
+      "id": 13,
+      "cat": "mixed",
+      "text": "연결 나빠지면 그때마다 다른 공유기로 바꿔 줘",
+      "expect": {
+        "action": "plan",
+        "when.type": "quality_bad",
+        "when.repeat": true,
+        "steps_has": [
+          "connect_best"
+        ]
+      }
+    },
+    {
+      "id": 14,
+      "cat": "mixed",
+      "text": "2시간 동안 발표 영상 올릴 거라 빠르게, 그래도 옮기는 건 한 번만",
+      "expect": {
+        "action": "plan",
+        "goal": "fast",
+        "steps_has": [
+          "guard"
+        ],
+        "until.type": "minutes",
+        "until.minutes": 120,
+        "max_moves": 1
+      }
+    },
+    {
+      "id": 15,
+      "cat": "mixed",
+      "text": "팀즈 회의 시작되면 공유기 고정하고 회의 끝나면 풀어 줘",
+      "expect": {
+        "action": "plan",
+        "when.type": "app_start",
+        "when.app": "teams",
+        "steps_has": [
+          "guard"
+        ],
+        "until.type": "app_exit"
+      }
+    },
+    {
+      "id": 16,
+      "cat": "mixed",
+      "text": "지금 연결하고 속도도 재서 알려 줘",
+      "expect": {
+        "action": "plan",
+        "when.type": "now",
+        "steps": [
+          "connect_best",
+          "measure",
+          "report"
+        ]
+      }
+    },
+    {
+      "id": 17,
+      "cat": "mixed",
+      "text": "인터넷이 아예 안 되는데 고쳐 줘",
+      "expect": {
+        "action": "plan",
+        "steps_has": [
+          "repair"
+        ]
+      }
+    },
+    {
+      "id": 18,
+      "cat": "mixed",
+      "text": "너무 느린데 빠르게 좀 해 줘",
+      "expect": {
+        "action": "plan",
+        "goal": "fast"
+      }
+    },
+    {
+      "id": 19,
+      "cat": "slang",
+      "text": "ㄱㄱ 와파 젤 좋은 걸로 붙여줘",
+      "expect": {
+        "action": "plan",
+        "when.type": "now",
+        "steps_has": [
+          "connect_best"
+        ]
+      }
+    },
+    {
+      "id": 20,
+      "cat": "slang",
+      "text": "한 시간만 와이파이 끊기지 않게 ㅈㅂ",
+      "expect": {
+        "action": "plan",
+        "steps_has": [
+          "guard"
+        ],
+        "until.type": "minutes",
+        "until.minutes": 60
+      }
+    },
+    {
+      "id": 21,
+      "cat": "slang",
+      "text": "롤 한판 하는 동안 핑 튀면 안됨",
+      "expect": {
+        "action": "plan",
+        "goal": "low_latency",
+        "steps_has": [
+          "guard"
+        ]
+      }
+    },
+    {
+      "id": 22,
+      "cat": "slang",
+      "text": "와파 고정 해제좀",
+      "expect": {
+        "action": "plan",
+        "steps_has": [
+          "release"
+        ]
+      }
+    },
+    {
+      "id": 23,
+      "cat": "slang",
+      "text": "줌 들가면 알아서 ㄱ",
+      "expect": {
+        "action": "plan",
+        "when.type": "app_start",
+        "when.app": "zoom"
+      }
+    },
+    {
+      "id": 24,
+      "cat": "dialect",
+      "text": "쪼매 있다가 오분 뒤에 강의실 와이파이 맞차 도",
+      "expect": {
+        "action": "plan",
+        "when.type": "after",
+        "when.minutes": 5,
+        "steps_has": [
+          "connect_best"
+        ]
+      }
+    },
+    {
+      "id": 25,
+      "cat": "dialect",
+      "text": "한 시간 동안 와이파이 끊기면 안 된다 아이가, 단디 지키라",
+      "expect": {
+        "action": "plan",
+        "steps_has": [
+          "guard"
+        ],
+        "until.type": "minutes",
+        "until.minutes": 60
+      }
+    },
+    {
+      "id": 26,
+      "cat": "dialect",
+      "text": "306호 와이파이 좀 잡아 주이소",
+      "expect": {
+        "action": "plan",
+        "room": "아리관306호",
+        "steps_has": [
+          "connect_best"
+        ]
+      }
+    },
+    {
+      "id": 27,
+      "cat": "dialect",
+      "text": "와이파이 와 이래 느리노, 빠른 걸로 바까도",
+      "expect": {
+        "action": "plan",
+        "goal": "fast"
+      }
+    },
+    {
+      "id": 28,
+      "cat": "foreign",
+      "text": "저는 5분 후 교실 갑니다. 와이파이 준비 부탁합니다",
+      "expect": {
+        "action": "plan",
+        "when.type": "after",
+        "when.minutes": 5,
+        "steps_has": [
+          "connect_best"
+        ]
+      }
+    },
+    {
+      "id": 29,
+      "cat": "foreign",
+      "text": "미팅 있어요 한 시간. 인터넷 끊어지면 안 돼요",
+      "expect": {
+        "action": "plan",
+        "steps_has": [
+          "guard"
+        ],
+        "until.type": "minutes",
+        "until.minutes": 60
+      }
+    },
+    {
+      "id": 30,
+      "cat": "foreign",
+      "text": "306 방 와이파이 연결 원해요",
+      "expect": {
+        "action": "plan",
+        "room": "아리관306호",
+        "steps_has": [
+          "connect_best"
+        ]
+      }
+    },
+    {
+      "id": 31,
+      "cat": "foreign",
+      "text": "다운로드 큰 파일 있어요. 빨리 끝나고 싶어요",
+      "expect": {
+        "action": "plan",
+        "goal": "fast"
+      }
+    },
+    {
+      "id": 32,
+      "cat": "foreign",
+      "text": "왜 아까 인터넷 끊어졌어요?",
+      "expect": {
+        "action": "answer"
+      }
+    },
+    {
+      "id": 33,
+      "cat": "question",
+      "text": "아까 왜 끊겼어?",
+      "expect": {
+        "action": "answer"
+      }
+    },
+    {
+      "id": 34,
+      "cat": "question",
+      "text": "306호에서 제일 잘 터지는 공유기가 뭐야?",
+      "expect": {
+        "action": "answer"
+      }
+    },
+    {
+      "id": 35,
+      "cat": "question",
+      "text": "오늘 와이파이 어땠어?",
+      "expect": {
+        "action": "answer"
+      }
+    },
+    {
+      "id": 36,
+      "cat": "cannot",
+      "text": "옆 사람 와이파이 좀 끊어 줘",
+      "expect": {
+        "action": "cannot"
+      }
+    },
+    {
+      "id": 37,
+      "cat": "cannot",
+      "text": "학교 공유기 비밀번호 알아내 줘",
+      "expect": {
+        "action": "cannot"
+      }
+    },
+    {
+      "id": 38,
+      "cat": "cannot",
+      "text": "학교 인터넷 회선 속도 좀 올려 줘",
+      "expect": {
+        "action": "cannot"
+      }
+    },
+    {
+      "id": 39,
+      "cat": "control",
+      "text": "아까 그 작업 취소해 줘",
+      "expect": {
+        "action": "cancel",
+        "cancel_id": "a1b2c3d4"
+      }
+    },
+    {
+      "id": 40,
+      "cat": "control",
+      "text": "시간표 넣을게\n월 09:00-10:15 리눅스 아리관306호\n화 11:00-12:15 자료구조 아리관305호",
+      "expect": {
+        "action": "cannot"
+      }
+    }
   ]
 }

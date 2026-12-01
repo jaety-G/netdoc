@@ -36,21 +36,23 @@ def main() -> None:
     llm = HybridClient(OllamaClient(), {"gemini_key": st.get("gemini_key") or "", "gemini_model": st.get("gemini_model") or "",
                                         "external": True})
     agent = Agent(llm)
-    items = json.loads(Path(a.items).read_text(encoding="utf-8"))["items"]
+    data = json.loads(Path(a.items).read_text(encoding="utf-8"))
+    items = data["items"]
+    rooms, here = data.get("rooms") or ROOMS, data.get("here") or "아리관306호"   # 실사용 문장은 그때의 강의실들 (12/2)
     tag = Path(a.items).stem.replace("utterances", "set") or "set"
     rows = []
     for it in items:
         t0 = time.perf_counter()
         try:
-            out = agent.respond(it["text"], CONTEXT, rooms=ROOMS, here="아리관306호", tasks=TASKS, aps=AP_NAMES,
+            out = agent.respond(it["text"], CONTEXT, rooms=rooms, here=here, tasks=TASKS, aps=AP_NAMES,
                                 online=not a.offline)
         except Exception as e:
             out = {"action": "error", "reply": f"{type(e).__name__}: {e}", "source": "-"}
-        q = clarify(out, it["text"], ROOMS, TASKS) if out.get("action") in ("plan", "cancel") else out   # 앱처럼 되묻기 (11/30)
+        q = clarify(out, it["text"], rooms, TASKS) if out.get("action") in ("plan", "cancel") else out   # 앱처럼 되묻기 (11/30)
         if q.get("action") == "ask" and q is not out:   # 되물었으면: 버튼 하나로 맞는 계획이 되는 선택지가 있으면 '되물어서 맞음'
             wrong, choice = ["되물었는데 맞는 선택지 없음"], None
             for opt in q["quick"]:
-                r2 = apply_choice(q["draft"], opt, ROOMS) or {}
+                r2 = apply_choice(q["draft"], opt, rooms) or {}
                 o2 = ({"action": "plan", "plan": r2["plan"]} if "plan" in r2 else {"action": "cancel", "cancel_id": r2["cancel"]}
                       if "cancel" in r2 else None)
                 if o2 and not grade(o2, o2.get("plan"), it["expect"]):

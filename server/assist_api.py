@@ -30,11 +30,6 @@ class PressIn(BaseModel):
     goal: str = "stable"
 
 
-class TimetableIn(BaseModel):
-    text: str | None = None
-    entries: list[dict] | None = None
-
-
 class SimIn(BaseModel):
     here: str | None = None
     move: bool = False              # here를 적용할지 (None = 학교 밖)
@@ -146,8 +141,11 @@ def make_router(get_assistant) -> APIRouter:
 
     @r.delete("/rooms/{room_id}")
     def delete_room(room_id: int):
-        if not A().db.delete_room(room_id):
+        a = A()
+        if not a.db.delete_room(room_id):
             raise HTTPException(404, "없는 강의실")
+        if a.brain.room_id == room_id:          # 지금 장소를 지웠으면 장소 모름으로 (11/30)
+            a.brain.set_room(None)
         return {"ok": True}
 
     @r.post("/here")
@@ -180,26 +178,6 @@ def make_router(get_assistant) -> APIRouter:
             raise HTTPException(404, "진행 중인 작업이 아니에요")
         return {"ok": True}
 
-    @r.get("/timetable")
-    def get_tt():
-        return {"entries": A().db.timetable()}
-
-    @r.post("/timetable")
-    def post_tt(body: TimetableIn):
-        a = A()
-        if body.entries is not None:
-            a.save_timetable(body.entries)
-            return {"entries": a.db.timetable()}
-        if not (body.text or "").strip():
-            raise HTTPException(400, "시간표를 붙여 넣어 주세요")
-        return a.read_timetable(body.text)
-
-    @r.get("/notices")
-    def notices():
-        a = A()
-        out, a.notices[:] = list(a.notices), []
-        return {"notices": out}
-
     @r.post("/sim")
     def sim(body: SimIn):
         a = A()
@@ -222,11 +200,6 @@ def make_router(get_assistant) -> APIRouter:
             a.clock.speed = max(1.0, min(120.0, body.speed))
         return net.state()
 
-    @r.post("/tick")
-    def tick():
-        A().tick()
-        return {"ok": True}
-
     return r
 
 
@@ -245,8 +218,10 @@ def fix_summary(rep: dict | None) -> str:
         head += f": {after['title']}"
     if sp:
         b, a = (sp.get("before") or {}).get("down_mbps"), (sp.get("after") or {}).get("down_mbps")
-        if sp.get("kept") and b and a:
+        if sp.get("kept") and b and a and sp.get("faster", True):
             head += f". 속도 {b:.0f} → {a:.0f}Mbps"
+        elif sp.get("kept") and b and a:      # 남긴 설정은 있지만 마지막 측정이 확실히 빠르지 않음 (12/2)
+            head += f". 마지막 속도는 {b:.0f} → {a:.0f}Mbps로 빨라지지 않았어요"
         elif a:
             head += f". 지금 속도 {a:.0f}Mbps"
     return head + ". 자세한 결과는 오른쪽에 있어요."

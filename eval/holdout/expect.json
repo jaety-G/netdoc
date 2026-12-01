@@ -1,7 +1,0 @@
-{
- "H1": {"desc": "수동 경로가 구글 주소 대역만 없는 게이트웨이로 보냄", "root": "C08", "ideal_rx": ["P20"], "kind": "새 유형"},
- "H2": {"desc": "방화벽이 DNS(53번 포트)만 막음", "root": "C08", "ideal_rx": ["P12"], "kind": "새 유형"},
- "H3": {"desc": "DNS 정책(NRPT)이 google.com만 없는 DNS로 보냄", "root": "C08", "ideal_rx": [], "kind": "새 유형"},
- "H4": {"desc": "DNS 수동 1.2.3.4 + 없는 프록시", "root": "", "ideal_rx": ["P01", "P05"], "kind": "조합", "resolve": true},
- "H5": {"desc": "hosts가 naver.com 고정 + ping 차단", "root": "", "ideal_rx": ["P11"], "kind": "조합", "resolve": true}
-}

@@ -18,6 +18,7 @@ WIFI_ON_WAIT_SEC = 5.0      # 와이파이를 켠 뒤 주변 공유기를 다시
 RETRY_AFTER_CONNECT_SEC = 4.0   # 연결 직후 응답이 없으면 이만큼 더 기다려 다시 잼 (IP를 늦게 받는 경우)
 RECHECK_SEC = 2.0          # 연결 직후 '나쁨'이면 이만큼 뒤 한 번 더 재서 둘 다 나쁠 때만 다음 후보로 (11/30 실사용: 59ms 한 번 튐)
 STRICT_NEW_QUALITY = 60    # '절대 안 끊기게': 이 강의실 기록이 있는 공유기만, 하나도 없으면 신호가 이만큼 센 것만 시험
+FASTER_GAIN = 1.3           # '느려' 1단계: 기록상 이만큼(30%) 이상 빠른 공유기가 있을 때만 옮김
 
 
 def fail_text(errors: list) -> str:
@@ -40,6 +41,7 @@ class Brain:
         self.guard_owner: str | None = None     # 지금 연결을 지키는 작업
         self.lock = threading.RLock()
         self._names: dict[tuple, int] = {}
+        self._learned: dict[int, tuple] = {}
 
     def ap_name(self, bssid: str | None, band: str | None = None, label: str | None = None, short: bool = False) -> str:
         """사람이 부를 공유기 이름 (MAC 주소는 외우기 어려워서 화면·대화에 쓰지 않음).
@@ -54,9 +56,19 @@ class Brain:
         room = self.db.room(rid) if rid else None
         key = (rid if room else None, b)
         if key not in self._names:          # 번호는 DB에 저장 (assist/db.py), 여기는 다시 묻지 않으려는 기억
+            if room and b not in self._learned_in(rid):     # 이 강의실에서 아직 안 배운 공유기는 번호 대신 '새 공유기' (11/30)
+                return "새 공유기" + (f" ({band})" if band else "")
             self._names[key] = self.db.ap_room_number(rid, b) if room else self.db.ap_number(b)
         head = f"{room['name']} " if room and not short else ""
         return f"{head}{self._names[key]}번 공유기" + (f" ({band})" if band else "")
+
+    def _learned_in(self, room_id: int) -> set[str]:
+        """이 강의실에서 배운 공유기 (30초 동안 다시 씀, 배우면 바로 비움)"""
+        hit = self._learned.get(room_id)
+        if not hit or time.monotonic() - hit[0] > 30:
+            hit = (time.monotonic(), self.db.room_bssids(room_id))
+            self._learned[room_id] = hit
+        return hit[1]
 
     # 지금 강의실
     def set_room(self, room_id: int | None) -> None:
@@ -117,6 +129,7 @@ class Brain:
         if g == "fast":         # 속도를 쟀으면 안정 점수도 같이 (같은 연결의 품질)
             self.db.add_obs(room_id, ap["bssid"], ap.get("ssid") or "", "stable", quality.reward(q, "stable"),
                             bandit.period_of(now), now, weight * 0.5, source)
+        self._learned.pop(room_id, None)        # 새로 배웠으면 이름 번호를 바로 줄 수 있게
         return r
 
     def measure(self, room_id: int | None = None, task_id: str | None = None, speed: bool = False,
@@ -222,6 +235,65 @@ class Brain:
                 return {"ok": True, "ap": best["ap"], "q": best["q"], "down": best.get("down"), "moved": True,
                         "tried": tried, "weak": True, "text": back_text + quality.text(best["q"])}
             return {"ok": False, "tried": tried, "text": fail_text([t.get("error") for t in tried])}
+
+    def faster(self, room_id: int | None, task_id: str | None = None, cancel=None) -> dict:
+        """'느려' 1단계 (11/30): 배운 속도 기록으로 확실히 빠른 공유기가 있으면 재지 않고 바로 옮기고, 옮긴 뒤 3초만 재서 확인.
+        기록이 없으면 신호 순으로 빠르게 고름(connect_best 속도 기준). 반환 {ok, improved, down, text}"""
+        with self.lock:
+            # 연결 유지 중이어도 함 (11/30): 학생이 느리다고 직접 말한 것. 고정은 연결 유지 작업 것으로 남겨 그 작업이 이어서 관리
+            owner = self.guard_owner if self.guard_owner and self.guard_owner != task_id else None
+            scan = self.net.scan()
+            cur = scan["current"]
+            ssid = cur.get("ssid") if cur.get("connected") else None
+            # 속도 기록: 같은 시간대(오전·오후·저녁) 기록이 3개 이상인 공유기는 그것만 (시간대마다 속도가 크게 다름, 11/30)
+            per = bandit.period_of(self.clock.now())
+            speeds: dict[str, list[float]] = {}
+            same: dict[str, list[float]] = {}
+            for o in (self.db.obs(room_id) if room_id else []):
+                if o.get("down_mbps") and (not ssid or o.get("ssid") == ssid):
+                    speeds.setdefault(o["bssid"], []).append(float(o["down_mbps"]))
+                    if o.get("period") == per:
+                        same.setdefault(o["bssid"], []).append(float(o["down_mbps"]))
+            avg = {b: sum(same[b]) / len(same[b]) if len(same.get(b, [])) >= 3 else sum(v) / len(v) for b, v in speeds.items()}
+            visible = {a["bssid"]: a for a in scan["aps"] if int(a.get("quality") or 0) >= 45
+                       and (not ssid or a.get("ssid") == ssid)}
+            cur_b = cur.get("bssid") if cur.get("connected") else None
+            cur_avg = avg.get(cur_b) if cur_b else None
+            if cur_b and cur_avg is None and avg:       # 지금 공유기 기록이 없으면 먼저 3초 재서 그 값으로 비교 (11/30)
+                cur_avg = self.net.speed(10, seconds=3)
+            better = sorted((b for b in visible if b != cur_b and b in avg), key=lambda b: -avg[b])
+            if not avg:                                  # 처음 가는 곳: 신호 순으로 2곳까지 재 보고 빠른 곳 (connect_best)
+                r = self.connect_best(room_id, "fast", task_id=task_id, cancel=cancel, by_user=True)
+                if owner and r.get("moved"):
+                    self.pinned_by = owner              # 고정은 연결 유지 작업이 계속 가짐
+                return {"ok": r.get("ok"), "improved": bool(r.get("moved")), "down": r.get("down"), "text": r["text"]}
+            if not better or (cur_avg is not None and avg[better[0]] < cur_avg * FASTER_GAIN):
+                down = self.net.speed(10, seconds=3) if cur_b else None
+                name = self.ap_name(cur_b) if cur_b else "공유기"
+                return {"ok": bool(cur_b), "improved": False, "down": down,
+                        "text": f"기록상 지금 공유기({name})가 이 강의실에서 가장 빨라요"
+                                + (f". 지금 {down:.0f}Mbps" if down else "")}
+            ap = visible[better[0]]
+            r = self._connect(ap, room_id, task_id, f"속도 기록 평균 {avg[better[0]]:.0f}Mbps", fresh=True)
+            if not r["ok"]:
+                return {"ok": False, "improved": False, "text": fail_text([r.get("error")])}
+            self.pinned_by = owner or task_id or "button"
+            if self.clock.sleep(SETTLE_SEC, cancel):
+                return {"ok": False, "improved": False, "text": "멈췄어요"}
+            q = self.probe_after_connect(True, cancel)
+            down = self.net.speed(10, seconds=3) if q.get("connected") else None
+            self.db.add_sample(self.clock.now(), room_id, ap, q, down, task_id)
+            self.learn(room_id, ap, q, "fast", down, 1.0, "faster")
+            name = self.ap_name(ap["bssid"], ap.get("band"))
+            if cur_b and cur_avg and (down is None or down < cur_avg * 0.9):     # 기록만큼 안 나오면 원래 공유기로
+                back = next((a for a in scan["aps"] if a["bssid"] == cur_b), None) or {
+                    "bssid": cur_b, "ssid": cur.get("ssid"), "profile": cur.get("profile") or cur.get("ssid")}
+                self._connect(back, room_id, task_id, "옮겨 봤는데 더 느려서 되돌림")
+                return {"ok": True, "improved": False, "down": down,
+                        "text": f"{name}로 옮겨 봤는데 {down or 0:.0f}Mbps라 원래 공유기로 되돌렸어요"}
+            return {"ok": True, "improved": True, "down": down,
+                    "text": f"더 빠른 {name}로 옮겼어요" + (f". 지금 {down:.0f}Mbps" if down else "")
+                            + (f" (전 공유기 {cur_avg:.0f}Mbps)" if cur_avg else "")}
 
     def probe_after_connect(self, moved: bool = True, cancel=None) -> dict:
         """연결을 바꾼 직후 첫 측정이 전혀 응답이 없으면 IP를 늦게 받는 중일 수 있어 조금 더 기다려 한 번 더 (11/27).

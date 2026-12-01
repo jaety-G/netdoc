@@ -43,10 +43,6 @@ CREATE TABLE IF NOT EXISTS comparisons (
 CREATE TABLE IF NOT EXISTS speeds (
     id INTEGER PRIMARY KEY AUTOINCREMENT, ssid TEXT, bssid TEXT, down_mbps REAL, source TEXT, created_at TEXT
 );
-CREATE TABLE IF NOT EXISTS places (
-    id INTEGER PRIMARY KEY AUTOINCREMENT, place TEXT, created_at TEXT, ssid TEXT, bssid TEXT, quality INTEGER,
-    down_mbps REAL, gw_ms REAL, school_quality INTEGER, aps INTEGER, fingerprint TEXT, aps_info TEXT
-);
 CREATE TABLE IF NOT EXISTS ai_calls (
     id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT, purpose TEXT, source TEXT, model TEXT, ms INTEGER,
     ok INTEGER, error TEXT, fallback TEXT
@@ -68,9 +64,6 @@ class Store:
         self._db = sqlite3.connect(self.path, check_same_thread=False)
         self._db.row_factory = sqlite3.Row
         self._db.executescript(SCHEMA)
-        cols = {r[1] for r in self._db.execute("PRAGMA table_info(places)")}
-        if "aps_info" not in cols:           # 11/16 이전 기록: 주변 공유기 이름·채널 칸 추가
-            self._db.execute("ALTER TABLE places ADD COLUMN aps_info TEXT")
         self._db.commit()
 
     def close(self):

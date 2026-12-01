@@ -57,8 +57,8 @@ body {
   -webkit-backdrop-filter: blur(24px) saturate(1.8); backdrop-filter: blur(24px) saturate(1.8); }
 .brand { font-weight: 600; letter-spacing: -0.02em; }
 .brand .mark { border-radius: 8px; overflow: hidden; box-shadow: var(--shadow-control); }
-.brand .mark rect { fill: var(--color-accent); }
-.brand .mark path { stroke: var(--color-accent-ink); stroke-linecap: round; stroke-linejoin: round; }
+.brand .mark rect { fill: #5967c5; }      /* 넷닥 아이콘: 탭 아이콘·exe 아이콘과 같은 색 (11/30, 테마와 상관없이) */
+.brand .mark path { stroke: #fffdfa; stroke-linecap: round; stroke-linejoin: round; }
 .brand-sub { font-family: var(--font-body); font-weight: 400; color: var(--color-muted); }
 .here { border: 0; border-radius: var(--radius-pill); padding: var(--space-3xs) var(--space-sm); background: var(--tint-ink); font-weight: 500; color: var(--color-ink-2); }
 .ai { border-radius: var(--radius-pill); border: 0; background: var(--tint-ink); color: var(--color-ink-2); font-family: var(--font-body); font-weight: 500; padding: 0 var(--space-sm); min-height: 28px; }

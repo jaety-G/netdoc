@@ -172,6 +172,24 @@ def test_speed_keeps_only_what_measurably_helps():
     assert rep["summary"].startswith("빨라졌어요: 40 → 82Mbps (다른 공유기로: 같은 이름의 다른 공유기)")
     assert ev[0] == "speed_measure" or "speed_start" in ev
     assert any(n["where"] == "wifi" for n in rep["bottlenecks"])
+    assert rep["faster"] is True
+
+
+def test_speed_summary_says_faster_only_when_last_measure_is():
+    """남긴 설정이 있어도 마지막 측정이 처음보다 확실히 빠를 때만 '빨라졌어요' (12/2: 실제로 '빨라졌어요: 10.3 → 8.8Mbps'가 나옴)"""
+    from modes.speed import clearly_faster, speed_summary
+    from server.assist_api import fix_summary
+    assert clearly_faster(10.3, 8.8, 0.1) is False and clearly_faster(40, 82, 0.1) is True
+    assert clearly_faster(50, 55, 0.0) is False            # 12% 미만은 흔들림으로 봄
+    assert clearly_faster(None, 30, 0.1) is None             # 다운로드를 안 잼
+    rep = {"before": {"down_mbps": 10.3}, "after": {"down_mbps": 8.8}, "kept": [{"name": "5GHz 우선"}],
+           "trials": [{}], "bottlenecks": [], "faster": False}
+    s = speed_summary(rep)
+    assert not s.startswith("빨라졌어요") and "10.3 → 8.8Mbps로 낮게 나왔어요" in s and "5GHz 우선" in s
+    assert "빨라지지 않았어요" in fix_summary({"repair": {"outcome": "normal"}, "speed": rep})
+    rep |= {"after": {"down_mbps": 30.0}, "faster": True}
+    assert speed_summary(rep).startswith("빨라졌어요: 10.3 → 30Mbps")
+    assert "속도 10 → 30Mbps" in fix_summary({"repair": {"outcome": "normal"}, "speed": rep})
 
 
 def test_speed_normal_pc_reverts_everything():

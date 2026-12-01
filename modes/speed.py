@@ -441,6 +441,7 @@ def run_speed(findings: list, *, backend, emit: Callable[[str, dict], None], pla
         "data_mb": round(getattr(backend, "used_mb", 0.0), 1),
         "measurements": measurements, "release": release,
     }
+    rep["faster"] = clearly_faster(rep["before"].get("down_mbps"), rep["after"].get("down_mbps"), noise)
     rep["grade"] = None
     if samples:                                  # 데이터 요금 망이라 다운로드를 안 했으면 등급 없음
         ns = names if here.get("ssid") in names else grade.places(here.get("ssid")) + names
@@ -454,12 +455,24 @@ def run_speed(findings: list, *, backend, emit: Callable[[str, dict], None], pla
     return rep
 
 
+def clearly_faster(before: float | None, after: float | None, noise: float) -> bool | None:
+    """마지막 측정이 처음보다 '확실히' 빠른가 (처방을 남길 때와 같은 기준). 다운로드를 안 쟀으면 None.
+    처방은 시험할 때 잰 한 번으로 남기므로, 와이파이 속도가 흔들리면 마지막 측정은 처음보다 낮을 수 있음 (10.3 → 8.8Mbps)"""
+    if not before or not after:
+        return None
+    return after >= before * (1 + max(MIN_GAIN, noise * 1.5)) and after - before >= MIN_GAIN_MBPS
+
+
 def speed_summary(rep: dict) -> str:
     b, a = rep["before"].get("down_mbps"), rep["after"].get("down_mbps")
     if rep["kept"]:
         names = ", ".join(t["name"] for t in rep["kept"])
         if b and a:
-            return f"빨라졌어요: {b:g} → {a:g}Mbps ({names})"
+            if rep.get("faster", True):
+                return f"빨라졌어요: {b:g} → {a:g}Mbps ({names})"
+            how = "낮게 나왔어요" if a < b else "큰 차이가 없어요"
+            return (f"시험할 때 빨라서 남긴 설정이 있지만({names}), 마지막 측정은 {b:g} → {a:g}Mbps로 {how}. "
+                    "와이파이 속도는 잴 때마다 흔들려요.")
         return f"와이파이 연결이 나아졌어요 ({names})"
     if not rep["trials"] and any(n["where"] == "wifi" for n in rep["bottlenecks"]):
         return "PC 설정으로 더 빠르게 할 곳은 없어요. 와이파이 신호가 속도를 막고 있어요 (아래 참고)."

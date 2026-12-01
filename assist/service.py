@@ -2,7 +2,7 @@
 
 대화 한 번: 학생 말 저장 → 에이전트(생성형 AI, 안 되면 규칙) → 답이면 답, 계획이면 검사 → (오래 걸리거나 설정을
 바꾸면 한 줄 확인) → 실행기 → 진행·결과가 대화에 계속 올라옴.
-넷닥이 먼저 말 걸기: 시간표의 수업 10분쯤 전 "곧 리눅스 수업이에요. 아리관306호로 가세요?" (빠른 답 버튼)
+넷닥이 먼저 묻기: 보이는 공유기가 다른 강의실과 맞으면 "지금 ○○에 계세요?" (빠른 답 버튼)
 고정 지키기: 강의실 버튼으로 고정한 공유기가 약해지거나 끊기거나 3시간이 지나면 고정을 풀어 Windows에 맡김
 (고정한 채로 두면 그 공유기가 나빠질 때 끊김, 11/9 실제 PC).
 """
@@ -16,7 +16,7 @@ import uuid
 from collections import deque
 from datetime import datetime, timedelta
 
-from . import bandit, plan as planlib, quality, timetable
+from . import bandit, plan as planlib, quality
 from .agent import Agent, apply_choice, clarify, offline_reply
 from .brain import Brain
 from .clock import RealClock
@@ -24,7 +24,6 @@ from .db import AssistStore
 from .runner import Runner
 
 TICK_SEC = 30
-NUDGE_BEFORE = (5, 12)         # 수업 시작 몇 분 전 사이에 먼저 묻기
 BG_SAMPLE_MIN = 2              # 강의실에 있을 때 배경 측정 간격
 RELEASE_QUALITY = 30           # 고정한 공유기 신호가 이보다 약하면 고정 풀기
 LIVE_SEC = 2.0                 # 실시간 그림: 재는 간격 (화면이 보고 있을 때만, 공유기에 5번 응답 = 약 1초, 데이터 거의 안 씀)
@@ -37,15 +36,6 @@ NET_KO = {"ok": "정상", "wifi_off": "와이파이 꺼짐", "wifi_hw_off": "와
 NET_CHECK_SEC = 15.0           # 인터넷 확인(1KB)을 다시 쓰는 시간
 YES = ("네", "응", "예", "좋아", "그래", "해 줘", "해줘", "ㅇㅇ", "ok", "오케이", "네, 해 주세요")
 NO = ("아니", "아니요", "싫어", "됐어", "취소", "ㄴㄴ")
-
-
-def ro(word: str) -> str:
-    """'306호로', '도서관3층으로' (받침이 있으면 '으로', 없거나 ㄹ이면 '로')"""
-    ch = (word or " ")[-1]
-    if "가" <= ch <= "힣":
-        jong = (ord(ch) - 0xAC00) % 28
-        return "로" if jong in (0, 8) else "으로"
-    return "으로" if ch in "036" else "로"
 
 
 class Assistant:
@@ -68,11 +58,9 @@ class Assistant:
         self.runner = Runner(self.brain, self.db, self.clock, notify=self._task_note, hooks=hooks or {},
                              advisor=self.agent.advise if llm else None, **kw)
         self.runner.hooks.setdefault("offline", self.guard_offline)
-        self.pending: dict | None = None            # 넷닥이 방금 물어본 것 (수업 전 질문)
-        self.confirms: dict[str, dict] = {}         # 확인을 기다리는 계획·시간표
+        self.runner.hooks.setdefault("guard_mark", self._guard_mark)
+        self.confirms: dict[str, dict] = {}         # 확인을 기다리는 계획
         self.draft: dict | None = None              # 되물은 것 (agent.clarify): 학생이 고른 답으로 이어서 채움
-        self.nudged: set = set()
-        self.notices: list[dict] = []               # Windows 알림으로 보낼 것 (작업 표시줄 실행기가 가져감)
         self._stop = threading.Event()
         self._last_bg = None
         self._busy = threading.Lock()
@@ -140,10 +128,11 @@ class Assistant:
         return self.db.add_chat("assistant", text, self.clock.now(), data)
 
     def _task_note(self, task, text: str, kind: str) -> None:
+        if kind == "offer":         # '느려' 1단계로 안 빨라짐: 2단계(설정까지)를 버튼으로 권함 (11/30)
+            self.say(text + ". 노트북 설정까지 고쳐 볼까요? (1~2분)",
+                     {"task": task.id, "kind": "offer", "title": task.plan.get("title"), "quick": ["설정까지 고쳐 줘"]})
+            return
         self.say(text, {"task": task.id, "kind": kind, "title": task.plan.get("title")})
-        if kind in ("done", "warn"):
-            self.notices.append({"title": "넷닥", "text": text, "t": self.clock.now().isoformat(timespec="seconds")})
-            del self.notices[:-20]
 
     def messages(self, after: int = 0) -> list[dict]:
         return self.db.chat(max(after, self._chat_start))
@@ -255,7 +244,7 @@ class Assistant:
         tasks = [t.view() for t in self.runner.active()]
         ctx = self.context()
         hist = "\n".join(f"{'학생' if m['role'] == 'user' else '넷닥'}: {m['text']}" for m in self.db.chat(self._chat_start)[-7:-1])
-        return {"context": ctx, "rooms": rooms, "here": here, "pending": self.pending, "tasks": tasks, "history": hist,
+        return {"context": ctx, "rooms": rooms, "here": here, "tasks": tasks, "history": hist,
                 "aps": self.ap_names()}
 
     def _apply(self, text: str, r: dict) -> None:
@@ -271,9 +260,6 @@ class Assistant:
                 why = "연결 유지는 최대 24시간까지예요" if "until.minutes" in str(e) else "넷닥이 할 수 있는 범위를 넘어요"
                 self.say(f"그 부탁은 그대로는 할 수 없어요 ({why}). 조금 바꿔서 말해 주세요.", meta | {"error": str(e)[:120]})
                 return
-            if not p.get("room") and self.pending and self.pending.get("room"):
-                p["room"] = self.pending["room"]          # 방금 물어본 수업의 강의실
-            self.pending = None
             q = clarify(dict(r, plan=p), text, rooms, [t.view() for t in self.runner.active()])
             if q.get("action") == "ask":        # 불확실: 한 가지만 되물음 (11/30)
                 self._ask(q, meta)
@@ -286,12 +272,9 @@ class Assistant:
                 return
             ok = self.runner.cancel(str(r.get("cancel_id") or ""))
             self.say(r.get("reply") if ok else "취소할 작업을 찾지 못했어요.", meta)
-        elif a == "timetable":
-            self.read_timetable(text, meta)
         else:
-            if a in ("answer", "cannot") and r.get("source") == "rule" and (
-                    r.get("rule_answer") or any(w in text for w in ("왜", "어땠", "어때"))):
-                self.say(self.rule_answer(), meta)
+            if a == "answer" and r.get("rule_answer"):
+                self.say(self.rule_answer(r.get("kind") or "summary", r.get("fallback")), meta)
                 return
             self.say(r.get("reply") or "잘 모르겠어요.", meta | {"quick": r.get("quick") or []})
 
@@ -327,9 +310,6 @@ class Assistant:
         if not yes:
             self.say("알겠어요, 하지 않을게요.")
             return {"ok": True, "started": False}
-        if c["kind"] == "timetable":
-            self.save_timetable(c["entries"])
-            return {"ok": True}
         p = planlib.resolve(c["plan"], self.clock.now())       # '5분 뒤'는 확인한 때부터
         tid = uuid.uuid4().hex[:8]
         self.say("시작할게요. 진행 중인 작업에서 언제든 취소할 수 있어요.", {"task": tid, "kind": "start"})
@@ -362,7 +342,7 @@ class Assistant:
     def context(self) -> str:
         now = self.clock.now()
         cur = self.net.current()
-        lines = [f"[지금] {now.strftime('%Y-%m-%d')}({timetable.DAYS[now.weekday()]}) {now.strftime('%H:%M')}"]
+        lines = [f"[지금] {now.strftime('%Y-%m-%d')}({'월화수목금토일'[now.weekday()]}) {now.strftime('%H:%M')}"]
         recent = self.db.samples(now - timedelta(minutes=15))
         last = recent[-1] if recent else None
         if cur.get("connected"):
@@ -393,11 +373,6 @@ class Assistant:
         self.ap_names()
         if self._names_shown:
             lines.append("[공유기 이름] " + ", ".join(self._names_shown))
-        rows = self.db.timetable()
-        lines.append(f"[오늘 시간표] {timetable.today_text(rows, now) if rows else '시간표 없음'}")
-        nxt, row = timetable.next_class(rows, now)
-        if row:
-            lines.append(f"[다음 수업] {nxt.strftime('%m/%d %H:%M')} {row['subject']} {row['room']}")
         act = self.runner.active()
         lines.append("[진행 중인 작업] " + ("; ".join(f"{t.id}: {planlib.describe(t.plan)} ({t.status})" for t in act)
                                          or "없음"))
@@ -408,17 +383,18 @@ class Assistant:
             lines.append("[최근 3시간 사건] " + "; ".join(
                 f"{e['created_at'][11:16]} {ko.get(e['kind'], e['kind'])} {self.brain.ap_name(e['bssid'])}"
                 + (f"({e['detail'].get('why')})" if e["detail"].get("why") else "") for e in ev))
-        lines.append("[최근 측정] " + self._sample_summary(now))
-        if self.pending:
-            lines.append(f"[방금 넷닥이 물어본 것] {self.pending.get('text')}")
+        if here:
+            lines.append(f"[최근 측정 · {here}] " + self._sample_summary(now, self.brain.here()))
+        lines.append("[최근 측정 · 모든 장소] " + self._sample_summary(now))
         return "\n".join(lines)
 
-    def _sample_summary(self, now) -> str:
+    def _sample_summary(self, now, room_id: int | None = None) -> str:
+        """room_id가 있으면 그 강의실 기록만 (12/1: 모든 장소를 합쳐 '705호 기록'처럼 보이던 것)"""
         out = []
         for label, since, until in (("최근 1시간", now - timedelta(hours=1), now),
                                     ("오늘", now.replace(hour=0, minute=0, second=0), now),
                                     ("지난 7일", now - timedelta(days=7), now)):
-            ss = self.db.samples(since)
+            ss = self.db.samples(since, room_id)
             if not ss:
                 continue
             drops = sum(1 for s in ss if not s["connected"])
@@ -427,21 +403,37 @@ class Assistant:
             rtts = [s["rtt_ms"] for s in ss if s["rtt_ms"] is not None]
             downs = [s["down_mbps"] for s in ss if s["down_mbps"]]
             out.append(f"{label}: 측정 {len(ss)}번, 끊김 {drops}번, 나쁨 {bad}번"
-                       + (f", 지연 중앙값 {statistics.median(rtts):.0f}ms" if rtts else "")
+                       + (f", latency 중앙값 {statistics.median(rtts):.0f}ms" if rtts else "")
                        + (f", 속도 중앙값 {statistics.median(downs):.0f}Mbps" if downs else ""))
         return "; ".join(out) or "기록 없음"
 
-    def rule_answer(self) -> str:
-        """AI 없이 '왜 끊겼어? / 어땠어?'에 기록으로만 답"""
+    def rule_answer(self, kind: str = "summary", fallback: str | None = None) -> str:
+        """AI 없이 기록으로만 답 (12/1): now 지금 상태(실시간 값), why 끊긴 이유(사건), summary 지금 강의실 요약.
+        fallback이면 질문에 딱 맞는 답이 아닐 수 있다고 앞에 알림"""
         now = self.clock.now()
-        ev = [e for e in self.db.events(now - timedelta(hours=3)) if e["kind"] in ("drop", "move", "connect_fail")]
-        head = self._sample_summary(now)
+        rid, here = self.brain.here(), self._here_name()
+        place = f"{here} " if here else ""
+        pre = f"{fallback} 정확히 답하기 어려워서 기록만 보여 드려요. " if fallback else ""
+        if kind == "now":
+            last = self._live[-1] if self._live and time.monotonic() - self._live_mono <= 30 else None
+            if last:
+                if not last.get("on"):
+                    return pre + "지금 와이파이에 연결돼 있지 않아요."
+                v = [f"latency {last['rtt']:.0f}ms" if last.get("rtt") is not None else "",
+                     f"jitter {last['jitter']:.0f}ms" if last.get("jitter") is not None else "",
+                     f"packet loss {last['loss'] * 100:.0f}%" if last.get("loss") is not None else ""]
+                return pre + (f"지금 {last.get('ap') or '공유기'} 연결 상태는 '{last['state']}'이에요 ("
+                              + ", ".join(x for x in v if x) + ").")
+            kind = "summary"        # 실시간 값이 없으면 (화면이 닫혀 있음) 기록 요약으로
+        ev = [e for e in self.db.events(now - timedelta(hours=3)) if e["kind"] in ("drop", "move", "connect_fail")
+              and (rid is None or e.get("room_id") in (rid, None))]
+        head = f"{place}기록 · " + self._sample_summary(now, rid) if rid else self._sample_summary(now)
         if not ev:
-            return f"최근 3시간 동안 넷닥이 본 끊김·옮김은 없어요. {head}"
+            return pre + f"최근 3시간 동안 {place}넷닥이 본 끊김·옮김은 없어요. {head}"
         last = ev[-1]
         ko = {"drop": "끊김", "move": "옮김", "connect_fail": "연결 실패"}
-        return (f"최근 3시간 사건 {len(ev)}번, 마지막은 {last['created_at'][11:16]} {ko[last['kind']]}"
-                f"({self.brain.ap_name(last['bssid'])})예요. {head}. 자세한 원인은 AI가 켜지면 물어봐 주세요.")
+        return pre + (f"최근 3시간 {place}사건 {len(ev)}번, 마지막은 {last['created_at'][11:16]} {ko[last['kind']]}"
+                      f"({self.brain.ap_name(last['bssid'])})예요. {head}. 자세한 원인은 AI가 켜지면 물어봐 주세요.")
 
     # ---------------------------------------------------------------- 강의실 버튼
     def rooms(self) -> list[dict]:
@@ -467,37 +459,12 @@ class Assistant:
         if not r:
             raise KeyError(room_id)
         self.brain.set_room(room_id)
-        self.pending = None
         p = planlib.validate({"room": r["name"], "goal": goal, "when": {"type": "now"},
                               "steps": [{"do": "connect_best"}], "title": f"{r['name']} 연결"})
         tid = uuid.uuid4().hex[:8]
         self.say(f"{r['name']}에서 가장 알맞은 공유기에 연결할게요.", {"task": tid, "kind": "start"})
         self.runner.submit(planlib.resolve(p, self.clock.now()), task_id=tid)
         return {"ok": True, "task": tid, "room": r}
-
-    # ---------------------------------------------------------------- 시간표
-    def read_timetable(self, text: str, meta: dict | None = None) -> dict:
-        d = self.agent.read_timetable(text)
-        rows = d["entries"]
-        if not rows:
-            self.say("시간표를 읽지 못했어요. '월 09:00-10:15 리눅스 아리관306호'처럼 한 줄에 한 수업으로 적어 주세요.",
-                     meta or {})
-            return d
-        pid = uuid.uuid4().hex[:8]
-        self.confirms[pid] = {"kind": "timetable", "entries": rows}
-        self.say(f"시간표 {len(rows)}개를 읽었어요. 저장할까요?\n" + timetable.table_text(rows)
-                 + (f"\n({d['note']})" if d.get("note") else ""),
-                 (meta or {}) | {"confirm": pid, "quick": ["네, 해 주세요", "아니요"], "timetable": rows,
-                                 "source": d.get("source")})
-        return d | {"confirm": pid}
-
-    def save_timetable(self, rows: list[dict]) -> None:
-        rows = timetable.clean(rows)
-        self.db.set_timetable(rows)
-        for r in rows:
-            if r.get("room"):
-                self.db.add_room(r["room"], self.clock.now())
-        self.say(f"시간표를 저장했어요. 수업 {NUDGE_BEFORE[1]}분쯤 전에 먼저 여쭤볼게요.")
 
     # ---------------------------------------------------------------- 주기적으로
     def _loop(self) -> None:
@@ -513,22 +480,8 @@ class Assistant:
         if self.need_place:
             return
         now = self.clock.now()
-        self._nudge(now)
         self._watch_pin(now)
         self._background(now)
-
-    def _nudge(self, now) -> None:
-        rows = self.db.timetable()
-        for s, e, r in timetable.occurrences(rows, now, days=0):
-            mins = (s - now).total_seconds() / 60
-            key = (s.isoformat(), r["subject"])
-            if NUDGE_BEFORE[0] <= mins <= NUDGE_BEFORE[1] and key not in self.nudged:
-                self.nudged.add(key)
-                where = f"{r['room']}{ro(r['room'])} 가고 계세요?" if r.get("room") else "강의실로 가고 계세요?"
-                text = f"곧 {r['subject']} 수업이에요 ({r['start']}). {where}"
-                self.pending = {"room": r.get("room") or None, "subject": r["subject"], "start": r["start"], "text": text}
-                self.say(text, {"kind": "nudge", "quick": ["도착했어", "5분 뒤 도착해", "오늘은 안 가"]})
-                self.notices.append({"title": "넷닥", "text": text, "t": now.isoformat(timespec="seconds")})
 
     def _watch_pin(self, now) -> None:
         if not self.brain.pinned_by or self.brain.guard_owner or self.runner.active():
@@ -681,6 +634,12 @@ class Assistant:
             return {"handled": True, "ok": r.get("ok"), "text": "연결이 끊겨서 다시 연결했어요: " + r["text"]
                     if r.get("ok") else "연결이 끊겨서 다시 연결해 봤지만 안 됐어요: " + r["text"]}
         return {"handled": False}
+
+    def _guard_mark(self, task, edge: str) -> None:
+        """연결 유지 시작·끝을 실시간 그래프 사건으로 (11/30): 그래프에 점선과 '연결 유지 시작/끝' 꼬리표"""
+        now = self.clock.now()
+        self._live_events.append({"t": now.strftime("%H:%M:%S"), "kind": f"guard_{edge}", "by": None,
+                                  "text": "연결 유지를 시작했어요" if edge == "start" else "연결 유지를 마쳤어요"})
 
     def _live_change(self, now, b: str | None, name: str | None) -> dict:
         """공유기가 바뀐 순간: 넷닥이 옮겼는지, Windows가 옮겼는지, 끊겼는지"""

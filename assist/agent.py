@@ -18,8 +18,9 @@ import time
 
 from . import plan as planlib
 
-ACTIONS = ("answer", "plan", "cancel", "timetable", "cannot", "ask")
+ACTIONS = ("answer", "plan", "cancel", "cannot", "ask")
 LOCAL_CHAT_SEC = 30             # 와이파이가 끊겨 로컬 AI로 알아들을 때 최대로 기다리는 시간
+ADVISE_SEC = 5                 # 연결 유지 중 옮길지 Gemini에게 물을 때 기다리는 초 (넘으면 규칙)
 
 AGENT_SCHEMA = {
     "type": "object",
@@ -42,7 +43,6 @@ AGENT_SYSTEM = """너는 '넷닥'(네트워크 닥터), 대학생 노트북의 �
 - now: 바로
 - after: minutes분 뒤
 - at: time "HH:MM"에
-- class: 시간표의 수업 기준. subject(없으면 다음 수업), edge start/end, offset_min(수업 전이면 음수, 뒤면 양수)
 - room_visible: room 강의실 공유기가 보이면 (그 강의실 기록이 있을 때만)
 - app_start: app(zoom/teams/discord/webex/obs/game)이 켜지면
 - quality_bad: 연결이 나빠지면
@@ -53,24 +53,26 @@ AGENT_SYSTEM = """너는 '넷닥'(네트워크 닥터), 대학생 노트북의 �
 - pin: 지금 공유기에 고정 / release: 고정 풀기
 - measure: 연결 품질 재기 (speed=true면 속도도)
 - notify: text 알리기 (연결은 안 바꿈)
-- 공유기를 바꾸면 그 순간 1~3초 끊긴다. '끊지 않고 바꾸기'는 할 수 없으니 그렇게 약속하지 않는다
 - guard: until 동안 계속 재며 연결 유지. 정말 나쁠 때만 다른 공유기로 옮김. 학생에게는 '연결을 유지할게요'처럼 말함 ('지키기'라고 하지 않음)
-- repair: 인터넷이 안 될 때 노트북 쪽 고장 고치기 / speedup: 느릴 때 속도 개선
+- repair: 인터넷이 안 될 때 노트북 쪽 고장 고치기
+- faster: 느리다고 하면 이것 (배운 속도 기록으로 더 빠른 공유기로 옮기고 3초 재서 확인, 약 15초)
+- speedup: 학생이 '설정까지 고쳐 줘'처럼 노트북 설정까지 손보라고 할 때만 (오래 걸림)
 - wifi_on: 와이파이가 꺼져 있을 때 켜기 (문맥의 [연결 상태]가 '와이파이 꺼짐'일 때, 보통 다음에 connect_best)
 - report: 결과 알려 주기
-[얼마 동안 until] (guard가 있을 때) minutes / app_exit(app) / download_done / class_end / manual
+[얼마 동안 until] (guard가 있을 때) minutes / app_exit(app) / download_done / manual
 [기준 goal] stable(끊김·지연, 기본) / fast(속도) / low_latency(지연, 게임)
 strict: "절대", "꼭", "중요한" 같은 말이면 true
-max_moves: 연결 유지 동안 옮기는 최대 횟수 (기본 3, 0이면 안 옮김)
+max_moves: 연결 유지 동안 옮기는 최대 횟수. 학생이 "한 번만", "옮기지 마"처럼 말했을 때만 적고(0이면 안 옮김), 아니면 비움 (제한 없음)
 
 규칙
 - 숫자(속도, 지연, 손실, 횟수, 점수, 시각)는 [기록]과 학생 말에 있는 것만 쓴다. 없으면 모른다고 한다.
-- 강의실 room은 [강의실] 이름을 그대로. 학생이 새 강의실 이름을 말하면 그 이름. 말하지 않으면 [방금 넷닥이 물어본 것]의 강의실, 그다음 [지금 강의실], 그것도 없으면 비움.
+- 강의실 room은 [강의실] 이름을 그대로. 학생이 새 강의실 이름을 말하면 그 이름. 말하지 않으면 [지금 강의실], 그것도 없으면 비움.
 - 질문이면 action="answer". 계획이면 action="plan"과 plan, reply는 무엇을 할지 한 문장.
-- 학생이 시간표를 붙여 넣으면 action="timetable" (내용은 넷닥이 따로 읽음).
 - 작업 취소면 action="cancel", cancel_id는 [진행 중인 작업]의 id.
 - 넷닥 부품으로 안 되는 일(학교 공유기·회선 고치기, 다른 사람 끊기, 와이파이 비밀번호 알아내기 등)은 action="cannot": 이유와 대신 할 수 있는 것.
 - "절대 안 끊기게"는 학교 회선 장애까지는 막지 못한다고 reply에 짧게 말한다.
+- 공유기를 바꾸면 그 순간 1~3초 끊긴다. '끊지 않고 바꾸기'는 할 수 없으니 그렇게 약속하지 않는다.
+- 넷닥에는 시간표 기능이 없다. 시간표를 붙여 넣거나 수업 시작·끝 기준으로 부탁하면 action="cannot": 시간표는 쓰지 않으니 몇 시나 몇 분 동안인지로 말해 달라고 한다.
 - 무엇을 원하는지 정말 모르겠을 때만 action="ask": 한 가지만 묻고 quick에 고를 답 2~3개.
 - 계획을 만들 때 sure에 얼마나 확실한지 0~1을 적는다. 학생 말에 없어서 짐작한 칸은 missing에 적는다
   (when=언제, duration=얼마 동안 연결을 유지할지, room=강의실, goal=빠르게/안정적으로). 넷닥이 그 칸만 학생에게 되묻는다.
@@ -89,11 +91,6 @@ ADVISE_SYSTEM = """너는 넷닥(네트워크 닥터)이다. 학생이 부탁한
 다른 공유기로 옮길지 정한다. 옮기는 순간 1~3초 끊긴다. 후보의 기록 점수(mean, 0~1)가 지금보다 확실히 낫거나
 지금이 끊김이면 옮긴다. 후보 기록이 거의 없거나 비슷하면, 잠깐 나쁜 것일 수 있으니 기다리는 편이 낫다.
 why는 학생에게 보여 줄 한 문장(존댓말). 숫자는 주어진 것만."""
-
-TIMETABLE_SYSTEM = """학생이 붙여 넣은 시간표를 읽어 수업마다 한 줄로 만든다.
-day는 월화수목금토일 중 하나, start/end는 24시간 "HH:MM", subject는 과목 이름, room은 강의실(없으면 빈 문자열).
-교시만 있으면 1교시=09:00 시작, 1시간 간격, 수업 50분으로 계산한다. 한 과목이 여러 요일이면 요일마다 한 줄.
-읽을 수 없는 줄은 빼고 note에 짧게 적는다."""
 
 
 # ---------------------------------------------------------------- 지어낸 숫자 찾기
@@ -124,9 +121,40 @@ def _num(s: str) -> float | None:
     return _KO_NUM.get(s)
 
 
-def quick_parse(text: str, rooms: list[str], here: str | None = None, pending: dict | None = None,
-                tasks: list[dict] | None = None) -> dict | None:
-    """흔한 말만 규칙으로. 읽지 못하면 None. pending: 넷닥이 방금 물어본 것 (수업 전 '가고 계세요?')"""
+Q_FORM = re.compile(r"(왜|어땠|어때|뭐야|뭔데|어디가|어느|몇 번|무슨|알려 ?줄래|괜찮아|\?$)")
+Q_ORDER = re.compile(r"(해 ?줘|해줘|해 ?주세요|연결해|바꿔|바까|맞춰|잡아|붙여|켜 ?줘|재 ?줘|고쳐|지켜|ㄱ$)")
+Q_FOR_AI = re.compile(r"(제일|가장|어느|어떤 공유기|보다|맞아|맞나|맞지|정확|진짜|데이터|어떻게|할 수 있|뭐 ?해|뭐야|뭔데|무슨|몇 번)")
+
+
+def question_kind(text: str, rooms: list[str], here: str | None = None) -> str | None:
+    """묻는 말이면 규칙이 기록으로 답할 종류(now 지금 상태 / why 끊긴 이유 / summary 지난 요약) 또는 'ai'.
+    묻는 말이 아니면 None. 다른 강의실·비교·확인·방법을 묻는 말은 기록 틀로 답할 수 없어 AI에게 (12/1 실사용:
+    '비전관 705호의 데이터 맞아?'에 모든 장소를 합친 같은 틀 문장으로 답함)"""
+    s = re.sub(r"\s+", " ", (text or "").strip())
+    if not Q_FORM.search(s) or Q_ORDER.search(s):
+        return None
+    other = any(r and r != here and (r in s or r.replace("호", "") in s) for r in rooms)
+    if other or Q_FOR_AI.search(s):
+        return "ai"
+    if "왜" in s and re.search(r"(끊|느려|느렸|느리|옮|바뀌|바꿨|튕|안 ?됐|안 ?돼|안 ?되)", s):
+        return "why"
+    if re.search(r"(오늘|아까|어제|최근|요즘|이번 ?주)", s) and re.search(r"(어땠|어때)", s):
+        return "summary"
+    if re.search(r"(지금|현재|상태)", s) and re.search(r"(어때|괜찮|좋아|나빠|어떤가|상태)", s):
+        return "now"
+    return "ai"
+
+
+def rule_question(text: str, rooms: list[str], here: str | None, ms: int, why: str, err: str = "") -> dict | None:
+    """AI를 쓸 수 없을 때 묻는 말이면 기록 답으로 (질문에 딱 맞지 않을 수 있다고 알림)"""
+    if not question_kind(text, rooms, here):
+        return None
+    return {"action": "answer", "source": "rule", "reply": "", "rule_answer": True, "kind": "summary",
+            "fallback": why, "ms": ms, "error": err}
+
+
+def quick_parse(text: str, rooms: list[str], here: str | None = None, tasks: list[dict] | None = None) -> dict | None:
+    """흔한 말만 규칙으로. 읽지 못하면 None"""
     s = re.sub(r"\s+", " ", (text or "").strip())
     if not s:
         return None
@@ -142,8 +170,6 @@ def quick_parse(text: str, rooms: list[str], here: str | None = None, pending: d
                 "reply": f"{m_room.group(1)}호는 아직 등록된 강의실이 아니에요. 그 강의실에 도착해서 강의실 + 버튼으로 추가하거나, "
                          "'지금 연결해 줘'라고 말해 주세요.",
                 "quick": ["지금 연결해 줘"]}
-    if pending and pending.get("room") and not room:
-        room = pending["room"]
     room = room or here
 
     if re.search(r"(취소|그만해|멈춰|중지)", s):
@@ -151,12 +177,16 @@ def quick_parse(text: str, rooms: list[str], here: str | None = None, pending: d
         if act:
             return {"action": "cancel", "cancel_id": act[0]["id"], "reply": "진행 중인 작업을 취소할게요."}
         return {"action": "answer", "reply": "지금 진행 중인 작업이 없어요."}
-    if re.search(r"(안 ?가|안 갈|결석|휴강)", s) and pending:
-        return {"action": "answer", "reply": "알겠어요. 오늘은 그대로 둘게요."}
+    # 시간표 기능은 뺐음 (11/30). '줌 수업'은 앱 기준이라 그대로. 길이를 분명히 말한 '수업인데 1시간동안'은 막지 않음
+    # (12/2 실사용: '지금부터 수업인데 1시간동안 절대 안 끊기게 해줘'를 '못 함'으로 막았음). '수업 끝나기 5분 전'은 계속 막음
+    said_len = re.search(rf"({_NUMW})\s*(시간|분)\s*(동안|내내)", s)
+    if (re.search(r"시간표|교시", s) or (re.search(r"수업.{0,8}(시작|끝|전|후|뒤|동안|마치|들어가)", s) and not said_len)) \
+            and not re.search(r"(줌|zoom|팀즈|teams|웹엑스|webex|디스코드|온라인)", low):
+        return {"action": "cannot", "source": "rule",
+                "reply": "넷닥은 시간표를 쓰지 않아요. '몇 시에', '몇 분 뒤', '1시간 동안'처럼 시간으로 말해 주세요.",
+                "quick": ["10분 뒤 연결해 줘", "1시간 동안 안 끊기게"]}
     app_turn = re.search(r"(줌|zoom|팀즈|teams|디스코드|웹엑스).{0,12}(켜지|켜면|시작되면|시작하면|들어가면)", low)
     if re.search(r"고정.*(풀|해제)|풀어", s) and not app_turn:     # '팀즈 시작되면 고정하고 끝나면 풀어'는 앱 기준 지키기로
-        if re.search(r"수업.{0,6}(끝나|마치)", s):       # '수업 끝나면 고정 풀어 줘' (11/27 채팅 40개)
-            return _plan({"when": {"type": "class", "edge": "end"}, "steps": [{"do": "release"}]}, "수업이 끝나면 고정을 풀게요.")
         return _plan({"when": {"type": "now"}, "steps": [{"do": "release"}]}, "고정을 풀게요.")
     if re.search(r"회선", s) and re.search(r"(올려|빠르게|늘려|키워)", s):
         return {"action": "cannot", "source": "rule",
@@ -171,18 +201,23 @@ def quick_parse(text: str, rooms: list[str], here: str | None = None, pending: d
                  r"(끊|차단|막|느리게|느려지게|방해|못 ?쓰게|안 ?되게|튕기)|비밀번호|패스워드|해킹|알아내|훔쳐", s):
         return {"action": "cannot", "source": "rule",
                 "reply": "그건 할 수 없어요. 넷닥은 이 노트북의 와이파이만 골라 연결하고 유지해요. 다른 사람 연결을 끊거나 느리게 하거나 비밀번호를 알아내는 일은 하지 않아요."}
+    if re.search(r"설정까지|속도 개선|깊게 고쳐", s):          # 2단계: 노트북 설정까지 (오래 걸림, 11/30)
+        return _plan({"when": {"type": "now"}, "steps": [{"do": "speedup"}]},
+                     "노트북 설정까지 살펴보고 빨라지는 쪽으로 바꿔 볼게요. 1~2분 걸려요.")
     # 고장: 고치기 탭 대신 말로 (11/25). 원인은 규칙 검사 C01~C10이 찾고 처방이 고친다
     if re.search(r"(인터넷|와이파이|wifi|네트워크|사이트|웹).{0,8}(안 ?돼|안 ?됨|안 ?되|먹통|안 ?열|안 ?들어가|끊겼|고장)"
                  r"|고쳐", low) and not re.search(r"(동안|분 뒤|시간 뒤|켜지면|지켜|면 안 ?돼|면 안 ?됨|면 안 ?된)", s):   # '끊어지면 안 돼요'는 지키기
         return _plan({"when": {"type": "now"}, "steps": [{"do": "repair"}]},
                      "노트북 쪽 고장인지 검사하고, 원인을 찾으면 고칠게요.")
-    # 묻는 말은 연결 부탁이 아님 ('오늘 와이파이 어땠어?', '제일 잘 터지는 공유기가 뭐야?')
-    if re.search(r"(왜|어땠|어때|뭐야|뭔데|어디가|어느|몇 번|무슨|알려 ?줄래|\?$)", s) and not re.search(
-            r"(해 ?줘|해줘|해 ?주세요|연결해|바꿔|바까|맞춰|잡아|붙여|켜 ?줘|재 ?줘|고쳐|지켜|ㄱ$)", s):
-        return {"action": "answer", "source": "rule", "reply": "", "rule_answer": True}
-    if re.search(r"느려|느리|버벅|렉", s) and not room:
-        return _plan({"when": {"type": "now"}, "steps": [{"do": "speedup"}]},
-                     "왜 느린지 재 보고 빨라지는 쪽으로 바꿔 볼게요.")
+    # 묻는 말은 연결 부탁이 아님. 규칙은 기록으로 답할 수 있는 세 가지만, 나머지는 AI에게 (12/1)
+    qk = question_kind(s, rooms, here)
+    if qk == "ai":
+        return None
+    if qk:
+        return {"action": "answer", "source": "rule", "reply": "", "rule_answer": True, "kind": qk}
+    if re.search(r"느려|느리|버벅|렉|개느림", s) and not re.search(r"(동안|내내|끝날 때까지|다 받|지면|마다|계속)", s):   # 1단계: 더 빠른 공유기로 (약 15초)
+        return _plan({"room": room, "goal": "fast", "when": {"type": "now"}, "steps": [{"do": "faster"}]},
+                     "배운 기록으로 더 빠른 공유기가 있는지 보고 옮겨 볼게요.")
 
     goal = "fast" if re.search(r"(빠르|빠른|빨리|속도|다운로드|다운|업로드)", s) else (
         "low_latency" if re.search(r"(게임|핑|지연)", s) else "stable")
@@ -191,11 +226,6 @@ def quick_parse(text: str, rooms: list[str], here: str | None = None, pending: d
     m = re.search(rf"({_NUMW})\s*(시간|분)\s*(?:뒤|후|있다가|지나서)", s)
     if m and _num(m.group(1)) is not None:
         when = {"type": "after", "minutes": int(_num(m.group(1)) * (60 if m.group(2) == "시간" else 1))}
-    mc = re.search(r"(\d+)\s*분\s*(전|뒤|후)", s)
-    if re.search(r"수업.{0,4}(시작|들어가기)", s) and mc and mc.group(2) == "전":      # '수업 시작 10분 전에'
-        subj = re.search(r"(\S+)\s*수업", s)
-        when = {"type": "class", "edge": "start", "offset_min": -int(mc.group(1)),
-                "subject": subj.group(1) if subj and subj.group(1) not in ("다음", "이번") else None}
     if re.search(r"(나빠지면|안 ?좋아지면|끊기면).{0,10}(그때마다|매번|마다|바꿔)", s):          # '연결 나빠지면 그때마다 바꿔 줘'
         when = {"type": "quality_bad", "repeat": True}
     m2 = re.search(r"(오전|오후)?\s*(\d{1,2})\s*시\s*(?:(\d{1,2})\s*분|반)?\s*(?:에|부터)", s)
@@ -225,16 +255,12 @@ def quick_parse(text: str, rooms: list[str], here: str | None = None, pending: d
             until = {"type": "app_exit", "app": app}
         elif re.search(r"다운로드.*(끝|다 받)", s):
             until = {"type": "download_done"}
-        elif re.search(r"수업.*(끝|동안)", s):
-            until = {"type": "class_end"}
         else:
             until = {"type": "minutes", "minutes": 60}
     elif re.search(r"다운로드.*(끝|다 받)", s):
         guard, until, goal = True, {"type": "download_done"}, "fast"
 
     connect = bool(re.search(r"(연결|세팅|맞춰|붙여|잡아|바꿔|도착|와이파이|공유기)", s)) or guard
-    if pending and re.search(r"(도착|왔어|가고 있|가는 중|응|네|맞아)", s):
-        connect = True
     if re.search(r"(재 ?줘|측정|어때|괜찮아)", s) and not guard:
         return _plan({"room": room, "goal": goal, "when": when, "steps": [{"do": "measure", "speed": goal == "fast"}]},
                      "지금 연결을 재 볼게요.")
@@ -260,8 +286,8 @@ def offline_reply(text: str, state: str, room: str | None = None) -> dict | None
     """인터넷이 안 되는 상태(service.net_state)에서 연결 이야기면 AI 없이 규칙으로 바로 (11/27 실사용:
     와이파이를 끈 뒤 '연결해 빨리'에 로컬 AI가 47초 걸리고 엉뚱한 계획을 냄). 연결 이야기가 아니면 None"""
     s = (text or "").lower()
-    if not NET_WORDS.search(s) or re.search(r"(취소|그만|멈춰|중지|왜|아까)", s):
-        return None
+    if not NET_WORDS.search(s) or re.search(r"(취소|그만|멈춰|중지|왜|아까)", s) or question_kind(text, []):
+        return None     # 묻는 말('지금 와이파이 상태 어때?')은 연결 부탁이 아님 (12/1)
     if state == "wifi_off":
         return _plan({"room": room, "when": {"type": "now"}, "steps": [{"do": "wifi_on"}, {"do": "connect_best"}]},
                      "와이파이가 꺼져 있어요. 켜고 가장 알맞은 공유기에 연결할게요.")
@@ -310,9 +336,6 @@ def cues(text: str, rooms: list[str], here: str | None = None) -> dict:
         if _num(m3.group(1)) is not None:
             mins = _num(m3.group(1)) * (60 if m3.group(2) == "시간" else 1) + ((_num(m3.group(4)) or 0) if m3.group(4) else 0)
             out["minutes"] = min(planlib.MAX_MINUTES, int(mins))
-    mo = re.search(r"(\d+)\s*분\s*(전|뒤|후)", s)
-    if mo and re.search(r"(수업|강의|교시)", s):
-        out["class_offset"] = int(mo.group(1)) * (-1 if mo.group(2) == "전" else 1)
     out["ap_named"] = bool(re.search(r"\d+\s*번\s*공유기", s))
     room = next((r for r in sorted(rooms, key=len, reverse=True) if r and (r in s or r.replace("호", "") in s)), None)
     if not room:
@@ -347,9 +370,6 @@ def check_against_words(out: dict, text: str, rooms: list[str], here: str | None
     if c.get("after") and w.get("type") == "now":
         fixed.append(f"언제 지금 → {c['after']}분 뒤")
         p["when"] = {"type": "after", "minutes": c["after"], "repeat": False, "max_wait_min": 30}
-    if c.get("class_offset") is not None and w.get("type") == "class" and w.get("offset_min") != c["class_offset"]:
-        fixed.append(f"수업 기준 {w.get('offset_min')}분 → {c['class_offset']}분")
-        p["when"] = dict(w, offset_min=c["class_offset"])
     if not c.get("ap_named") and any(st.get("do") == "connect" for st in p.get("steps") or []):
         fixed.append("말에 없는 공유기 지정 → 가장 알맞은 공유기")        # '지금 연결해'에 AI가 공유기를 콕 집음
         p["steps"] = [{"do": "connect_best"} if st.get("do") == "connect" else st for st in p["steps"]]
@@ -359,6 +379,9 @@ def check_against_words(out: dict, text: str, rooms: list[str], here: str | None
     if has_guard and not c["guard"] and not c.get("minutes"):
         p["ask_first"] = True                    # 말에 없는 지키기: 짧아도 확인
         fixed.append("말에 없는 연결 유지 → 확인")
+    if p.get("max_moves") is not None and not re.search(r"([\d한두세네]+ ?번|옮기지|바꾸지|그대로)", text):
+        fixed.append(f"말에 없는 옮기기 제한 {p['max_moves']}번 → 제한 없음")   # 옮기기 횟수는 학생이 말했을 때만 (11/30)
+        p["max_moves"] = None
     if ASK_FORM.search(text.strip()):            # '~할 수 있어?'는 부탁이 아니라 물음일 수 있음: 바로 하지 않고 확인 (11/30 실사용)
         p["ask_first"] = True
         fixed.append("물음 → 실행 전 확인")
@@ -368,8 +391,8 @@ def check_against_words(out: dict, text: str, rooms: list[str], here: str | None
 # ---------------------------------------------------------------- 되묻기 (11/30, interview-me처럼 한 번에 한 가지)
 SLOT_Q = {"duration": "얼마 동안 유지할까요?", "goal": "빠르게 할까요, 안 끊기게(안정적으로) 할까요?",
           "when": "언제 할까요?", "room": "어느 강의실에서 할까요?"}
-SLOT_OPTIONS = {"duration": ["30분", "1시간", "수업 끝날 때까지"], "goal": ["안정적으로", "빠르게"],
-                "when": ["지금", "10분 뒤", "수업 시작할 때"]}
+SLOT_OPTIONS = {"duration": ["30분", "1시간", "2시간"], "goal": ["안정적으로", "빠르게"],
+                "when": ["지금", "10분 뒤", "30분 뒤"]}
 MAX_ASK = 2                     # 질문은 최대 두 번 (그 이상은 귀찮아서 안 씀)
 SURE_MIN = 0.6                  # AI가 이보다 덜 확실하다고 하면 빈 칸을 되물음
 
@@ -427,12 +450,12 @@ def apply_choice(draft: dict, choice: str, rooms: list[str]) -> dict | None:
     p = dict(draft["plan"])
     sl = draft["slots"][0]
     if sl == "duration":
-        p["until"] = {"type": "class_end"} if ch == "수업 끝날 때까지" else {"type": "minutes", "minutes": 30 if ch == "30분" else 60}
+        p["until"] = {"type": "minutes", "minutes": {"30분": 30, "1시간": 60, "2시간": 120}[ch]}
     elif sl == "goal":
         p["goal"] = "fast" if ch == "빠르게" else "stable"
     elif sl == "when":
-        p["when"] = ({"type": "now"} if ch == "지금" else {"type": "after", "minutes": 10, "max_wait_min": 30}
-                     if ch == "10분 뒤" else {"type": "class", "edge": "start", "offset_min": 0, "max_wait_min": 180})
+        p["when"] = ({"type": "now"} if ch == "지금" else
+                     {"type": "after", "minutes": 10 if ch == "10분 뒤" else 30, "max_wait_min": 30})
     elif sl == "room" and ch in rooms:
         p["room"], p["new_room"] = ch, False
     rest = draft["slots"][1:]
@@ -479,7 +502,7 @@ class Agent:
         self.llm = llm
 
     def respond(self, text: str, context: str, *, rooms: list[str], here: str | None = None,
-                pending: dict | None = None, tasks: list[dict] | None = None, prefer_rule_when_slow: bool = True,
+                tasks: list[dict] | None = None, prefer_rule_when_slow: bool = True,
                 history: str = "", aps: dict[str, str] | None = None, online: bool | None = None) -> dict:
         """반환: {action, reply, plan?, cancel_id?, quick?, source(gemini/local/rule), ms, error?}
         aps: 공유기 이름 → 주소. AI에게는 이름만 보내고 (주소는 밖으로 안 나감), connect의 이름을 여기서 주소로 바꾼다.
@@ -491,13 +514,14 @@ class Agent:
         mode = "auto" if online is None or user_local else ("external" if online else "local")
         if mode == "local":
             fast_ai = False
-        from . import timetable
-        if len(timetable.parse_rule(text)) >= 1 and len(text.splitlines()) >= 1 and not fast_ai:
-            return {"action": "timetable", "reply": "", "source": "rule", "ms": 0}
         if not fast_ai and prefer_rule_when_slow:
-            r = quick_parse(text, rooms, here, pending, tasks)
+            r = quick_parse(text, rooms, here, tasks)
             if r:
                 return r | {"ms": int((time.perf_counter() - t0) * 1000)}
+            if mode == "external" or not self.llm or not local_ready(self.llm):
+                q = rule_question(text, rooms, here, int((time.perf_counter() - t0) * 1000), "AI를 쓸 수 없어서")
+                if q:
+                    return q
             if mode == "external":          # 연결돼 있는데 Gemini를 못 씀 (키 없음·쉬는 중): 로컬 AI로 느리게 가지 않음
                 return {"action": "cannot", "source": "rule",
                         "reply": "지금 Gemini를 쓸 수 없어서 흔한 부탁만 알아들어요. 아래 버튼이나 강의실 버튼을 써 주세요.",
@@ -538,15 +562,22 @@ class Agent:
                 out["model"] = (r or {}).get("model") or getattr(self.llm, "model", "")
                 out["ms"] = int((time.perf_counter() - t0) * 1000)
                 out["invented"] = invented_numbers(out["reply"], context, text, history)
-                rule = quick_parse(text, rooms, here, pending, tasks)
-                rp, ap_ = (rule or {}).get("plan") or {}, (out.get("plan") or {}) if out.get("action") == "plan" else {}
-                r_steps = [st.get("do") for st in rp.get("steps") or []]
-                special = (rp.get("when") or {}).get("type") in ("app_start", "class", "quality_bad", "room_visible")
-                clear = rule and (rule.get("action") in ("cancel", "cannot") or r_steps == ["release"] or (
-                    special and ((ap_.get("when") or {}).get("type") != rp["when"]["type"] or
-                                 ("guard" in r_steps and not any(st.get("do") == "guard" for st in ap_.get("steps") or [])))))
-                if clear and (out.get("action") != rule.get("action") or special):   # 고정 풀기·취소·할 수 없는 일·앱/수업 기준은 말이 분명하면 규칙대로
-                    return rule | {"ms": out["ms"], "checked": [f"AI {out.get('action')} → 규칙 {rule.get('action')}"]}
+                # 규칙이 AI 답을 통째로 바꾸는 건 노트북 안 작은 AI(로컬)일 때만 (12/2). Gemini 답은 그대로 믿음:
+                # 실제로 Gemini는 해로운 부탁을 스스로 거절했고, 덮어쓰기는 맞는 답을 버리기만 했음 (실사용 #13 '수업인데 1시간동안'
+                # → 규칙 '못 함', 처음 보는 #15 '줌 끄면 원래대로'는 pin과 guard 표현 차이로 덮어씀). 안전은 틀 검사·gateway가 지킴
+                if out["source"] != "gemini":
+                    rule = quick_parse(text, rooms, here, tasks)
+                    rp, ap_ = (rule or {}).get("plan") or {}, (out.get("plan") or {}) if out.get("action") == "plan" else {}
+                    r_steps = [st.get("do") for st in rp.get("steps") or []]
+                    special = (rp.get("when") or {}).get("type") in ("app_start", "quality_bad", "room_visible")
+                    clear = rule and (rule.get("action") in ("cancel", "cannot") or r_steps == ["release"] or (
+                        special and ((ap_.get("when") or {}).get("type") != rp["when"]["type"] or
+                                     ("guard" in r_steps and not any(st.get("do") == "guard" for st in ap_.get("steps") or [])))))
+                    if clear and (out.get("action") != rule.get("action") or special):   # 고정 풀기·취소·할 수 없는 일·앱 기준은 말이 분명하면 규칙대로
+                        return rule | {"ms": out["ms"], "checked": [f"AI {out.get('action')} → 규칙 {rule.get('action')}"]}
+                    if out.get("action") == "plan" and question_kind(text, rooms, here):   # 묻는 말을 작업으로 읽음 (12/1 로컬 AI)
+                        return rule_question(text, rooms, here, out["ms"], "질문을 작업으로 잘못 알아들어서") | {
+                            "checked": ["AI plan → 묻는 말이라 기록 답"]}
                 return check_against_words(out, text, rooms, here)
             except planlib.PlanError as e:      # 틀을 어긴 계획: 무엇이 틀렸는지 알려 주고 한 번 더
                 err = str(e)
@@ -556,15 +587,17 @@ class Agent:
                 break
         if timer:
             timer.cancel()
+        ms = int((time.perf_counter() - t0) * 1000)
         if late is not None and late.is_set():
+            q = rule_question(text, rooms, here, ms, f"노트북 안의 AI가 {LOCAL_CHAT_SEC}초 넘게 걸려서", "로컬 AI 시간 초과")
+            if q:
+                return q
             return {"action": "cannot", "source": "rule", "error": "로컬 AI 시간 초과",
                     "ms": int((time.perf_counter() - t0) * 1000),
                     "reply": f"와이파이가 끊겨 노트북 안의 AI로 알아듣는 중인데, {LOCAL_CHAT_SEC}초 넘게 걸려서 멈췄어요. "
                              "짧게 다시 말해 주시거나 아래 버튼을 써 주세요.",
                     "quick": ["와이파이 켜 줘", "지금 연결해 줘", "인터넷이 안 돼"]}
-        if timetable.parse_rule(text):
-            return {"action": "timetable", "reply": "", "source": "rule", "error": err, "ms": 0}
-        r = quick_parse(text, rooms, here, pending, tasks)
+        r = quick_parse(text, rooms, here, tasks) or rule_question(text, rooms, here, ms, "AI가 답하지 못해서", err)
         if r:
             return r | {"ms": int((time.perf_counter() - t0) * 1000), "error": err}
         return {"action": "cannot", "source": "rule", "error": err, "ms": int((time.perf_counter() - t0) * 1000),
@@ -572,33 +605,18 @@ class Agent:
                 "quick": ["지금 연결해 줘", "1시간 동안 안 끊기게"]}
 
     def advise(self, situation: dict) -> dict | None:
-        """지키는 중 옮길지. Gemini를 바로 쓸 수 있을 때만 (로컬은 느려서 그동안 규칙으로)"""
+        """지키는 중 옮길지. Gemini만, ADVISE_SEC 안에 (12/1). 안 되면 None → 규칙으로 정함.
+        연결이 나쁜 순간이라 Gemini 길도 나쁠 수 있음 (실사용 5번 중 4번 2초 안, 1번 12.9초).
+        예전에는 mode 없이 불러서 Gemini가 늦으면 로컬 AI로 넘어가 옮기기가 수십 초 멈출 수 있었음"""
         if not self.llm or not external_ready(self.llm):
             return None
         from ai import usage
-        with usage.purpose("advise"):
-            r = self.llm.chat_custom(ADVISE_SYSTEM, json.dumps(situation, ensure_ascii=False, default=str),
-                                     ADVISE_SCHEMA)
+        args = (ADVISE_SYSTEM, json.dumps(situation, ensure_ascii=False, default=str), ADVISE_SCHEMA)
+        try:
+            with usage.purpose("advise"):
+                r = (self.llm.chat_custom(*args, mode="external", timeout=ADVISE_SEC)
+                     if hasattr(self.llm, "_try_external") else self.llm.chat_custom(*args))
+        except Exception:
+            return None
         d = _parse(r)
         return {"move": bool(d.get("move")), "why": str(d.get("why") or "")[:120]}
-
-    def read_timetable(self, text: str) -> dict:
-        """시간표 글 → 줄 목록. AI 먼저, 안 되면 규칙"""
-        from . import timetable
-        rule = timetable.parse_rule(text)
-        lines = [x for x in text.splitlines() if x.strip()]
-        if rule and len(rule) >= len(lines):     # 줄마다 규칙으로 다 읽히면 AI를 부르지 않음 (11/27 시험: 와이파이가 꺼져 로컬 AI가 엉뚱한 답)
-            return {"entries": rule, "source": "rule", "note": ""}
-        if not self.llm or not (external_ready(self.llm) or local_ready(self.llm)):
-            return {"entries": rule, "source": "rule", "note": "" if rule else "읽을 수 있는 줄이 없어요"}
-        try:
-            from ai import usage
-            with usage.purpose("timetable"):
-                r = self.llm.chat_custom(TIMETABLE_SYSTEM, text[:4000], timetable.TIMETABLE_SCHEMA)
-            d = _parse(r)
-            rows = timetable.clean(d.get("entries") or [])
-            if rows or not rule:
-                return {"entries": rows, "source": (r or {}).get("source") or "ai", "note": str(d.get("note") or "")[:200]}
-        except Exception as e:
-            return {"entries": rule, "source": "rule", "note": f"AI가 읽지 못해 규칙으로 읽었어요 ({type(e).__name__})"}
-        return {"entries": rule, "source": "rule", "note": ""}

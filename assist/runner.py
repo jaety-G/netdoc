@@ -17,7 +17,7 @@ from datetime import datetime, timedelta
 from typing import Callable
 
 from . import plan as planlib
-from . import quality, timetable
+from . import quality
 
 POLL_SEC = 15           # 시작 조건 확인 간격
 SCAN_POLL_SEC = 30      # 강의실 공유기가 보이는지 (스캔 약 4초)
@@ -26,6 +26,7 @@ MOVE_COOLDOWN_SEC = 120
 WAKE_GAP_SEC = 120      # 지키는 중 측정 사이가 이보다 길면 노트북이 잠들었다 깨어난 것으로 봄
 LATE_GRACE_MIN = 30
 LEARN_EVERY = 6         # 지키는 동안 측정 이만큼마다 학습 (가중 0.5)
+ADVISE_MAX_WAITS = 2    # 연결이 나쁜 동안 AI의 '기다리자'를 따르는 횟수 (한 번에 60초 기다림, 넘으면 규칙이 정함)
 
 
 class Task:
@@ -189,21 +190,6 @@ class Runner:
                 if self.clock.sleep(min(self.poll_sec, max(0.5, left)), t.cancel_ev):
                     return None
             return True
-        if typ == "class":
-            rows = self.db.timetable()
-            at, row = timetable.next_class(rows, now, w.get("subject"), w.get("edge", "start"),
-                                           int(w.get("offset_min") or 0))
-            if not at:
-                t.summary = "시간표에서 그 수업을 찾지 못했어요. 시간표를 먼저 넣어 주세요"
-                self._log(t, t.summary, "warn", tell=True)
-                return False
-            if row.get("room") and not t.plan.get("room"):
-                t.plan["room"] = row["room"]
-            self._log(t, f"{at.strftime('%m/%d %H:%M')} {row['subject']} 기준으로 기다려요")
-            while self.clock.now() < at:
-                if self.clock.sleep(min(self.poll_sec, max(0.5, (at - self.clock.now()).total_seconds())), t.cancel_ev):
-                    return None
-            return True
         if typ == "room_visible":
             room = self.db.room_by_name(t.plan["room"]) if t.plan.get("room") else None
             known = self.db.room_bssids(room["id"]) if room else set()
@@ -277,6 +263,10 @@ class Runner:
             self._log(t, s["text"], "notify", tell=True)
         elif d == "guard":
             self._guard(t, room_id)
+        elif d == "faster":
+            r = self.brain.faster(room_id, t.id, cancel=t.cancel_ev)
+            t.stats["faster"] = {"improved": r.get("improved"), "down": r.get("down")}
+            self._log(t, r["text"], "step" if r.get("improved") else "offer", tell=True)
         elif d in ("repair", "speedup"):
             fn = self.hooks.get(d)
             txt = fn() if fn else "이 기능은 지금 쓸 수 없어요"
@@ -292,12 +282,6 @@ class Runner:
         cap = now + timedelta(minutes=planlib.MAX_MINUTES)
         if u["type"] == "minutes":
             return now + timedelta(minutes=u["minutes"])
-        if u["type"] == "class_end":
-            cur = timetable.current_class(self.db.timetable(), now)
-            if cur:
-                return cur[1]
-            at, _ = timetable.next_class(self.db.timetable(), now, None, "end")
-            return at or now + timedelta(minutes=90)
         return cap
 
     def _guard(self, t: Task, room_id) -> None:
@@ -325,8 +309,9 @@ class Runner:
             cur = self.brain.net.current()
             if cur.get("connected"):     # '절대'면 Windows가 멋대로 옮기지 않게 고정 (시작할 때 1~2초 다시 연결)
                 self.brain.pin(t.id, room_id)
-        self._log(t, f"{end.strftime('%H:%M')}까지 연결을 유지할게요" if u["type"] in ("minutes", "class_end")
+        self._log(t, f"{end.strftime('%H:%M')}까지 연결을 유지할게요" if u["type"] == "minutes"
                   else "연결을 유지할게요", "step", tell=True)
+        self._guard_mark(t, "start")
         bad_streak, last_move, was_drop, told_stuck, told_limit = 0, None, False, None, False
         idle, seen_dl, last_rx = 0, False, None
         window = []
@@ -418,6 +403,8 @@ class Runner:
                 bad = quality.is_bad(q, goal, strict)
                 st["bad"] += int(bad)
                 bad_streak = bad_streak + 1 if bad else 0
+                if not bad:
+                    st["ai_waits"] = 0          # 연결이 좋아지면 AI '기다리자' 횟수를 처음부터
                 if len(window) >= LEARN_EVERY:
                     ap, _ = window[-1]
                     if ap.get("bssid"):
@@ -441,17 +428,27 @@ class Runner:
         finally:
             if self.brain.guard_owner == t.id:
                 self.brain.guard_owner = None
+            self._guard_mark(t, "end")
         if self.brain.pinned_by == t.id and not p.get("keep_pin") and not t.cancel_ev.is_set():
             self.brain.release(t.id, room_id)
         t.summary = self._report(t)
         self._log(t, t.summary, "done", tell=True)
+
+    def _guard_mark(self, t: Task, edge: str) -> None:
+        """연결 유지 시작·끝을 화면 그래프에 점선으로 (11/30, service가 hooks['guard_mark']로 받음)"""
+        fn = self.hooks.get("guard_mark")
+        if fn:
+            try:
+                fn(t, edge)
+            except Exception:
+                pass
 
     def _maybe_move(self, t: Task, room_id, q: dict, st: dict, last_move, told_stuck, told_limit):
         p = t.plan
         now = self.clock.now()
         if st.get("stuck"):            # 옮겨 봐도 나빴음 → 학교 쪽 문제로 보고 더 옮기지 않음
             return told_stuck, True, False
-        if st["moves"] >= p.get("max_moves", 3):
+        if p.get("max_moves") is not None and st["moves"] >= p["max_moves"]:
             if not told_limit:
                 self._log(t, f"연결이 나쁜데 옮기기를 {st['moves']}번 다 써서 그대로 둬요", "warn", tell=True)
             return told_stuck, True, False
@@ -471,18 +468,23 @@ class Runner:
             return None if not a else {"name": self.brain.ap_name(a.get("bssid"), a.get("band"), a.get("label")),
                                        "quality": a.get("quality"), "mean": a.get("mean")}
         situation = {"now": quality.text(q), "current": named(cur), "current_mean": cur_mean,
-                     "alternative": named(alt), "moves": st["moves"], "max_moves": p.get("max_moves", 3),
+                     "alternative": named(alt), "moves": st["moves"], "max_moves": p.get("max_moves"),
                      "strict": p.get("strict"), "goal": p["goal"]}
         decision = None
-        if self.advisor and alt:
+        down = quality.state(q) == "끊김"
+        # AI에게 묻는 건 옮길지 애매할 때만 (12/1): 끊김이면 규칙도 '옮김'이라 기다릴 이유가 없고,
+        # AI가 '기다리자'를 ADVISE_MAX_WAITS번 했는데도 계속 나쁘면 규칙이 정함 (AI가 틀려도 규칙으로 동작)
+        if self.advisor and alt and not down and st.get("ai_waits", 0) < ADVISE_MAX_WAITS:
             try:
                 decision = self.advisor(situation)
             except Exception:
                 decision = None
         if decision is None:       # 규칙: 후보가 있고 기록상 크게 나쁘지 않거나, 지금이 끊김이면 옮김
-            go = bool(alt) and (alt["mean"] >= cur_mean or quality.state(q) == "끊김")
+            go = bool(alt) and (alt["mean"] >= cur_mean or down)
             decision = {"move": go, "why": "규칙"}
         if not decision.get("move"):
+            if decision.get("why") != "규칙":
+                st["ai_waits"] = st.get("ai_waits", 0) + 1
             st["hold_until"] = now + timedelta(seconds=60)
             if told_stuck is None or (now - told_stuck).total_seconds() > 600:
                 why = decision.get("why") if decision.get("why") not in (None, "규칙") else (
@@ -492,6 +494,7 @@ class Runner:
             return told_stuck, told_limit, False
         r = self.brain.net.connect(alt["bssid"], alt.get("profile") or alt.get("ssid"))
         st["moves"] += 1
+        st["ai_waits"] = 0
         self.brain.pinned_by = t.id
         self.db.add_event(now, "move", room_id, alt["bssid"], {"from": cur.get("bssid"), "why": decision.get("why")},
                           t.id)

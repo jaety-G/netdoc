@@ -87,7 +87,7 @@ def _on_exit(fn) -> None:
 
 def create_app(*, store: Store | None = None, llm: OllamaClient | None = None, runs_dir=None,
                port: int = PORT, warmup: bool = True, assistant=None) -> FastAPI:
-    """warmup=False(테스트): AI 예열도, 비서의 배경 작업(수업 전 묻기·고정 지키기)도 띄우지 않음"""
+    """warmup=False(테스트): AI 예열도, 비서의 배경 작업(위치 묻기·고정 풀기)도 띄우지 않음"""
     store = store or Store()
     if llm is None:
         # 외부 AI(Gemini) 먼저, 인터넷이 안 되거나 실패하면 로컬 AI(Ollama netdoc)

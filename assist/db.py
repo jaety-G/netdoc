@@ -6,7 +6,6 @@ samples     연결 품질 측정 (몇 초~몇 분마다)
 net_events  연결·옮김·끊김·고정 풀기 같은 사건 ("아까 왜 끊겼어?"의 근거)
 tasks       작업 계획과 진행 기록
 chat        대화
-timetable   시간표
 
 개인정보: 연결할 수 있는 와이파이(이 PC에 저장된 이름)만 기록한다. 주변 개인 핫스팟 이름은 남기지 않는다.
 """
@@ -36,9 +35,6 @@ CREATE TABLE IF NOT EXISTS tasks (
 );
 CREATE TABLE IF NOT EXISTS chat (
     id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT, role TEXT, text TEXT, data TEXT
-);
-CREATE TABLE IF NOT EXISTS timetable (
-    id INTEGER PRIMARY KEY AUTOINCREMENT, day INTEGER, start TEXT, end TEXT, subject TEXT, room TEXT
 );
 CREATE TABLE IF NOT EXISTS ap_names (
     bssid TEXT PRIMARY KEY, n INTEGER UNIQUE, created_at TEXT
@@ -132,6 +128,7 @@ class AssistStore:
         with self._lock, self._db:
             n = self._db.execute("DELETE FROM rooms WHERE id = ?", (room_id,)).rowcount
             self._db.execute("DELETE FROM bandit_obs WHERE room_id = ?", (room_id,))
+            self._db.execute("DELETE FROM ap_room_names WHERE room_id = ?", (room_id,))
         return n > 0
 
     def touch_room(self, room_id: int, now: datetime) -> None:
@@ -239,14 +236,3 @@ class AssistStore:
         for r in rows:
             r["data"] = json.loads(r["data"] or "{}")
         return rows
-
-    # ---------------------------------------------------------------- 시간표
-    def timetable(self) -> list[dict]:
-        return self._all("SELECT * FROM timetable ORDER BY day, start")
-
-    def set_timetable(self, rows: list[dict]) -> None:
-        with self._lock, self._db:
-            self._db.execute("DELETE FROM timetable")
-            self._db.executemany("INSERT INTO timetable (day,start,end,subject,room) VALUES (?,?,?,?,?)",
-                                 [(int(r["day"]), r["start"], r["end"], r.get("subject") or "", r.get("room") or "")
-                                  for r in rows])

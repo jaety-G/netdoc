@@ -1,5 +1,5 @@
 @echo off
-rem NetDoc: compare local AI models (gemma4:e2b, qwen3.5:4b, exaone3.5:2.4b) on 40 student sentences.
+rem NetDoc: compare local AI models (gemma4:e2b, exaone3.5:2.4b) on 40 student sentences.
 rem Needs Ollama running and the models pulled:  ollama pull gemma4:e2b   (etc.)
 rem   double-click                 all three models, all 40 sentences
 rem   run_llm_compare.bat --models gemma4:e2b --limit 10

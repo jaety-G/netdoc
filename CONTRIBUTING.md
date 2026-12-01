@@ -5,7 +5,7 @@
 ## 1. 처음 한 번 (내 PC 준비)
 
 1. 저장소 초대 수락 (GitHub 알림 또는 메일)
-2. 설치: Git, Python 3.12, Ollama
+2. 설치: Git, Python 3.12 (Ollama는 와이파이가 끊겼을 때 쓰는 로컬 AI라 선택. 없어도 넷닥은 Gemini와 규칙으로 동작)
    ```
    winget install -e --id Git.Git
    winget install -e --id Python.Python.3.12
@@ -19,7 +19,7 @@
    git config user.email "내 GitHub 이메일"
    git config --global --add safe.directory E:/netdoc
    ```
-4. AI 모델: `ollama pull gemma4:e2b` (Ollama 0.20 이상, 한 번만). netdoc 모델은 넷닥이 처음 켜질 때 `ai\Modelfile`로 자동으로 만든다
+4. (선택) 로컬 AI 모델: `ollama pull gemma4:e2b` (Ollama 0.20 이상, 한 번만). netdoc 모델은 넷닥이 처음 켜질 때 `ai\Modelfile`로 자동으로 만든다
 5. 확인: `python -m pip install -r requirements.txt` → `python -m pytest` (모두 통과해야 정상) → `시작.bat`
 
 ## 2. 매일 작업 흐름

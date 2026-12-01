@@ -15,7 +15,7 @@
 - 설계 원칙: 판정은 규칙, 추론은 AI. AI가 틀리거나 꺼져도 규칙(`quick_parse`)으로 동작.
 
 ## 구조
-- `assist/` 채팅 비서 (agent, plan, runner, bandit, brain, net(LiveNet/SimNet), timetable, service, db)
+- `assist/` 채팅 비서 (agent, plan, runner, bandit, brain, net(LiveNet/SimNet), service, db). 시간표 기능은 11/30에 뺌
 - `server/` FastAPI, 127.0.0.1:8765 전용 (`main.py` VERSION, `assist_api.py` /api/assist/*)
 - `ai/` Gemini(`gemini.py`, 메인) + Ollama `gemma4:e2b` 로컬 대체(`netdoc.py`, `Modelfile`)
 - `gateway/` 명령 화이트리스트·인자 검사, `checks/ps/*.ps1` PowerShell 스크립트
@@ -24,7 +24,7 @@
 - 문서: `README.md`, `docs/설계_방향.md`, `docs/목적과_목표.md`, `docs/해야할_일.md`, `docs/검증_기록.md`, `docs/고장_목록.md`
 
 ## 실행·확인
-- 테스트: `python -m pytest` (전부 통과해야 함, 마지막 기준 388개 통과·1개 건너뜀)
+- 테스트: `python -m pytest` (전부 통과해야 함, 마지막 기준 395개 통과·1개 건너뜀)
 - 실행: `시작.bat`, exe 빌드: `build.bat` (PyInstaller, `netdoc.spec` — 새 모듈·웹 파일은 spec에도 추가)
 - Windows가 아닌 곳이나 `--sim`(`tools\가상캠퍼스.bat`, 8766번 포트)에서는 SimNet(가상 캠퍼스)·SimClock으로 동작
 

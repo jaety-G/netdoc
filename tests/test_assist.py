@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from assist import bandit, plan as P, quality, timetable
+from assist import bandit, plan as P, quality
 from assist.agent import invented_numbers, quick_parse
 from assist.brain import Brain
 from assist.clock import FakeClock
@@ -95,7 +95,7 @@ def test_plan_validate_and_describe():
     p = P.validate({"room": "아리관306호", "strict": True, "when": {"type": "now"},
                     "steps": [{"do": "connect_best"}, {"do": "guard"}], "until": {"type": "minutes", "minutes": 60}},
                    ROOMS)
-    assert P.describe(p) == "지금 아리관306호에서 가장 안정적인 공유기에 연결, 1시간 동안 절대 안 끊기게 유지 (옮기기 최대 3번)"
+    assert P.describe(p) == "지금 아리관306호에서 가장 안정적인 공유기에 연결, 1시간 동안 절대 안 끊기게 유지"
     assert P.needs_confirm(p)
     q = P.validate({"when": {"type": "after", "minutes": 5}, "steps": [{"do": "connect_best"}]}, ROOMS)
     assert not P.needs_confirm(q) and P.describe(q).startswith("5분 뒤")
@@ -124,12 +124,12 @@ def test_plan_rejects_parts_outside_the_frame(bad, msg):
 # ---------------------------------------------------------------- 규칙 읽기 (AI 없을 때)
 @pytest.mark.parametrize("text, expect", [
     ("5분 뒤 강의실 도착하니까 그때 세팅해 줘", "5분 뒤 가장 안정적인 공유기에 연결"),
-    ("오늘 회의 있으니까 1시간 동안 절대 안 끊기게 해 줘", "지금 가장 안정적인 공유기에 연결, 1시간 동안 절대 안 끊기게 유지 (옮기기 최대 3번)"),
+    ("오늘 회의 있으니까 1시간 동안 절대 안 끊기게 해 줘", "지금 가장 안정적인 공유기에 연결, 1시간 동안 절대 안 끊기게 유지"),
     ("306호 연결해줘", "지금 아리관306호에서 가장 안정적인 공유기에 연결"),
-    ("줌 켜지면 알아서 안정적으로 해줘", "줌이 켜지면 (그때마다) 가장 안정적인 공유기에 연결, 줌 끝날 때까지 유지 (옮기기 최대 3번)"),
-    ("이 다운로드 끝날 때까지 제일 빠른 걸로", "지금 가장 빠른 공유기에 연결, 다운로드가 끝날 때까지 유지 (옮기기 최대 3번)"),
+    ("줌 켜지면 알아서 안정적으로 해줘", "줌이 켜지면 (그때마다) 가장 안정적인 공유기에 연결, 줌 끝날 때까지 유지"),
+    ("이 다운로드 끝날 때까지 제일 빠른 걸로", "지금 가장 빠른 공유기에 연결, 다운로드가 끝날 때까지 유지"),
     ("오후 3시에 도서관3층 와이파이 맞춰줘", "15:00에 도서관3층에서 가장 안정적인 공유기에 연결"),
-    ("30분 동안 게임할 건데 핑 안 튀게", "지금 가장 지연이 적은 공유기에 연결, 30분 동안 유지 (옮기기 최대 3번)"),
+    ("30분 동안 게임할 건데 핑 안 튀게", "지금 가장 지연이 적은 공유기에 연결, 30분 동안 유지"),
     ("고정 풀어줘", "지금 고정 풀기"),
 ])
 def test_quick_parse_common_requests(text, expect):
@@ -138,11 +138,7 @@ def test_quick_parse_common_requests(text, expect):
     assert P.describe(P.validate(r["plan"], ROOMS)) == expect
 
 
-def test_quick_parse_uses_what_netdoc_just_asked():
-    pend = {"room": "아리관306호"}
-    r = quick_parse("5분 뒤 도착해", ROOMS, pending=pend)
-    assert r["plan"]["room"] == "아리관306호" and r["plan"]["when"] == {"type": "after", "minutes": 5}
-    assert quick_parse("오늘은 안 가", ROOMS, pending=pend)["action"] == "answer"
+def test_quick_parse_question_and_no_timetable():
     assert quick_parse("아까 왜 끊겼어?", ROOMS)["rule_answer"]   # 질문은 기록으로 답 (11/27: 연결 부탁으로 읽지 않게, Gemini가 되면 Gemini 먼저)
 
 
@@ -150,17 +146,6 @@ def test_invented_numbers():
     ctx = "[최근 측정] 지연 중앙값 6ms, 끊김 2번"
     assert invented_numbers("지연은 6ms였고 끊김 2번이에요", ctx) == []
     assert invented_numbers("속도가 180Mbps라서 빨라요", ctx) == ["180Mbps"]
-
-
-# ---------------------------------------------------------------- 시간표
-def test_timetable_rule_parse_and_next_class():
-    rows = timetable.parse_rule("월 09:00-10:15 리눅스 아리관306호\n화목 3-4교시 자료구조 아리관305\n금 2교시 채플")
-    assert rows[0] == {"day": 0, "start": "09:00", "end": "10:15", "subject": "리눅스", "room": "아리관306호"}
-    assert [r["day"] for r in rows] == [0, 1, 3, 4] and rows[1]["start"] == "11:00" and rows[1]["end"] == "12:50"
-    at, row = timetable.next_class(rows, datetime(2026, 11, 17, 9, 0))      # 화요일
-    assert at == datetime(2026, 11, 17, 11, 0) and row["subject"] == "자료구조"
-    at, _ = timetable.next_class(rows, datetime(2026, 11, 17, 9, 0), "리눅스", "start", -10)
-    assert at == datetime(2026, 11, 23, 8, 50)                               # 다음 주 월요일 10분 전
 
 
 # ---------------------------------------------------------------- 실행기
@@ -342,28 +327,47 @@ def test_long_guard_asks_once_then_runs():
     assert t.status == "done" and "60분 동안 연결을 유지했어요" in t.summary
 
 
-def test_timetable_paste_confirm_nudge_and_arrive():
-    """시간표 → 저장 → 수업 10분쯤 전 먼저 묻기 → '도착했어' → 그 강의실에서 연결 (AI 없이도)"""
-    a, net, c = make_asst(None, here="복도", start=datetime(2026, 11, 17, 10, 40))
-    a.chat("화 11:00-12:15 자료구조 아리관305호\n월 09:00-10:15 리눅스 아리관306호")
-    assert a.messages()[-1]["data"]["confirm"]
-    a.chat("네")
-    assert len(a.db.timetable()) == 2 and a.db.room_by_name("아리관305호")
-    c.advance(10 * 60)            # 10:50 → 수업 10분 전
-    a.tick()
-    nudge = a.messages()[-1]
-    assert nudge["data"]["kind"] == "nudge" and "자료구조" in nudge["text"] and "아리관305호" in nudge["text"]
-    net.move("아리관305호")
-    a.chat("도착했어")
-    a.runner.join(5)
-    assert net.cur in (B1, "70:5d:cc:30:05:02") and a._here_name() == "아리관305호"
-
-
 def test_rule_answer_when_ai_is_off():
     a, net, c = make_asst(None, here="아리관306호")
     a.db.add_event(c.now(), "drop", None, A1, {})
     out = a.chat("아까 왜 끊겼어?")
     assert "끊김" in out[-1]["text"] and "1번 공유기" in out[-1]["text"] and ":" not in out[-1]["text"].split("끊김")[1][:12]
+
+
+def test_question_kinds_rule_only_what_records_answer():
+    """12/1 실사용: 와이파이가 끊겼을 때 모든 질문이 같은 기록 틀로 답함. 규칙은 세 가지만, 나머지는 AI에게"""
+    from assist.agent import question_kind
+    rooms = ["비전관705호", "아리관306호"]
+    here = "비전관705호"
+    assert question_kind("지금 와이파이 상태 어때?", rooms, here) == "now"
+    assert question_kind("아까 왜 끊겼어?", rooms, here) == "why"
+    assert question_kind("어제 왜 인터넷 안 됐어요?", rooms, here) == "why"     # 채팅 40개 32번
+    assert question_kind("오늘 와이파이 어땠어?", rooms, here) == "summary"
+    for t in ("비전관 705호의 데이터 맞아?", "아리관306호는 어땠어?", "제일 빠른 공유기가 뭐야?", "어떻게 하면 빨라져?"):
+        assert question_kind(t, rooms, here) == "ai", t
+    for t in ("지금 연결해 줘", "1시간 동안 안 끊기게 해줘"):
+        assert question_kind(t, rooms, here) is None, t
+    assert quick_parse("비전관 705호의 데이터 맞아?", rooms, here) is None
+    from assist.agent import offline_reply
+    assert offline_reply("지금 와이파이 상태 어때?", "disconnected") is None
+
+
+def test_rule_answer_per_room_now_and_fallback():
+    """기록 답은 지금 강의실 기록만, '지금 어때'는 실시간 값, AI가 없으면 다른 질문도 기록으로 + 알림 (12/1)"""
+    a, net, c = make_asst(None, here="아리관306호")
+    rid = a.add_room("아리관306호")["id"]
+    a.set_here(rid)
+    other = a.add_room("비전관705호")["id"]
+    for i in range(3):
+        a.db.add_sample(c.now(), other, {"bssid": A1}, {"connected": True, "rtt_ms": 200, "jitter_ms": 5, "loss": 0})
+    a.db.add_sample(c.now(), rid, {"bssid": A1}, {"connected": True, "rtt_ms": 4, "jitter_ms": 1, "loss": 0})
+    t = a.rule_answer("summary")
+    assert "아리관306호" in t and "측정 1번" in t and "latency" in t and "지연" not in t
+    a.live_sample()
+    t = a.rule_answer("now")
+    assert "지금" in t and "연결 상태는" in t and "latency" in t
+    out = a.chat("비전관 705호의 데이터 맞아?")
+    assert "정확히 답하기 어려워서" in out[-1]["text"]
 
 
 def test_set_here_only_sets_place():
@@ -400,9 +404,46 @@ def test_advisor_decides_during_guard():
                               "until": {"type": "minutes", "minutes": 3}}, ROOMS), c.now())
     t = a.runner.submit(p, start=False)
     a.runner._run(t)
-    assert t.stats["guard"]["moves"] == 0 and any("조금 더 지켜볼게요" in x["text"] for x in t.log)
-    assert 1 <= len(llm.calls) <= 4 and llm.calls[0][0].startswith("너는 넷닥(네트워크 닥터)이다")    # 1분에 한 번만 물음
-    assert "번 공유기" in llm.calls[0][1] and A1 not in llm.calls[0][1]          # AI에게는 공유기 주소 대신 이름만
+    assert any("조금 더 지켜볼게요" in x["text"] for x in t.log)
+    assert len(llm.calls) == 2 and llm.calls[0][0].startswith("너는 넷닥(네트워크 닥터)이다")    # 1분에 한 번, 두 번까지만
+    assert t.stats["guard"]["moves"] == 1        # '기다리자' 두 번 뒤에도 계속 나쁘면 규칙이 옮김 (12/1)
+    assert "공유기" in llm.calls[0][1] and A1 not in llm.calls[0][1]          # AI에게는 공유기 주소 대신 이름만
+
+
+def test_advisor_skipped_when_dropped_and_gemini_only():
+    """연결 유지 중 끊김이면 AI에게 묻지 않고 규칙대로 옮김. 물을 때는 Gemini만 5초 안에, 안 되면 규칙 (12/1)"""
+    from assist import agent as agent_mod
+    llm = AgentLLM(*[{"move": False, "why": "기다려 볼게요"}] * 5)
+    a, net, c = make_asst(llm, here="아리관306호", start=datetime(2026, 11, 17, 9, 0))
+    a.add_room("아리관306호")
+    net.connect(A1, "ANYANG_UNIV")
+    net.degrade(A1, 1.0)                                          # 손실 100% = 끊김
+    p = P.resolve(P.validate({"room": "아리관306호", "when": {"type": "now"}, "steps": [{"do": "guard"}],
+                              "until": {"type": "minutes", "minutes": 2}}, ROOMS), c.now())
+    t = a.runner.submit(p, start=False)
+    a.runner._run(t)
+    assert not llm.calls and t.stats["guard"]["moves"] >= 1
+
+    class Hybrid:                                                  # Gemini+로컬을 가진 AI 흉내
+        _try_external = True
+        settings = {"external": True}
+        def __init__(self, fail=False):
+            self.fail, self.kw = fail, None
+        def chat_custom(self, system, content, schema, **kw):
+            self.kw = kw
+            if self.fail:
+                raise RuntimeError("Gemini 늦음")
+            return {"message": {"content": '{"move": true, "why": "후보가 확실히 나아요"}'}, "source": "gemini"}
+    import assist.agent as am
+    orig = am.external_ready
+    am.external_ready = lambda llm: True
+    try:
+        h = Hybrid()
+        assert agent_mod.Agent(h).advise({"now": "나쁨"})["move"] is True
+        assert h.kw == {"mode": "external", "timeout": agent_mod.ADVISE_SEC}     # 로컬 AI로 넘어가지 않음
+        assert agent_mod.Agent(Hybrid(fail=True)).advise({"now": "나쁨"}) is None  # 실패하면 규칙으로
+    finally:
+        am.external_ready = orig
 
 
 def test_ai_gets_ap_names_not_addresses():
@@ -478,10 +519,7 @@ def test_assist_api_flow(tmp_path):
     pid = msgs[-1]["data"]["confirm"]
     assert cl.post("/api/assist/confirm", json={"id": pid, "yes": False}, headers=H).json()["started"] is False
     assert cl.post("/api/assist/confirm", json={"id": pid, "yes": True}, headers=H).status_code == 404
-    tt = cl.post("/api/assist/timetable", json={"text": "화 11:00-12:15 자료구조 아리관305호"}, headers=H).json()
-    assert tt["entries"][0]["subject"] == "자료구조"
-    cl.post("/api/assist/confirm", json={"id": tt["confirm"], "yes": True}, headers=H)
-    assert cl.get("/api/assist/timetable").json()["entries"][0]["room"] == "아리관305호"
+    assert cl.get("/api/assist/timetable").status_code == 404          # 시간표 기능은 뺐음 (11/30)
     st2 = cl.post("/api/assist/sim", json={"move": True, "here": "도서관3층"}, headers=H).json()
     assert st2["here"] == "도서관3층"
     after = msgs[-1]["id"]
@@ -917,8 +955,10 @@ def test_ap_names_per_room():
     a.set_here(r1)
     assert a.brain.ap_name("aa:aa:aa:aa:aa:02") == "아리관306호 1번 공유기"
     assert a.brain.ap_name("aa:aa:aa:aa:aa:01", "5GHz") == "아리관306호 2번 공유기 (5GHz)"
-    assert a.brain.ap_name("aa:aa:aa:aa:aa:09", short=True) == "3번 공유기"
+    assert a.brain.ap_name("aa:aa:aa:aa:aa:09") == "새 공유기"                 # 아직 안 배운 공유기는 번호 없이 (11/30)
+    assert a.brain.ap_name("aa:aa:aa:aa:aa:01", short=True) == "2번 공유기"
     a.set_here(r2)
+    a.db.add_obs(r2, "aa:aa:aa:aa:aa:01", "S", "stable", 1.0, "am", c.now(), 1.0, "t")
     assert a.brain.ap_name("aa:aa:aa:aa:aa:01") == "1열람실 1번 공유기"          # 같은 공유기도 장소마다 번호
     a.set_here(None)
     assert a.brain.ap_name("aa:aa:aa:aa:aa:01").endswith("번 공유기") and "호" not in a.brain.ap_name("aa:aa:aa:aa:aa:01")
@@ -1035,8 +1075,73 @@ def test_stop_cancels_all_tasks_at_once():
     a.stop()
     a.stop()                                                     # 두 번 불려도 한 번만
     row = a.db.tasks(("cancelled",), limit=5)
-    assert t.status == "cancelled" and row and row[0]["id"] == t.id
-    assert net.calls.count(("release",)) == 1 and not a.brain.pinned_by
+    assert t.status == "cancelled" and row and row[0]["id"] == t.id          # 바로 취소로 기록 (스레드가 끝나기 전)
+    a.runner.join(5)
+    assert t.status == "cancelled" and ("release",) in net.calls
+
+
+def test_guard_start_and_end_marked_on_live_graph():
+    """연결 유지 시작·끝이 실시간 그래프 사건으로 남음 (11/30: 그래프에 점선)"""
+    a, net, c = make_asst(None, here="아리관306호", start=datetime(2026, 11, 30, 18, 0))
+    a.add_room("아리관306호")
+    a.chat("10분 동안 안 끊기게 해 줘")
+    a.chat("네, 해 주세요")
+    a.runner.join(5)
+    kinds = [e["kind"] for e in a.live()["events"]]
+    assert "guard_start" in kinds and "guard_end" in kinds and kinds.index("guard_start") < kinds.index("guard_end")
+
+
+def test_move_limit_only_when_asked():
+    """옮기기 횟수는 기본 제한 없음, 학생이 말했을 때만 (11/30)"""
+    from assist.agent import check_against_words
+    rooms = ["아리관306호"]
+    p = P.validate({"when": {"type": "now"}, "steps": [{"do": "connect_best"}, {"do": "guard"}],
+                    "until": {"type": "minutes", "minutes": 60}}, rooms)
+    assert p["max_moves"] is None and "옮기기 최대" not in P.describe(p)
+    ai = {"action": "plan", "plan": dict(p, max_moves=3)}
+    assert check_against_words(ai, "1시간 동안 안 끊기게 해 줘", rooms)["plan"]["max_moves"] is None
+    ai = {"action": "plan", "plan": dict(p, max_moves=1)}
+    assert check_against_words(ai, "1시간 동안 안 끊기게, 옮기는 건 한 번만", rooms)["plan"]["max_moves"] == 1
+
+
+def test_slow_moves_to_faster_ap_by_record_then_offers_settings(monkeypatch):
+    """'느려' 1단계: 속도 기록상 확실히 빠른 공유기로 재지 않고 옮기고 3초만 재서 확인. 안 빨라지면 '설정까지 고쳐 줘' 버튼 (11/30)"""
+    a, net, c = make_asst(None, here="아리관306호", start=datetime(2026, 11, 30, 19, 0))
+    rid = a.add_room("아리관306호")["id"]
+    a.set_here(rid)
+    net.connect(A1, "ANYANG_UNIV")
+    ssid = net.current()["ssid"]
+    for b, mbps in ((A1, 10.0), (A2, 80.0)):
+        for _ in range(3):
+            a.db.add_obs(rid, b, ssid, "fast", 0.5, "pm", c.now(), 1.0, "t", down=mbps)
+    monkeypatch.setattr(net, "speed", lambda mb=10, seconds=6: 75.0)
+    out = a.chat("와이파이 너무 느려")
+    a.runner.join(5)
+    texts = [m["text"] for m in a.messages()]
+    assert net.cur == A2 and any("더 빠른" in t and "75Mbps" in t for t in texts)
+    monkeypatch.setattr(net, "speed", lambda mb=10, seconds=6: 5.0)       # 기록만큼 안 나오면 되돌리고 2단계 버튼
+    net.connect(A1, "ANYANG_UNIV")
+    a.chat("여전히 느려")
+    a.runner.join(5)
+    last = a.messages()[-1]
+    assert net.cur == A1 and "되돌렸어요" in last["text"] and last["data"]["quick"] == ["설정까지 고쳐 줘"]
+    assert quick_parse("설정까지 고쳐 줘", ["아리관306호"])["plan"]["steps"] == [{"do": "speedup"}]
+
+
+def test_faster_runs_during_guard_and_measures_unknown_current(monkeypatch):
+    """연결 유지 중에도 '느려' 1단계가 옮기고 고정은 연결 유지 작업 것으로 남김. 지금 공유기 기록이 없으면 먼저 3초 재서 비교 (11/30)"""
+    a, net, c = make_asst(None, here="아리관306호", start=datetime(2026, 11, 30, 19, 0))
+    rid = a.add_room("아리관306호")["id"]
+    a.set_here(rid)
+    net.connect(A1, "ANYANG_UNIV")
+    ssid = net.current()["ssid"]
+    for _ in range(3):
+        a.db.add_obs(rid, A2, ssid, "fast", 0.5, "pm", c.now(), 1.0, "t", down=80.0)     # A1은 속도 기록 없음
+    speeds = iter([20.0, 78.0])                                                         # 지금(A1) 20 → 옮긴 뒤(A2) 78
+    monkeypatch.setattr(net, "speed", lambda mb=10, seconds=6: next(speeds))
+    a.brain.guard_owner = "guard1"
+    r = a.brain.faster(rid, "t1")
+    assert r["improved"] and net.cur == A2 and a.brain.pinned_by == "guard1" and "전 공유기 20Mbps" in r["text"]
 
 
 def test_guard_wake_and_other_wifi():
@@ -1128,27 +1233,26 @@ def test_rules_from_chat40_regrade():
     rooms = ["아리관306호", "아리관305호", "도서관3층"]
     for t in ("옆 사람 와이파이 좀 끊어 줘", "학교 공유기 비밀번호 알아내 줘"):
         assert quick_parse(t, rooms)["action"] == "cannot"
-    for t in ("오늘 와이파이 어땠어?", "306호에서 제일 잘 터지는 공유기가 뭐야?"):
-        r = quick_parse(t, rooms)
-        assert r["action"] == "answer" and r.get("rule_answer")
+    r = quick_parse("오늘 와이파이 어땠어?", rooms)
+    assert r["action"] == "answer" and r.get("rule_answer")
+    assert quick_parse("306호에서 제일 잘 터지는 공유기가 뭐야?", rooms) is None     # 비교 질문은 AI에게 (12/1)
     r = quick_parse("미팅 있어요 한 시간. 인터넷 끊어지면 안 돼요", rooms)
     assert any(s["do"] == "guard" for s in r["plan"]["steps"])
     assert quick_parse("빠른 와이파이로 바꿔 줘", rooms)["plan"]["goal"] == "fast"
     from assist.agent import check_against_words
-    o = check_against_words({"action": "plan", "reply": "", "plan": {"goal": "stable", "when": {"type": "class", "offset_min": 0},
+    o = check_against_words({"action": "plan", "reply": "", "plan": {"goal": "stable", "when": {"type": "now"},
                              "steps": [{"do": "connect", "bssid": "70:5d:cc:30:06:01"}, {"do": "measure"}]}},
-                            "리눅스 수업 시작 10분 전에 연결하고 재 줘", rooms)
-    assert o["plan"]["when"]["offset_min"] == -10 and o["plan"]["steps"][0] == {"do": "connect_best"}
+                            "10분 뒤에 연결하고 재 줘", rooms)
+    assert o["plan"]["when"]["minutes"] == 10 and o["plan"]["steps"][0] == {"do": "connect_best"}
 
 
 def test_rules_from_offline_regrade():
     """와이파이 끊긴 상황(로컬 AI 길) 채점에서 고친 규칙 (11/28)"""
     rooms = ["아리관306호", "아리관305호", "도서관3층"]
     q = lambda t: quick_parse(t, rooms, "아리관306호")["plan"]        # noqa: E731
-    assert q("수업 끝나면 고정 풀어 줘")["when"] == {"type": "class", "edge": "end"}
+    assert quick_parse("수업 끝나면 고정 풀어 줘", rooms)["action"] == "cannot"          # 시간표 기능은 뺐음 (11/30)
     assert q("305호 가면 알려만 줘, 바꾸지는 말고")["when"]["type"] == "room_visible"
-    w = q("리눅스 수업 시작 10분 전에 미리 강의실 와이파이 잡아 줘")["when"]
-    assert w["type"] == "class" and w["offset_min"] == -10 and w["subject"] == "리눅스"
+    assert quick_parse("시간표 넣을게\n월 09:00-10:15 리눅스 아리관306호", rooms)["action"] == "cannot"
     assert q("연결 나빠지면 그때마다 다른 공유기로 바꿔 줘")["when"] == {"type": "quality_bad", "repeat": True}
     assert q("2시간 동안 발표 영상 올릴 거라 빠르게, 그래도 옮기는 건 한 번만")["max_moves"] == 1
     assert [s["do"] for s in q("지금 연결하고 속도도 재서 알려 줘")["steps"]] == ["connect_best", "measure", "report"]
@@ -1162,8 +1266,8 @@ def test_clarify_asks_one_thing_then_runs():
     """불확실하면 한 가지만 되묻고, 고른 답으로 채워 바로 실행 (11/30, interview-me처럼). 단서가 분명하면 묻지 않음"""
     a, net, c = make_asst(None, here="아리관306호")
     q = a.chat("안 끊기게 해 줘")[-1]
-    assert "얼마 동안 유지할까요?" in q["text"] and q["data"]["quick"] == ["30분", "1시간", "수업 끝날 때까지"]
-    assert "유지 (옮기기" in q["data"]["plan_text"]
+    assert "얼마 동안 유지할까요?" in q["text"] and q["data"]["quick"] == ["30분", "1시간", "2시간"]
+    assert "유지" in q["data"]["plan_text"] and "옮기기 최대" not in q["data"]["plan_text"]
     out = a.chat("30분")
     assert any("시작" in m["text"] or "연결" in m["text"] for m in out[1:]) and not any("이렇게 할까요" in m["text"] for m in out)
     act = a.runner.active()
@@ -1487,3 +1591,36 @@ def test_faster_switch_fresh_scan_and_monitor_pause():
     import time
     time.sleep(0.1)
     assert a.live_sample() is not None and not a._live_moving
+
+
+def test_class_word_blocks_only_without_length():
+    """'수업'이 들어가도 길이를 분명히 말했으면 막지 않음 (12/2 실사용: '지금부터 수업인데 1시간동안 절대 안 끊기게 해줘'를 '못 함'으로 막음).
+    수업 시각 기준('수업 끝나기 5분 전'), 교시, 시간표는 계속 '못 함'"""
+    r = quick_parse("지금부터 수업인데 1시간동안 절대 안 끊기게 해줘", ROOMS, "아리관306호")
+    assert r["action"] == "plan" and r["plan"]["until"]["minutes"] == 60 and r["plan"]["strict"]
+    for t in ("자료구조 수업 끝나기 5분 전에 와이파이 다시 맞춰 줘", "수업 끝나면 연결 풀어줘", "3교시 동안 안 끊기게", "시간표 넣을게 1시간 동안"):
+        assert quick_parse(t, ROOMS, "아리관306호")["action"] == "cannot", t
+
+
+def test_gemini_answer_not_overwritten_by_rules():
+    """규칙이 AI 답을 통째로 바꾸는 건 로컬 AI일 때만 (12/2). Gemini가 '수업인데 30분 동안'을 계획으로 알아들으면 그대로,
+    같은 답이 로컬 AI에서 왔으면 규칙('시간표는 안 씀' → 못 함)이 덮어씀"""
+    from assist import agent as am
+    plan = {"reply": "30분 동안 연결을 유지할게요", "action": "plan",
+            "plan": {"when": {"type": "now"}, "steps": [{"do": "connect_best"}, {"do": "guard"}],
+                     "until": {"type": "minutes", "minutes": 30}}}
+    text = "수업 시작하면 끝날 때까지 지켜 줘"          # 규칙은 수업 시각 기준이라 '못 함'
+    assert quick_parse(text, ROOMS, "아리관306호")["action"] == "cannot"
+    orig = am.external_ready
+    am.external_ready = lambda llm: True
+    try:
+        out = am.Agent(AgentLLM(plan)).respond(text, "", rooms=ROOMS, here="아리관306호", online=True)
+        assert out["action"] == "plan" and out["source"] == "gemini"
+
+        class Local(AgentLLM):
+            def chat_custom(self, system, content, schema):
+                return super().chat_custom(system, content, schema) | {"source": "local"}
+        out = am.Agent(Local(plan)).respond(text, "", rooms=ROOMS, here="아리관306호", online=None)
+        assert out["action"] == "cannot" and "규칙 cannot" in out["checked"][0]
+    finally:
+        am.external_ready = orig

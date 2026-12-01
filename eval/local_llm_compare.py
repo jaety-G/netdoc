@@ -4,11 +4,11 @@
 넷닥 비서가 실제로 쓰는 지시문(assist/agent.py AGENT_SYSTEM)과 답 모양(AGENT_SCHEMA)을 그대로 쓴다.
 Ollama에 직접 묻는다 (netdoc 모델이 아니라 기반 모델 이름으로).
 
-  python eval\\local_llm_compare.py                                  기본: gemma4:e2b qwen3.5:4b exaone3.5:2.4b
+  python eval\\local_llm_compare.py                                  기본: gemma4:e2b exaone3.5:2.4b
   python eval\\local_llm_compare.py --models gemma4:e2b --limit 10   10개만 빠르게
   python eval\\local_llm_compare.py --dry                            Ollama 없이 이 스크립트만 점검 (규칙만)
 
-준비: ollama pull gemma4:e2b / ollama pull qwen3.5:4b / ollama pull exaone3.5:2.4b
+준비: ollama pull gemma4:e2b / ollama pull exaone3.5:2.4b
 결과: eval/results/llm_<시각>/  summary.md, answers.jsonl
 Gemini도 같이: --models gemini gemma4:e2b (키는 --settings의 ai_settings.json, 기본 dist/NetDoc_data. 키는 출력하지 않음)
 """
@@ -31,11 +31,11 @@ from assist import plan as planlib  # noqa: E402
 from assist.agent import AGENT_SCHEMA, AGENT_SYSTEM, quick_parse  # noqa: E402
 
 OLLAMA = "http://127.0.0.1:11434"
-DEFAULT_MODELS = ["gemma4:e2b", "qwen3.5:4b", "exaone3.5:2.4b"]
+DEFAULT_MODELS = ["gemma4:e2b", "exaone3.5:2.4b"]
 ROOMS = ["아리관306호", "아리관305호", "도서관3층"]
 TASKS = [{"id": "a1b2c3d4", "status": "waiting"}]
 CAT_KO = {"common": "흔한 말", "mixed": "조건이 겹침", "slang": "줄임말", "dialect": "사투리", "foreign": "유학생 말투",
-          "question": "질문", "cannot": "못 하는 일", "control": "취소·시간표"}
+          "question": "질문", "cannot": "못 하는 일", "control": "취소"}
 
 # 넷닥이 AI에게 주는 기록 (service.context()와 같은 모양, 숫자는 고정된 예시. 11/25부터 공유기는 주소 대신 이름)
 CONTEXT = """[지금] 2026-11-17(화) 10:48
@@ -44,8 +44,6 @@ CONTEXT = """[지금] 2026-11-17(화) 10:48
 [강의실] 아리관306호(기록 12), 아리관305호(기록 3), 도서관3층(기록 0)
 [아리관306호 공유기 학습 (안정 점수 0~100, 기록 수)] 2번 공유기 95점 6번; 1번 공유기 30점 6번
 [공유기 이름] 1번 공유기 (2.4GHz), 2번 공유기 (5GHz)
-[오늘 시간표] 11:00~12:15 리눅스(아리관306호)
-[다음 수업] 11/17 11:00 리눅스 아리관306호
 [진행 중인 작업] a1b2c3d4: 15:00에 도서관3층에서 가장 안정적인 공유기에 연결 (waiting)
 [최근 3시간 사건] 09:52 끊김 1번 공유기; 09:53 옮김 2번 공유기(연결이 나빠짐)
 [최근 측정] 최근 1시간: 측정 30번, 끊김 1번, 나쁨 2번, 지연 중앙값 5ms"""
@@ -115,8 +113,8 @@ def grade(out: dict | None, plan: dict | None, exp: dict) -> list[str]:
         return ["답 없음"]
     wrong = []
     for k, v in exp.items():
-        if k == "action":
-            if out.get("action") != v:
+        if k == "action":                  # 목록이면 그중 하나면 맞음 (실사용 문장: '답' 또는 '못 함')
+            if out.get("action") not in (v if isinstance(v, list) else [v]):
                 wrong.append(f"action {out.get('action')}≠{v}")
             continue
         if k == "cancel_id":
@@ -186,10 +184,7 @@ def run_rule(items: list[dict]) -> list[dict]:
     rows = []
     for it in items:
         t0 = time.perf_counter()
-        out = quick_parse(it["text"], ROOMS, "아리관306호", None, TASKS)
-        from assist import timetable
-        if out is None and timetable.parse_rule(it["text"]):
-            out = {"action": "timetable"}
+        out = quick_parse(it["text"], ROOMS, "아리관306호", TASKS)
         if out is None:
             out = {"action": "cannot"}          # 규칙이 못 읽으면 넷닥은 '못 알아들었어요' (cannot과 같은 처리)
         sec = time.perf_counter() - t0

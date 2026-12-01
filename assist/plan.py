@@ -1,13 +1,13 @@
 """작업 계획 틀과 검사기. 생성형 AI가 학생의 말을 이 틀로 조립하고, 실행기는 검사를 통과한 계획만 실행한다.
 
 정해진 모드는 없다. 부품만 있다:
-  when    언제 시작할지   now / after(몇 분 뒤) / at(몇 시) / class(수업 시작·끝 기준) / room_visible(그 강의실 공유기가 보이면)
+  when    언제 시작할지   now / after(몇 분 뒤) / at(몇 시) / room_visible(그 강의실 공유기가 보이면)
                           / app_start(줌 등이 켜지면) / quality_bad(연결이 나빠지면)     + repeat(그때마다 다시)
   steps   무엇을          connect_best / connect / pin / release / measure / notify / guard / repair / speedup / report
                           / wifi_on(꺼진 와이파이 켜기, 11/27)
-  until   얼마 동안(지키기) minutes / app_exit / download_done / class_end / manual(취소할 때까지, 최대 24시간)
+  until   얼마 동안(지키기) minutes / app_exit / download_done / manual(취소할 때까지, 최대 24시간)
   goal    기준            stable(끊김·지연) / fast(속도) / low_latency(지연)      strict: "절대"처럼 더 엄격하게
-  limits  제한            max_moves(지키는 동안 공유기를 옮기는 최대 횟수)
+  limits  제한            max_moves(연결 유지 동안 공유기를 옮기는 최대 횟수, 없으면 제한 없음 11/30)
 AI가 틀에 없는 부품이나 범위 밖 값을 쓰면 계획 전체를 거절한다 (명령을 아무렇게나 돌리지 못하게).
 """
 from __future__ import annotations
@@ -15,10 +15,10 @@ from __future__ import annotations
 import re
 from datetime import datetime, timedelta
 
-WHEN = ("now", "after", "at", "class", "room_visible", "app_start", "quality_bad")
-STEPS = ("connect_best", "connect", "pin", "release", "measure", "notify", "guard", "repair", "speedup", "report",
+WHEN = ("now", "after", "at", "room_visible", "app_start", "quality_bad")
+STEPS = ("connect_best", "connect", "pin", "release", "measure", "notify", "guard", "repair", "faster", "speedup", "report",
          "wifi_on")
-UNTIL = ("minutes", "app_exit", "download_done", "class_end", "manual")
+UNTIL = ("minutes", "app_exit", "download_done", "manual")
 GOALS = ("stable", "fast", "low_latency")
 # 앱 이름 → 지켜볼 프로세스 (gateway/readonly.py PROCS 안에서만)
 APPS = {"zoom": ["Zoom"], "teams": ["ms-teams", "Teams"], "discord": ["Discord"],
@@ -104,20 +104,16 @@ def validate(p: dict, rooms: list[str] | None = None) -> dict:
         if not HHMM_RE.match(t):
             raise PlanError(f"when.time: 시:분 모양이 아님 ({t!r})")
         when["time"] = t
-    elif wt == "class":
-        when["subject"] = _text(w.get("subject"), 30) or None
-        when["edge"] = w.get("edge") if w.get("edge") in ("start", "end") else "start"
-        when["offset_min"] = _int(w.get("offset_min", 0), -120, 120, "when.offset_min")
     elif wt == "app_start":
         if w.get("app") not in APPS:
             raise PlanError(f"when.app: 지켜볼 수 없는 프로그램 ({w.get('app')})")
         when["app"] = w["app"]
     elif wt == "room_visible" and not room:
         raise PlanError("room_visible에는 강의실(room)이 필요함")
-    if wt in ("room_visible", "app_start", "quality_bad", "class", "after", "at"):
+    if wt in ("room_visible", "app_start", "quality_bad", "after", "at"):
         when["max_wait_min"] = _int(w.get("max_wait_min", 180 if wt != "after" else 30), 1, MAX_WAIT_MIN,
                                     "when.max_wait_min")
-    if when["repeat"] and wt not in ("app_start", "quality_bad", "room_visible", "class"):
+    if when["repeat"] and wt not in ("app_start", "quality_bad", "room_visible"):
         when["repeat"] = False                   # '5분 뒤'를 반복하는 일은 없음
     out["when"] = when
 
@@ -161,7 +157,8 @@ def validate(p: dict, rooms: list[str] | None = None) -> dict:
         out["until"] = until
     elif u:
         out["until"] = None                     # 지키기가 없으면 '얼마 동안'은 의미 없음
-    out["max_moves"] = _int(p.get("max_moves", 3), 0, 10, "max_moves")
+    mm = p.get("max_moves")          # 기본은 제한 없음 (11/30). 학생이 "한 번만"처럼 말했을 때만 횟수
+    out["max_moves"] = None if mm is None else _int(mm, 0, 10, "max_moves")
     out["keep_pin"] = bool(p.get("keep_pin"))
     if not out["title"]:
         out["title"] = describe(out)[:40]
@@ -184,7 +181,7 @@ def resolve(p: dict, now: datetime) -> dict:
 
 STEP_KO = {"connect_best": "가장 알맞은 공유기에 연결", "connect": "고른 공유기에 연결", "pin": "지금 공유기에 고정",
            "release": "고정 풀기", "measure": "연결 품질 재기", "notify": "알리기", "guard": "연결 유지",
-           "repair": "고장 고치기", "speedup": "속도 개선", "report": "결과 알려 주기", "wifi_on": "와이파이 켜기"}
+           "repair": "고장 고치기", "faster": "더 빠른 공유기로 옮기기", "speedup": "설정까지 속도 개선", "report": "결과 알려 주기", "wifi_on": "와이파이 켜기"}
 GOAL_KO = {"stable": "안정적인", "fast": "빠른", "low_latency": "지연이 적은"}
 
 
@@ -196,11 +193,6 @@ def describe(p: dict) -> str:
     when = {"now": "지금", "after": f"{w.get('minutes')}분 뒤", "at": f"{w.get('time')}에",
             "quality_bad": "연결이 나빠지면", "room_visible": f"{room} 공유기가 보이면",
             "app_start": f"{APP_SUBJ.get(w.get('app'), w.get('app'))} 켜지면"}.get(t, "")
-    if t == "class":
-        subj = w.get("subject") or "다음 수업"
-        off = int(w.get("offset_min") or 0)
-        edge = "시작" if w.get("edge") != "end" else "끝"
-        when = f"{subj} {edge} {abs(off)}분 {'전' if off < 0 else '뒤'}에" if off else f"{subj} {edge}할 때"
     if w.get("repeat"):
         when += " (그때마다)"
     parts = []
@@ -213,9 +205,10 @@ def describe(p: dict) -> str:
         elif d == "guard":
             u = p.get("until") or {}
             dur = {"minutes": _dur(u.get("minutes")), "app_exit": f"{APP_KO.get(u.get('app'), '')} 끝날 때까지",
-                   "download_done": "다운로드가 끝날 때까지", "class_end": "수업 끝날 때까지",
+                   "download_done": "다운로드가 끝날 때까지",
                    "manual": "그만하라고 할 때까지"}.get(u.get("type"), "")
-            parts.append(f"{dur} {'절대 안 끊기게 ' if p.get('strict') else ''}유지 (옮기기 최대 {p.get('max_moves', 3)}번)")
+            lim = f" (옮기기 최대 {p['max_moves']}번)" if p.get("max_moves") is not None else ""
+            parts.append(f"{dur} {'절대 안 끊기게 ' if p.get('strict') else ''}유지{lim}")
         else:
             parts.append(STEP_KO[d])
     return f"{when} " + ", ".join(parts)

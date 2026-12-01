@@ -195,7 +195,7 @@ class CampusNet:
             return False
         return bool(self.cur) and not (self.no_net_until and self.clock.now().timestamp() < self.no_net_until)
 
-    def speed(self, mb: int = 10) -> float | None:
+    def speed(self, mb: int = 10, seconds: float = 6) -> float | None:
         with self.lock:
             self.calls.append(("speed", self.cur))
             if not self.internet_ok():

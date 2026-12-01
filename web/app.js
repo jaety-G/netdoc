@@ -478,11 +478,12 @@ function renderAuto(rep) {
   renderGrade(sp?.grade);
   if (sp) {
     const b = sp.before.down_mbps, a = sp.after.down_mbps, kept = sp.kept.length > 0;
+    const faster = sp.faster !== false;     // 마지막 측정이 처음보다 확실히 빠를 때만 '빨라졌어요' (12/2)
     if (!title) {
-      if (kept) title = "빨라졌어요";
+      if (kept) title = faster ? "빨라졌어요" : "설정은 남겼지만 마지막 속도는 빨라지지 않았어요";
       else if (sp.bottlenecks.some((n) => !n.fixable)) { title = "PC 쪽에서는 더 빠르게 할 곳이 없어요"; tone = "warn"; }
       else title = "이미 충분히 빨라요";
-    } else if (kept) title = "고치고 빨라졌어요";
+    } else if (kept) title = faster ? "고치고 빨라졌어요" : title;
     if (b != null && a != null && kept) {
       speedEl.innerHTML = `<span class="from">${mbps(b)}</span><span class="to-arrow">→</span>${mbps(a)}<span class="unit">Mbps</span>`
         + `<span class="label">다운로드 속도, 바꾸기 전 → 후</span>`;

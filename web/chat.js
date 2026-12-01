@@ -3,7 +3,6 @@ const CH = { last: 0, sending: false, status: null, seen: new Set(), timer: null
              off: 0, vel: 0, allPts: [], allEv: [], waiting: false };   // off: 그래프를 지난 쪽으로 끈 점 수 (0 = 지금)
 const SRC_KO = { gemini: "Gemini", local: "로컬 AI", rule: "규칙", ai: "AI" };
 const NOTE_KINDS = new Set(["step", "warn", "done", "notify", "log", "release"]);
-const DAY = "월화수목금토일";
 
 // ---------------------------------------------------------------- 강의실
 function renderRooms(rooms) {
@@ -17,9 +16,24 @@ function renderRooms(rooms) {
     b.title = `${r.name}에서 가장 알맞은 공유기에 연결`;
     b.setAttribute("aria-current", String(!!r.here));
     b.textContent = r.name;
-    b.addEventListener("click", () => pressRoom(r, b));
+    b.addEventListener("click", () => { if (!b.dataset.held) pressRoom(r, b); delete b.dataset.held; });
+    b.addEventListener("contextmenu", (e) => { e.preventDefault(); editRoom(r); });   // 오른쪽 클릭: 이름 바꾸기·지우기
+    let hold;                                                                         // 길게 누르기 (터치)
+    b.addEventListener("pointerdown", () => { hold = setTimeout(() => { b.dataset.held = "1"; editRoom(r); }, 600); });
+    ["pointerup", "pointerleave", "pointercancel"].forEach((ev) => b.addEventListener(ev, () => clearTimeout(hold)));
     box.insertBefore(b, add);
   }
+}
+
+// 강의실 이름 바꾸기·지우기 (11/30)
+function editRoom(r) {
+  const dlg = $("#room-edit");
+  dlg.dataset.id = r.id;
+  dlg.dataset.name = r.name;
+  $("#room-edit-title").textContent = `${r.name} 고치기`;
+  $("#room-edit-name").value = r.name;
+  dlg.showModal();
+  $("#room-edit-name").select();
 }
 
 async function pressRoom(r, b) {
@@ -100,10 +114,6 @@ function msgEl(m) {
   li.className = "msg assistant";
   let html = `<p>${esc(m.text)}</p>`;
   if (d.plan_text && !m.text.includes(d.plan_text)) html += `<p class="plan">${esc(d.plan_text)}</p>`;
-  if (d.timetable) {
-    html += `<table><tbody>${d.timetable.map((r) => `<tr><td>${DAY[r.day]}</td><td class="num">${esc(r.start)}~${esc(r.end)}</td><td>${esc(r.subject)}</td><td>${esc(r.room)}</td></tr>`).join("")}</tbody></table>`;
-    html = html.replace(/\n[^<]*?(?=<\/p>)/, "");          // 표로 보여 주니 글 속 목록은 뺌
-  }
   const qs = d.quick || [];
   if (qs.length) {
     html += `<div class="answers">${qs.map((q, i) => `<button type="button" class="chip${d.confirm && i === 0 ? " yes" : ""}" data-q="${esc(q)}">${esc(q)}</button>`).join("")}</div>`;
@@ -168,7 +178,6 @@ async function send(text) {
   if (!text || CH.sending) return;
   CH.sending = true;
   $("#say").value = "";
-  $("#say").placeholder = "netdoc에게 물어보세요";   // 시간표 안내를 띄웠다면 원래대로
   grow();
   CH.ctrl = new AbortController();
   goButton("stop");
@@ -360,9 +369,11 @@ function drawTrace(pts, events, waiting = false, live = true) {
     const x = xOf(i);
     g += `<line class="mark" data-by="${esc(e.by || "")}" data-kind="${esc(e.kind)}" x1="${x.toFixed(1)}" x2="${x.toFixed(1)}" y1="0" y2="${TH}"/>`;
     const to = String(e.to || (e.text.match(/→ (.+?)로 옮겼/) || [])[1] || (e.text.match(/^(.+?)에 다시 붙었/) || [])[1] || "공유기").replace(/ \(.+\)$/, "");
-    const label = e.kind === "drop" ? "끊김" : `${e.by === "넷닥" ? "넷닥이" : "Windows가"} ${to}${/[가-힣]$/.test(to) && (to.charCodeAt(to.length - 1) - 0xac00) % 28 && (to.charCodeAt(to.length - 1) - 0xac00) % 28 !== 8 ? "으로" : "로"} 옮김`;
+    const label = e.kind === "guard_start" ? "연결 유지 시작" : e.kind === "guard_end" ? "연결 유지 끝" : e.kind === "drop" ? "끊김" : `${e.by === "넷닥" ? "넷닥이" : "Windows가"} ${to}${/[가-힣]$/.test(to) && (to.charCodeAt(to.length - 1) - 0xac00) % 28 && (to.charCodeAt(to.length - 1) - 0xac00) % 28 !== 8 ? "으로" : "로"} 옮김`;
     const pct = x / TW * 100;   // 가장자리 표시는 안쪽으로 붙여서 오른쪽 눈금 글자를 덮지 않게 (11/27 화면 시험)
-    const align = pct > 75 ? "end" : pct < 25 ? "start" : "mid";
+    // 연결 유지 시작 꼬리표는 점선 왼쪽, 끝 꼬리표는 오른쪽에 붙여 둘이 가까워도 안 겹치게 (가장자리면 안쪽으로)
+    const align = e.kind === "guard_start" ? (pct < 20 ? "start" : "end") : e.kind === "guard_end" ? (pct > 80 ? "end" : "start")
+      : pct > 75 ? "end" : pct < 25 ? "start" : "mid";
     tags.push(`<span data-by="${esc(e.by || "")}" data-kind="${esc(e.kind)}" data-align="${align}" style="left:${pct.toFixed(2)}%">${esc(label)}</span>`);
   }
   const last = pts[pts.length - 1];
@@ -378,7 +389,10 @@ function drawTrace(pts, events, waiting = false, live = true) {
     axis.dataset.placed = "1";
   }
   // 꼬리표가 겹치면 나중 것만 (점선은 모두 남김)
-  const keep = tags.filter((t, i) => i === tags.length - 1 || parseFloat(tags[i + 1].match(/left:([\d.]+)%/)[1]) - parseFloat(t.match(/left:([\d.]+)%/)[1]) > 26);
+  // 같은 줄(위: 공유기 바뀜·끊김, 아래: 연결 유지 시작·끝)끼리만 겹침을 봄
+  const row = (t) => (t.includes('data-kind="guard') ? 1 : 0);
+  const pos = (t) => parseFloat(t.match(/left:([\d.]+)%/)[1]);
+  const keep = tags.filter((t, i) => { const nxt = tags.slice(i + 1).find((u) => row(u) === row(t)); return row(t) === 1 || !nxt || pos(nxt) - pos(t) > 26; });
   if (keep.length) fig.insertAdjacentHTML("beforeend", `<div class="trace-tags" aria-hidden="true">${keep.join("")}</div>`);
   if (!pts.length) fig.insertAdjacentHTML("beforeend", `<p class="trace-empty">${waiting ? "장소를 고르면 시작해요" : "처음 재는 중이에요"}</p>`);
   else fig.insertAdjacentHTML("beforeend", `<p class="trace-time" aria-hidden="true"><span>${esc(pts[0].t.slice(0, 5))}</span><span>${live ? "지금" : esc(last.t.slice(0, 5))}</span></p>`);
@@ -406,6 +420,17 @@ function renderLive(v) {
   $("#n-rtt").textContent = num(p.rtt);
   $("#n-jitter").textContent = num(p.jitter);
   $("#n-loss").textContent = p.loss == null ? "-" : Math.round(p.loss * 100);
+  // 숫자마다 좋음·보통·나쁨 (11/30). 기준은 assist/quality.py와 같음, 신호는 검사 C02 기준(70%·40%)
+  const lvl = (id, v, good, bad, low = false) => {
+    const el = $(id);
+    if (v == null || !p.on) { el.hidden = true; return; }
+    const s = low ? (v >= good ? "좋음" : v >= bad ? "보통" : "나쁨") : (v <= good ? "좋음" : v < bad ? "보통" : "나쁨");
+    el.hidden = false; el.textContent = s; el.dataset.s = s;
+  };
+  lvl("#l-signal", p.signal, 70, 40, true);
+  lvl("#l-rtt", p.rtt, 15, 50);
+  lvl("#l-jitter", p.jitter, 25, 70);
+  lvl("#l-loss", p.loss, 0, 0.2);
   const all = v.points || [];
   if (CH.off > 0 && all.length > CH.allPts.length) CH.off += all.length - CH.allPts.length;   // 지난 쪽을 보는 중이면 화면을 그 자리에 둠
   CH.allPts = all; CH.allEv = v.events || []; CH.waiting = !!v.need_place;
@@ -537,10 +562,6 @@ function initChat() {
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send($("#say").value); }
   });
   document.querySelectorAll("#starters [data-say]").forEach((b) => b.addEventListener("click", () => send(b.dataset.say)));
-  $("#tt-start").addEventListener("click", () => {
-    $("#say").placeholder = "시간표를 붙여 넣으세요. 예: 월 09:00-10:15 리눅스 아리관306호";
-    $("#say").focus();
-  });
 
   $("#room-add").addEventListener("click", () => {
     $("#room-form").hidden = false;
@@ -563,9 +584,22 @@ function initChat() {
   $("#sim-zoom").addEventListener("change", () => sim({ app: "Zoom", on: $("#sim-zoom").checked }));
   $("#sim-dl").addEventListener("change", () => sim({ download: Number($("#sim-dl").value) || 0 }));
   $("#sim-bad").addEventListener("click", () => { const cur = CH.status?.sim_state?.cur; if (cur) sim({ degrade: cur, loss: 0.6 }); });
-  $("#sim-tick").addEventListener("click", async () => { try { await api("/api/assist/tick", { method: "POST" }); } catch { /* 무시 */ } pollSoon(); });
 
   $("#where-none").addEventListener("click", () => pickHere(null));
+  $("#room-edit-close").addEventListener("click", () => $("#room-edit").close());
+  $("#room-edit-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const id = $("#room-edit").dataset.id, name = $("#room-edit-name").value.trim();
+    if (!name) { $("#room-edit-name").focus(); return; }
+    try { await api(`/api/assist/rooms/${id}`, { method: "PATCH", body: JSON.stringify({ name }) }); $("#room-edit").close(); refreshAssist(); }
+    catch (err) { note(err.message, "warn"); }
+  });
+  $("#room-edit-delete").addEventListener("click", async () => {
+    const id = $("#room-edit").dataset.id, name = $("#room-edit").dataset.name;
+    if (!confirm(`${name}을(를) 지울까요? 이 강의실에서 배운 공유기 기록도 함께 지워지고 되돌릴 수 없어요.`)) return;
+    try { await api(`/api/assist/rooms/${id}`, { method: "DELETE" }); $("#room-edit").close(); refreshAssist(); }
+    catch (err) { note(err.message, "warn"); }
+  });
   $("#where").addEventListener("cancel", (e) => e.preventDefault());   // Esc로 닫지 않음: 장소를 꼭 고름
   $("#where-form").addEventListener("submit", async (e) => {
     e.preventDefault();

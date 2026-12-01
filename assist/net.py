@@ -98,16 +98,16 @@ class LiveNet:
                 return quality.summarize_ping({"error": str(e)})
             return quality.summarize_ping(d)
 
-    def speed(self, mb: int = 10) -> float | None:
-        return self.speed_detail(mb).get("down_mbps")
+    def speed(self, mb: int = 10, seconds: float = 6) -> float | None:
+        return self.speed_detail(mb, seconds).get("down_mbps")
 
-    def speed_detail(self, mb: int = 10) -> dict:
+    def speed_detail(self, mb: int = 10, seconds: float = 6) -> dict:
         """checks/speed.py 결과 그대로 (down_mbps, bytes, errors…). 수집(assist/collect.py)도 이 측정을 써서 기준을 맞춤"""
         from checks.speed import measure
         c = self.ctx()
         with self.lock:
             try:
-                return measure(self.gw, max_mb=mb, seconds=6, streams=4,
+                return measure(self.gw, max_mb=mb, seconds=seconds, streams=4,
                                gateway_ip=((c.get("ip") or {}).get("gateways") or [None])[0],
                                index=(c.get("adapter") or {}).get("index"))
             except Exception as e:
@@ -304,7 +304,7 @@ class SimNet:
                 rtts.append(max(1, int(base + self.rng.uniform(-jit, jit))))
             return quality.summarize_ping({"target": "10.0.0.1", "sent": 10, "rtts": rtts})
 
-    def speed(self, mb: int = 10) -> float | None:
+    def speed(self, mb: int = 10, seconds: float = 6) -> float | None:
         with self.lock:
             self.calls.append(("speed", self.cur))
             if not self.cur:

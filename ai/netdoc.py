@@ -32,7 +32,7 @@ MODEL = "netdoc"
 KEEP_ALIVE = "30m"          # 모델을 메모리에 올려 둔다 (CPU에서 다시 올리는 데 수 초)
 TIMEOUT_SEC = 180
 RETRIES = 2                 # 형식 오류 시 재시도 횟수 (총 3번 시도)
-THINK = False               # 생각 모드 끔 (Gemma 4·Qwen 등): CPU에서 답이 몇 배 길어짐
+THINK = False               # 생각 모드 끔 (Gemma 4 등): CPU에서 답이 몇 배 길어짐
 
 SCHEMA = json.loads((netdoc_paths.AI_DIR / "schema.json").read_text(encoding="utf-8"))
 MODELFILE = netdoc_paths.AI_DIR / "Modelfile"
@@ -45,7 +45,7 @@ def modelfile_base(text: str) -> str:
 
 
 def _family_key(name: str) -> str:
-    """'gemma4:e2b' → 'gemma', 'qwen3.5:4b' → 'qwen' (Ollama details.family와 비교용 글자만)"""
+    """'gemma4:e2b' → 'gemma', 'llama3.2:3b' → 'llama' (Ollama details.family와 비교용 글자만)"""
     return re.sub(r"[^a-z]", "", name.split(":")[0].split("/")[-1].lower())
 
 
@@ -211,7 +211,7 @@ class OllamaClient:
         system = info.get("system") or modelfile_system(info.get("modelfile", ""))
         if _norm(system) != _norm(modelfile_system(text)):
             return False
-        # 기반 모델이 바뀌었는지 (예: qwen3.5:4b → gemma4:e2b). 알 수 없으면 같다고 봄
+        # 기반 모델이 바뀌었는지 (예: llama3.2:3b → gemma4:e2b). 알 수 없으면 같다고 봄
         d = info.get("details") or {}
         fams = [str(x).lower() for x in [d.get("family"), *(d.get("families") or [])] if x]
         want = _family_key(modelfile_base(text))

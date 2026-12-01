@@ -314,12 +314,13 @@ class HybridClient:
             return r
         return self._local("chat", content, num_predict=None, cancel=cancel, why=why)
 
-    def chat_custom(self, system: str, content: str, schema: dict, cancel=None, mode: str = "auto") -> dict:
+    def chat_custom(self, system: str, content: str, schema: dict, cancel=None, mode: str = "auto",
+                    timeout: float = CHAT_TIMEOUT_SEC) -> dict:
         """mode (11/27): auto = Gemini, 안 되면 로컬 / external = Gemini만 (와이파이가 연결돼 있으면 로컬 AI를 쓰지 않음,
-        안 되면 ExternalDown) / local = 로컬만 (와이파이가 끊겨 있으면 Gemini를 기다리지 않음)"""
+        안 되면 ExternalDown) / local = 로컬만 (와이파이가 끊겨 있으면 Gemini를 기다리지 않음). timeout: Gemini를 기다리는 초"""
         if mode != "local":
             r, why = self._try_external(
-                lambda: self.gemini.generate(system, content, schema, cancel, timeout=CHAT_TIMEOUT_SEC))
+                lambda: self.gemini.generate(system, content, schema, cancel, timeout=timeout))
             if r is not None:
                 return r
             if mode == "external":

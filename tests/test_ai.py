@@ -229,11 +229,11 @@ def test_guide_and_symptom_helpers():
 
 
 def test_base_model_change_rebuilds_netdoc(monkeypatch):
-    """Modelfile의 기반 모델을 바꾸면(qwen3.5:4b → gemma4:e2b) 지시문이 같아도 netdoc 모델을 다시 만든다"""
+    """Modelfile의 기반 모델을 바꾸면(llama3.2:3b → gemma4:e2b) 지시문이 같아도 netdoc 모델을 다시 만든다"""
     from ai import netdoc
     c = netdoc.OllamaClient()
     system = netdoc.modelfile_system(netdoc.MODELFILE.read_text(encoding="utf-8"))
-    info = {"system": system, "details": {"family": "qwen35", "families": ["qwen35"]}}
+    info = {"system": system, "details": {"family": "llama", "families": ["llama"]}}
     monkeypatch.setattr(c, "_request", lambda *a, **k: info)
     assert netdoc.modelfile_base(netdoc.MODELFILE.read_text(encoding="utf-8")) == "gemma4:e2b"
     assert c.model_up_to_date() is False
