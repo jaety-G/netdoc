@@ -97,17 +97,26 @@ def bss_load(ies_b64: str | None) -> tuple[int | None, int | None]:
 
 
 def internet_ok() -> bool:
-    """Cloudflare에서 1KB를 받아 크기가 맞으면 됨. 학교 로그인 페이지처럼 엉뚱한 응답은 크기가 달라 안 됨으로 봄"""
+    """실제 인터넷 연결 확인: Cloudflare 1KB를 먼저 확인하고, 방화벽 등으로 막히면 Google 204 / Microsoft 검증 텍스트로 2차 확인.
+    학교 로그인(캡티브 포털) 리다이렉트·엉뚱한 응답은 기대 크기/본문과 달라 안 됨으로 판정한다."""
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    try:
-        req = urllib.request.Request(URL % CHECK_BYTES, headers={"User-Agent": "NetDoc"})
-        with opener.open(req, timeout=3) as r:
-            body = r.read(CHECK_BYTES + 1)
-        if len(body) == CHECK_BYTES:
-            return True
-        SPEED_ERR[0] = f"받은 크기가 다름 ({len(body)}바이트)"
-    except Exception as e:
-        SPEED_ERR[0] = f"{type(e).__name__}: {e}"[:160]
+    last_err = ""
+    probes = (
+        (URL % CHECK_BYTES, lambda r, b: len(b) == CHECK_BYTES, CHECK_BYTES + 1),
+        ("https://connectivitycheck.gstatic.com/generate_204", lambda r, b: getattr(r, "status", 0) == 204 and len(b) == 0, 16),
+        ("http://www.msftconnecttest.com/connecttest.txt", lambda r, b: b.strip() == b"Microsoft Connect Test", 64),
+    )
+    for url, check, limit in probes:
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "NetDoc"})
+            with opener.open(req, timeout=2.5) as r:
+                body = r.read(limit)
+                if check(r, body):
+                    return True
+                last_err = f"응답 불일치 ({len(body)}바이트)"
+        except Exception as e:
+            last_err = f"{type(e).__name__}: {e}"[:160]
+    SPEED_ERR[0] = last_err
     return False
 
 

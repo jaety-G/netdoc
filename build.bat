@@ -27,7 +27,7 @@ if not exist .venv-build\Scripts\python.exe (
 set PY=.venv-build\Scripts\python.exe
 
 echo [2/4] Installing packages
-%PY% -m pip install --disable-pip-version-check -q -r requirements.txt pyinstaller || goto :fail
+%PY% -m pip install --disable-pip-version-check -q -r requirements-dev.txt || goto :fail
 
 echo [3/4] Running tests
 %PY% -m pytest -q || goto :fail

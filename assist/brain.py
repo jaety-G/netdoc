@@ -123,11 +123,11 @@ class Brain:
         if self.room_mismatch(room_id):         # 강의실이 잘못 정해졌으면 그 강의실 기록에 넣지 않음 (기록이 뒤섞이지 않게)
             return None
         now = self.clock.now()
-        g = "stable" if goal == "low_latency" else goal
+        g = goal if goal in quality.GOALS else "stable"
         r = quality.reward(q, g, down)
         self.db.add_obs(room_id, ap["bssid"], ap.get("ssid") or "", g, r, bandit.period_of(now), now, weight, source,
                         down if g == "fast" and q.get("connected") else None)
-        if g == "fast":         # 속도를 쟀으면 안정 점수도 같이 (같은 연결의 품질)
+        if g in ("fast", "low_latency"):         # 속도·지연 기준 측정 시 안정 점수도 보조 기록
             self.db.add_obs(room_id, ap["bssid"], ap.get("ssid") or "", "stable", quality.reward(q, "stable"),
                             bandit.period_of(now), now, weight * 0.5, source)
         self._learned.pop(room_id, None)        # 새로 배웠으면 이름 번호를 바로 줄 수 있게

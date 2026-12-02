@@ -538,7 +538,7 @@ async function init() {
     return;
   }
   refreshStatus();
-  setInterval(() => { if (!es || es.readyState === 2) refreshStatus(); }, 10000);
+  setInterval(() => { if (!document.hidden && (!es || es.readyState === 2)) refreshStatus(); }, 10000);
   loadExtAi();
   loadAiUsage();
   $("#ext-form").addEventListener("submit", async (e) => {

@@ -612,6 +612,28 @@ function initChat() {
   $("#sim-zoom").addEventListener("change", () => sim({ app: "Zoom", on: $("#sim-zoom").checked }));
   $("#sim-dl").addEventListener("change", () => sim({ download: Number($("#sim-dl").value) || 0 }));
   $("#sim-bad").addEventListener("click", () => { const cur = CH.status?.sim_state?.cur; if (cur) sim({ degrade: cur, loss: 0.6 }); });
+  $("#sim-reset").addEventListener("click", async () => {
+    if (!confirm("가상 캠퍼스 시연 기록과 강의실 목록을 모두 초기화할까요?")) return;
+    try {
+      await api("/api/assist/sim/reset", { method: "POST" });
+      CH.last = 0; CH.seen.clear(); CH.allPts = []; CH.allEv = []; CH.evSeen.clear(); CH.off = 0;
+      $("#thread").innerHTML = "";
+      $("#intro").hidden = false;
+      refreshAssist(); pollLive();
+      note("데모를 초기화했어요.");
+    } catch (err) { note(err.message, "warn"); }
+  });
+  $("#clear-history").addEventListener("click", async () => {
+    if (!confirm("대화·측정·사건 기록을 지울까요? 강의실과 배운 공유기 학습 기록은 그대로 남아요.")) return;
+    try {
+      await api("/api/assist/history/clear", { method: "POST" });
+      CH.last = 0; CH.seen.clear(); CH.allPts = []; CH.allEv = []; CH.evSeen.clear(); CH.off = 0;
+      $("#thread").innerHTML = "";
+      $("#intro").hidden = false;
+      refreshAssist(); pollLive();
+      note("대화·측정 기록을 지웠어요.");
+    } catch (err) { note(err.message, "warn"); }
+  });
 
   $("#where-none").addEventListener("click", () => pickHere(null));
   $("#room-edit-close").addEventListener("click", () => $("#room-edit").close());
@@ -648,10 +670,14 @@ function initChat() {
   initTraceDrag();
   pollMessages();
   refreshAssist();
-  setInterval(pollMessages, 1500);
-  setInterval(refreshAssist, 3000);
   pollLive();
-  setInterval(pollLive, 2000);
+  // 비활성 탭(최소화·다른 탭)에서는 폴링을 건너뛰어 CPU·배터리·와이파이 측정 부하를 줄이고, 돌아오면 즉시 갱신
+  setInterval(() => { if (!document.hidden) pollMessages(); }, 1500);
+  setInterval(() => { if (!document.hidden) refreshAssist(); }, 3000);
+  setInterval(() => { if (!document.hidden) pollLive(); }, 2000);
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) { pollMessages(); refreshAssist(); pollLive(); }
+  });
 }
 
 initChat();

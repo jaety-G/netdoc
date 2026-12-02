@@ -32,3 +32,6 @@ node_modules/
 
 # 실사용 시험의 Gemini 답 기록 (eval/soak.py)
 eval/tape/
+
+# 개인 개발 도구 설정
+.claude/

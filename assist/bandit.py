@@ -30,10 +30,16 @@ def period_of(t: datetime) -> str:
     return "오전" if h < 12 else ("오후" if h < 18 else "저녁")
 
 
-def weight(obs: dict, now: datetime, period: str | None) -> float:
+def weight(obs: dict, now: datetime, period: str | None, decay_days: float | None = None) -> float:
     w = float(obs.get("weight", 1.0))
     if period and obs.get("period") and obs["period"] != period:
         w *= OTHER_PERIOD_WEIGHT
+    if decay_days and decay_days > 0 and obs.get("created_at"):
+        try:
+            age = max(0.0, (now - datetime.fromisoformat(str(obs["created_at"]))).total_seconds() / 86400.0)
+            w *= 0.5 ** (age / decay_days)
+        except Exception:
+            pass
     return w
 
 
@@ -54,21 +60,28 @@ def fast_reward(o: dict, ref: float | None) -> float:
     return float(o["reward"])
 
 
-def posterior(obs: list[dict], goal: str, now: datetime, quality: dict[str, int] | None = None) -> dict[str, dict]:
-    """{bssid: {a, b, n(가중 관측 수), raw(실제 관측 수), mean}}. quality: 지금 신호 (기록이 없을 때 처음 믿음)"""
-    goal = "stable" if goal == "low_latency" else goal
+def posterior(obs: list[dict], goal: str, now: datetime, quality: dict[str, int] | None = None,
+              decay_days: float | None = None) -> dict[str, dict]:
+    """{bssid: {a, b, n(가중 관측 수), raw(실제 관측 수), mean}}. quality: 지금 신호 (기록이 없을 때 처음 믿음)
+    low_latency는 전용 기록을 우선 쓰고, 전용 기록이 없는 공유기는 stable 기록을 보조(0.5 가중)로 참고한다."""
     per = period_of(now)
     ref = speed_ref(obs) if goal == "fast" else None
     out: dict[str, dict] = {}
     for b, q in (quality or {}).items():
         p = max(0.05, min(0.95, q / 100)) * PRIOR_STRENGTH
         out[b] = {"a": 1.0 + p, "b": 1.0 + (PRIOR_STRENGTH - p), "n": 0.0, "raw": 0}
+    has_ll = {str(o["bssid"]).lower() for o in obs if o.get("goal") == "low_latency"} if goal == "low_latency" else set()
     for o in obs:
-        if o.get("goal", "stable") != goal:
-            continue
+        og = o.get("goal", "stable")
         b = str(o["bssid"]).lower()
+        scale = 1.0
+        if og != goal:
+            if goal == "low_latency" and og == "stable" and b not in has_ll:
+                scale = 0.5
+            else:
+                continue
         e = out.setdefault(b, {"a": 1.5, "b": 1.5, "n": 0.0, "raw": 0})
-        w = weight(o, now, per)
+        w = weight(o, now, per, decay_days=decay_days) * scale
         r = fast_reward(o, ref) if goal == "fast" else float(o["reward"])
         r = min(1.0, max(0.0, r))
         e["a"] += w * r
@@ -81,7 +94,7 @@ def posterior(obs: list[dict], goal: str, now: datetime, quality: dict[str, int]
 
 
 def rank(obs: list[dict], visible: list[dict], goal: str = "stable", now: datetime | None = None,
-         rng: random.Random | None = None, explore: bool = True) -> list[dict]:
+         rng: random.Random | None = None, explore: bool = True, decay_days: float | None = None) -> list[dict]:
     """지금 보이고 연결할 수 있는 공유기만 순위로. visible: [{bssid, ssid, quality, ...}] (assist/net.py)
     반환: visible 항목 + {mean, n, raw, score}. score 큰 순서"""
     now = now or datetime.now()
@@ -96,7 +109,7 @@ def rank(obs: list[dict], visible: list[dict], goal: str = "stable", now: dateti
     def prior_q(a: dict) -> int:
         q = int(a.get("quality") or 0)
         return min(100, q + BAND_BONUS) if str(a.get("band") or "").startswith(("5", "6")) else q
-    post = posterior(obs, goal, now, {str(a["bssid"]).lower(): prior_q(a) for a in cands})
+    post = posterior(obs, goal, now, {str(a["bssid"]).lower(): prior_q(a) for a in cands}, decay_days=decay_days)
     out = []
     for a in cands:
         e = post[str(a["bssid"]).lower()]
@@ -113,4 +126,5 @@ def why(top: dict, goal: str) -> str:
     """고른 이유 한 줄 (숫자는 기록에서 온 것만)"""
     if not top.get("raw"):
         return "아직 이 강의실 기록이 없어 5GHz와 신호가 센 공유기부터 시험해요"
-    return f"이 강의실 기록 {top['raw']}번 중 {'안정' if goal != 'fast' else '속도'} 점수 평균 {top['mean'] * 100:.0f}점"
+    label = {"fast": "속도", "low_latency": "지연"}.get(goal, "안정")
+    return f"이 강의실 기록 {top['raw']}번 중 {label} 점수 평균 {top['mean'] * 100:.0f}점"

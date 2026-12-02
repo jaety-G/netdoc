@@ -192,6 +192,17 @@ def make_router(get_assistant) -> APIRouter:
             a.clock.speed = max(1.0, min(120.0, body.speed))
         return net.state()
 
+    @r.post("/history/clear")
+    def clear_history():
+        return A().clear_history()
+
+    @r.post("/sim/reset")
+    def sim_reset():
+        try:
+            return A().reset_demo()
+        except RuntimeError as e:
+            raise HTTPException(400, str(e))
+
     return r
 
 

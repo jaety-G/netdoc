@@ -156,10 +156,25 @@ class Assistant:
         self.say("멈췄어요.")
         return True
 
+    def _wait_ap_switch(self, max_sec: float = 4.0) -> None:
+        """공유기를 옮기는 몇 초 동안은 채팅 AI 호출을 잠깐 미뤄 API 끊김을 피함"""
+        if self.brain.lock.acquire(blocking=False):
+            self.brain.lock.release()
+            return
+        deadline = time.monotonic() + max_sec
+        while time.monotonic() < deadline:
+            if self.brain.lock.acquire(timeout=0.15):
+                self.brain.lock.release()
+                return
+
     def _handle(self, text: str, seq: int = 0) -> None:
         with self._busy:
             ask = self._prepare(text)
         if ask is None:
+            return
+        # 공유기 이동 중이면 이동이 끝날 때까지 최대 몇 초 기다린 뒤 연결 상태 확인·AI 호출
+        self._wait_ap_switch(4.0)
+        if seq and self._stopped >= seq:
             return
         # 연결 상태부터 (11/27): 인터넷이 안 되는데 연결 이야기면 AI(로컬은 40초쯤) 없이 규칙으로 바로
         ns = self.net_state()
@@ -366,11 +381,18 @@ class Assistant:
         here = self._here_name()
         lines.append(f"[지금 강의실] {here or '모름'}")
         rooms = self.db.rooms()
-        def room_line(r):        # 기록 수와 점수를 헷갈리지 않게 (11/27 시험: Gemini가 '기록 230'을 '230점'으로 답함)
-            post = bandit.posterior(self.db.obs(r["id"]), "stable", now) if r.get("obs") else {}
-            best = max((e["mean"] for e in post.values()), default=None)
-            return f"{r['name']}(학습 기록 {r['obs']}개" + (f", 가장 좋은 공유기 안정 {best * 100:.0f}점)" if best is not None else ")")
-        lines.append("[강의실] " + (", ".join(room_line(r) for r in rooms) or "없음"))
+        room_key = (tuple((r["id"], r["name"], r.get("obs", 0)) for r in rooms), now.hour)
+        cached_rooms = getattr(self, "_rooms_ctx_cache", None)
+        if cached_rooms and cached_rooms[0] == room_key and time.monotonic() - cached_rooms[1] < 15:
+            rooms_line = cached_rooms[2]
+        else:
+            def room_line(r):        # 기록 수와 점수를 헷갈리지 않게 (11/27 시험: Gemini가 '기록 230'을 '230점'으로 답함)
+                post = bandit.posterior(self.db.obs(r["id"]), "stable", now) if r.get("obs") else {}
+                best = max((e["mean"] for e in post.values()), default=None)
+                return f"{r['name']}(학습 기록 {r['obs']}개" + (f", 가장 좋은 공유기 안정 {best * 100:.0f}점)" if best is not None else ")")
+            rooms_line = ", ".join(room_line(r) for r in rooms[:8]) or "없음"
+            self._rooms_ctx_cache = (room_key, time.monotonic(), rooms_line)
+        lines.append("[강의실] " + rooms_line)
         if here:
             rid = self.brain.here()
             post = bandit.posterior(self.db.obs(rid), "stable", now)
@@ -445,6 +467,41 @@ class Assistant:
         ko = {"drop": "끊김", "move": "옮김", "connect_fail": "연결 실패"}
         return pre + (f"최근 3시간 {place}사건 {len(ev)}번, 마지막은 {last['created_at'][11:16]} {ko[last['kind']]}"
                       f"({self.brain.ap_name(last['bssid'])})예요. {head}. 자세한 원인은 AI가 켜지면 물어봐 주세요.")
+
+    def clear_history(self) -> dict:
+        """대화·측정·사건·완료 작업 기록을 비움 (강의실과 학습 기록은 유지)"""
+        with self._busy:
+            for t in self.runner.active():
+                self.runner.cancel(t.id)
+            self.confirms.clear()
+            self.draft = None
+            self.db.clear_history()
+            self._live.clear()
+            self._live_events.clear()
+            self._live_bssid = None
+            self._chat_start = 0
+            self._rooms_ctx_cache = None
+        return {"ok": True}
+
+    def reset_demo(self) -> dict:
+        """시뮬레이션 시연 초기화 (실제 PC에서는 거부)"""
+        if not getattr(self.net, "sim", False):
+            raise RuntimeError("시뮬레이션(가상 캠퍼스)에서만 데모 초기화를 쓸 수 있어요")
+        with self._busy:
+            for t in self.runner.active():
+                self.runner.cancel(t.id)
+            self.confirms.clear()
+            self.draft = None
+            self.fix_job = None
+            self.db.clear_all()
+            self.brain.set_room(None)
+            self.brain.pinned_by = None
+            self._live.clear()
+            self._live_events.clear()
+            self._live_bssid = None
+            self._chat_start = 0
+            self._rooms_ctx_cache = None
+        return {"ok": True}
 
     # ---------------------------------------------------------------- 강의실 버튼
     def rooms(self) -> list[dict]:

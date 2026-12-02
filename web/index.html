@@ -222,8 +222,12 @@
         <label class="check"><input type="checkbox" id="sim-zoom"> 줌 켜짐</label>
         <label>다운로드 <input type="number" id="sim-dl" min="0" max="500" step="10" value="0" size="4"> Mbps</label>
         <button type="button" class="secondary text" id="sim-bad">지금 공유기 나쁘게</button>
+        <button type="button" class="secondary text" id="sim-reset" title="시뮬레이션 기록·강의실 초기화">데모 초기화</button>
       </div>
       <p class="hint" id="sim-state"></p>
+    </div>
+    <div class="dev-grid" style="margin-top:var(--space-sm)">
+      <button type="button" class="secondary text" id="clear-history" title="대화·측정·사건 기록만 비움 (강의실 학습 기록은 유지)">대화·측정 기록 지우기</button>
     </div>
   </details>
   </footer>

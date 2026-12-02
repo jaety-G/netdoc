@@ -63,6 +63,10 @@ class Store:
         self._lock = threading.Lock()
         self._db = sqlite3.connect(self.path, check_same_thread=False)
         self._db.row_factory = sqlite3.Row
+        self._db.execute("PRAGMA busy_timeout = 5000")
+        if self.path != ":memory:":
+            self._db.execute("PRAGMA journal_mode = WAL")
+            self._db.execute("PRAGMA synchronous = NORMAL")
         self._db.executescript(SCHEMA)
         self._db.commit()
 
@@ -111,22 +115,47 @@ class Store:
                  c.get("fallback") or ""))
 
     def ai_usage(self, recent: int = 10) -> dict:
-        """개발 도구의 'AI 사용 집계': Gemini·로컬 각각 횟수, 성공, 평균 시간, 로컬로 넘긴 이유, 최근 호출"""
+        """개발 도구의 'AI 사용 집계': Gemini·로컬 각각 횟수, 성공, 평균 시간, 로컬로 넘긴 이유, 최근 호출 (SQL 집계)"""
         with self._lock:
-            rows = [dict(r) for r in self._db.execute("SELECT * FROM ai_calls ORDER BY id").fetchall()]
-        out = {"total": len(rows), "by_source": {}, "fallbacks": {}, "by_purpose": {}, "recent": rows[-recent:][::-1]}
+            total = int(self._db.execute("SELECT COUNT(*) FROM ai_calls").fetchone()[0])
+            src_rows = self._db.execute(
+                "SELECT source, COUNT(*) AS calls, SUM(CASE WHEN ok=1 THEN 1 ELSE 0 END) AS ok_cnt, "
+                "AVG(CASE WHEN ok=1 THEN ms END) AS avg_ms FROM ai_calls GROUP BY source"
+            ).fetchall()
+            model_rows = self._db.execute(
+                "SELECT DISTINCT source, model FROM ai_calls WHERE model != '' ORDER BY model"
+            ).fetchall()
+            fb_rows = self._db.execute(
+                "SELECT fallback, COUNT(*) AS cnt FROM ai_calls "
+                "WHERE source='local' AND fallback != '' GROUP BY fallback"
+            ).fetchall()
+            purp_rows = self._db.execute(
+                "SELECT purpose, source, COUNT(*) AS cnt FROM ai_calls "
+                "WHERE ok=1 AND source IN ('gemini','local') GROUP BY purpose, source"
+            ).fetchall()
+            purp_all = self._db.execute("SELECT DISTINCT purpose FROM ai_calls").fetchall()
+            recent_rows = [dict(r) for r in self._db.execute(
+                "SELECT * FROM ai_calls ORDER BY id DESC LIMIT ?", (max(0, int(recent)),)
+            ).fetchall()]
+        models_by_src: dict[str, list[str]] = {}
+        for r in model_rows:
+            models_by_src.setdefault(r["source"], []).append(r["model"])
+        src_map = {r["source"]: r for r in src_rows}
+        out = {"total": total, "by_source": {}, "fallbacks": {r["fallback"]: int(r["cnt"]) for r in fb_rows},
+               "by_purpose": {r["purpose"] or "": {"gemini": 0, "local": 0} for r in purp_all},
+               "recent": recent_rows}
         for src in ("gemini", "local"):
-            rs = [r for r in rows if r["source"] == src]
-            ok = [r for r in rs if r["ok"]]
-            out["by_source"][src] = {"calls": len(rs), "ok": len(ok),
-                                     "avg_ms": int(sum(r["ms"] for r in ok) / len(ok)) if ok else None,
-                                     "models": sorted({r["model"] for r in rs if r["model"]})}
-        for r in rows:
-            if r["source"] == "local" and r["fallback"]:
-                out["fallbacks"][r["fallback"]] = out["fallbacks"].get(r["fallback"], 0) + 1
+            r = src_map.get(src)
+            ok = int(r["ok_cnt"] or 0) if r else 0
+            out["by_source"][src] = {
+                "calls": int(r["calls"]) if r else 0,
+                "ok": ok,
+                "avg_ms": int(r["avg_ms"]) if r and ok and r["avg_ms"] is not None else None,
+                "models": models_by_src.get(src, []),
+            }
+        for r in purp_rows:
             p = out["by_purpose"].setdefault(r["purpose"] or "", {"gemini": 0, "local": 0})
-            if r["source"] in p and r["ok"]:
-                p[r["source"]] += 1
+            p[r["source"]] = int(r["cnt"])
         done = out["by_source"]["gemini"]["ok"] + out["by_source"]["local"]["ok"]
         out["gemini_share"] = round(out["by_source"]["gemini"]["ok"] / done * 100) if done else None
         return out

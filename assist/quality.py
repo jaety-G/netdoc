@@ -51,9 +51,11 @@ def state(q: dict) -> str:
 
 
 def is_bad(q: dict, goal: str = "stable", strict: bool = False) -> bool:
-    """옮길지 생각해 볼 만큼 나쁜가. strict(절대 안 끊기게)면 '보통'의 손실도 나쁨으로"""
+    """옮길지 생각해 볼 만큼 나쁜가. strict(절대 안 끊기게)면 '보통'의 손실도 나쁨으로, low_latency면 지연·jitter 기준을 더 엄격하게"""
     s = state(q)
     if s in ("끊김", "나쁨"):
+        return True
+    if goal == "low_latency" and ((q.get("rtt_ms") or 0) >= 35 or (q.get("jitter_ms") or 0) >= 50):
         return True
     if strict and s == "보통" and q.get("loss", 0) > 0:
         return True
@@ -61,16 +63,22 @@ def is_bad(q: dict, goal: str = "stable", strict: bool = False) -> bool:
 
 
 def reward(q: dict, goal: str = "stable", down_mbps: float | None = None) -> float:
-    """학습 점수 0~1. 안정: 손실·지연·흔들림이 적을수록, 속도: 다운로드가 빠를수록 (40Mbps면 약 0.63)"""
+    """학습 점수 0~1. 안정: 손실·지연·흔들림, 지연(low_latency): latency·jitter 가중 강화, 속도: 다운로드 기준"""
     if not q.get("connected"):
         return 0.0
     if goal == "fast":
         if down_mbps is None:
             return max(0.0, 0.5 - q.get("loss", 0))       # 못 쟀으면 중간쯤 (손실이 있으면 낮게)
         return round(1 - math.exp(-max(0.0, down_mbps) / 40.0), 3)
-    # 안정 점수 (11/26): '좋음' 기준까지는 깎지 않고, 하나가 '나쁨' 기준에 닿으면 그것만으로 0.5 깎임 (기준 사이는 직선)
     rtt = q.get("rtt_ms") or 0
     jit = q.get("jitter_ms") or 0
+    if goal == "low_latency":
+        # 게임·실시간 화상용: latency(10~30ms)·jitter(15~40ms)에 더 높은 벌점을 둠
+        r = (1.0 - q.get("loss", 0) / BAD_LOSS * 0.5
+             - max(0.0, rtt - 10.0) / 20.0 * 0.6
+             - max(0.0, jit - 15.0) / 25.0 * 0.5)
+        return round(min(1.0, max(0.0, r)), 3)
+    # 안정 점수 (11/26): '좋음' 기준까지는 깎지 않고, 하나가 '나쁨' 기준에 닿으면 그것만으로 0.5 깎임 (기준 사이는 직선)
     r = (1.0 - q.get("loss", 0) / BAD_LOSS * 0.5
          - max(0.0, rtt - GOOD_RTT_MS) / (BAD_RTT_MS - GOOD_RTT_MS) * 0.5
          - max(0.0, jit - GOOD_JITTER_MS) / (BAD_JITTER_MS - GOOD_JITTER_MS) * 0.5)

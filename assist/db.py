@@ -44,6 +44,7 @@ CREATE TABLE IF NOT EXISTS ap_room_names (
 );
 CREATE INDEX IF NOT EXISTS idx_obs_room ON bandit_obs(room_id, goal);
 CREATE INDEX IF NOT EXISTS idx_samples_t ON samples(created_at);
+CREATE INDEX IF NOT EXISTS idx_samples_room_t ON samples(room_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_events_t ON net_events(created_at);
 """
 
@@ -89,6 +90,18 @@ class AssistStore:
             for t in ("samples", "net_events", "bandit_obs"):
                 self._db.execute(f"DELETE FROM {t} WHERE created_at < ?", (old,))
             self._db.execute("DELETE FROM chat WHERE id NOT IN (SELECT id FROM chat ORDER BY id DESC LIMIT 400)")
+
+    def clear_history(self) -> None:
+        """대화·측정·사건·작업 기록만 지움 (강의실과 배운 공유기 기록은 유지)"""
+        with self._lock, self._db:
+            for t in ("chat", "samples", "net_events", "tasks"):
+                self._db.execute(f"DELETE FROM {t}")
+
+    def clear_all(self) -> None:
+        """시연(데모) 초기화: 비서 표 전체 비우기"""
+        with self._lock, self._db:
+            for t in ("chat", "samples", "net_events", "tasks", "bandit_obs", "ap_room_names", "ap_names", "rooms"):
+                self._db.execute(f"DELETE FROM {t}")
 
     # ---------------------------------------------------------------- 강의실
     def rooms(self) -> list[dict]:

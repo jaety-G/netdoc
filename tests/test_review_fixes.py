@@ -206,3 +206,137 @@ def test_ui_build_and_ps1_ascii_invariants():
 
     non_ascii = [str(p) for p in ROOT.rglob("*.ps1") if any(b >= 128 for b in p.read_bytes())]
     assert non_ascii == []
+
+
+def test_sqlite_wal_and_sql_ai_usage(tmp_path):
+    st = Store(tmp_path / "wal.db")
+    mode = st._db.execute("PRAGMA journal_mode").fetchone()[0].lower()
+    assert mode == "wal"
+    st.save_ai_call({"purpose": "chat", "source": "gemini", "model": "gemini-flash", "ms": 400, "ok": True})
+    st.save_ai_call({"purpose": "chat", "source": "gemini", "model": "gemini-flash", "ms": 600, "ok": True})
+    st.save_ai_call({"purpose": "chat", "source": "local", "model": "netdoc", "ms": 3000, "ok": True, "fallback": "net"})
+    st.save_ai_call({"purpose": "advise", "source": "gemini", "model": "gemini-flash", "ms": 100, "ok": False, "error": "timeout"})
+    u = st.ai_usage(recent=2)
+    assert u["total"] == 4
+    assert u["by_source"]["gemini"] == {"calls": 3, "ok": 2, "avg_ms": 500, "models": ["gemini-flash"]}
+    assert u["by_source"]["local"] == {"calls": 1, "ok": 1, "avg_ms": 3000, "models": ["netdoc"]}
+    assert u["fallbacks"] == {"net": 1}
+    assert u["gemini_share"] == 67
+    assert len(u["recent"]) == 2 and u["recent"][0]["purpose"] == "advise"
+    st.close()
+
+
+def test_low_latency_distinct_reward_and_bandit_decay():
+    from assist import bandit, quality
+    q = {"connected": True, "rtt_ms": 28.0, "jitter_ms": 22.0, "loss": 0.0}
+    assert quality.reward(q, "low_latency") < quality.reward(q, "stable")
+    q_mid = {"connected": True, "rtt_ms": 38.0, "jitter_ms": 10.0, "loss": 0.0}
+    assert quality.is_bad(q_mid, "low_latency") is True
+    assert quality.is_bad(q_mid, "stable") is False
+
+    now = datetime(2026, 12, 2, 10, 0)
+    obs = [
+        {"bssid": "aa:aa:aa:aa:aa:01", "goal": "low_latency", "reward": 0.95, "weight": 1.0, "period": "오전",
+         "created_at": "2026-12-02T09:00:00"},
+        {"bssid": "aa:aa:aa:aa:aa:01", "goal": "low_latency", "reward": 0.1, "weight": 1.0, "period": "오전",
+         "created_at": "2026-10-01T09:00:00"},
+    ]
+    p_flat = bandit.posterior(obs, "low_latency", now)
+    p_decay = bandit.posterior(obs, "low_latency", now, decay_days=14.0)
+    assert p_decay["aa:aa:aa:aa:aa:01"]["mean"] > p_flat["aa:aa:aa:aa:aa:01"]["mean"]
+
+
+def test_internet_ok_fallback_probe(monkeypatch):
+    from assist import collect
+    calls = []
+
+    class FakeResp:
+        def __init__(self, status, body):
+            self.status = status
+            self._body = body
+
+        def read(self, n=-1):
+            return self._body[:n] if n >= 0 else self._body
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            pass
+
+    class FakeOpener:
+        def open(self, req, timeout=3):
+            url = req.full_url
+            calls.append(url)
+            if "cloudflare" in url:
+                raise OSError("blocked")
+            if "gstatic" in url:
+                return FakeResp(204, b"")
+            return FakeResp(200, b"<html>captive</html>")
+
+    monkeypatch.setattr(collect.urllib.request, "build_opener", lambda *a, **k: FakeOpener())
+    assert collect.internet_ok() is True
+    assert len(calls) == 2
+
+    class CaptiveOpener:
+        def open(self, req, timeout=3):
+            return FakeResp(200, b"<html>login portal</html>")
+
+    monkeypatch.setattr(collect.urllib.request, "build_opener", lambda *a, **k: CaptiveOpener())
+    assert collect.internet_ok() is False
+
+
+def test_chat_defers_during_ap_switch(tmp_path):
+    import threading
+    clk = clock_mod.FakeClock(datetime(2026, 12, 2, 10, 0))
+    sim = net_mod.SimNet(clk, here="아리관306호")
+    a = Assistant(Store(tmp_path / "sw.db"), llm=None, net=sim, clock=clk, autostart=False)
+
+    entered = threading.Event()
+    released_at = []
+
+    def hold_lock():
+        with a.brain.lock:
+            entered.set()
+            time.sleep(0.18)
+            released_at.append(time.monotonic())
+
+    th = threading.Thread(target=hold_lock)
+    th.start()
+    entered.wait(1.0)
+    a._wait_ap_switch(1.0)
+    done_at = time.monotonic()
+    th.join()
+    assert released_at and done_at >= released_at[0] - 0.01
+
+
+def test_history_clear_and_sim_reset_endpoints(tmp_path):
+    app = create_app(store=Store(tmp_path / "rst.db"), llm=FakeLLM(), runs_dir=tmp_path / "runs", warmup=False)
+    c = TestClient(app, base_url="http://127.0.0.1:8765")
+    h = {"X-NetDoc": "1"}
+    r = c.post("/api/assist/rooms", json={"name": "아리관306호"}, headers=h)
+    assert r.status_code == 200
+    c.post("/api/assist/chat", json={"text": "지금 상태 어때?"}, headers=h)
+    assert len(c.get("/api/assist/messages").json()["messages"]) >= 1
+
+    # 기록 지우기: 대화는 비워지지만 강의실은 유지
+    assert c.post("/api/assist/history/clear", headers=h).status_code == 200
+    assert c.get("/api/assist/messages").json()["messages"] == []
+    assert any(x["name"] == "아리관306호" for x in c.get("/api/assist/rooms").json()["rooms"])
+
+    # 시뮬레이션일 때 데모 초기화: 강의실까지 모두 초기화
+    app.state.assistant.net.sim = True
+    assert c.post("/api/assist/sim/reset", headers=h).status_code == 200
+    assert c.get("/api/assist/rooms").json()["rooms"] == []
+
+
+def test_repo_and_github_optimization_files():
+    assert (ROOT / "LICENSE").is_file()
+    ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    assert "pytest" in ci and "node --check" in ci and ".ps1" in ci
+    assert (ROOT / "ai_settings.example.json").is_file()
+    req = (ROOT / "requirements.txt").read_text(encoding="utf-8")
+    assert "fastapi" in req and "pytest" not in req
+    assert "pytest" in (ROOT / "requirements-dev.txt").read_text(encoding="utf-8")
+    assert ".claude/" in (ROOT / ".gitignore").read_text(encoding="utf-8")
+
