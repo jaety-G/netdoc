@@ -25,9 +25,12 @@ API = "https://generativelanguage.googleapis.com/v1beta"
 TIMEOUT_SEC = 40
 CHAT_TIMEOUT_SEC = 12           # 채팅 비서: 연결은 됐지만 나쁠 때 오래 기다리지 않고 로컬 AI로 (11/25)
 CONNECT_FAIL_REST_SEC = 20      # 연결 실패: 20초 동안 로컬만 (끊긴 동안 매번 기다리지 않게, 다시 붙으면 곧 Gemini로)
+SERVER_REST_SEC = 15            # 일시 서버/응답 오류: 15초만 쉬고 다시 시도
 QUOTA_REST_SEC = 600            # 한도 초과: 10분 쉬기
 BUSY_REST_SEC = 60              # 모델 하나가 붐빔(503): 1분 동안 그 모델은 건너뛰고 다음 모델
 SETTINGS = "ai_settings.json"
+_MODEL_RE = re.compile(r"^[A-Za-z0-9._-]{0,64}$")
+_SETTINGS_LOCK = threading.Lock()
 # 무료로 쓰기 좋은 가벼운 모델부터 (실제 이름은 키로 목록을 받아 고른다)
 PREFER = (r"flash-lite", r"flash")
 SKIP = re.compile(r"preview|exp|image|tts|live|audio|thinking|embedding|aqa|learnlm|gemma", re.I)
@@ -57,16 +60,29 @@ def load_settings() -> dict:
 
 
 def save_settings(**kw) -> dict:
-    try:
-        d = json.loads(_path().read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        d = {}
-    for k in ("gemini_key", "gemini_model", "external"):
-        if k in kw and kw[k] is not None:
-            d[k] = kw[k].strip() if isinstance(kw[k], str) else kw[k]
-    _path().parent.mkdir(parents=True, exist_ok=True)
-    _path().write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
+    if "gemini_model" in kw and kw["gemini_model"] is not None:
+        m = str(kw["gemini_model"]).strip()
+        if not _MODEL_RE.match(m):
+            raise ValueError("Gemini 모델 이름 형식이 올바르지 않아요")
+    with _SETTINGS_LOCK:
+        p = _path()
+        try:
+            d = json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            d = {}
+        for k in ("gemini_key", "gemini_model", "external"):
+            if k in kw and kw[k] is not None:
+                d[k] = kw[k].strip() if isinstance(kw[k], str) else kw[k]
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_suffix(".tmp")
+        tmp.write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
+        os.replace(tmp, p)
     return load_settings()
+
+
+def _scrub(text: str, key: str = "") -> str:
+    s = str(text or "")
+    return s.replace(key, "[REDACTED]") if key else s
 
 
 def mask(key: str) -> str:
@@ -103,6 +119,7 @@ class GeminiClient:
             from ai.tape import maybe_wrap
             opener = maybe_wrap(urllib.request.build_opener())
         self._opener = opener
+        self._lock = threading.Lock()
         self._bad_models: dict[str, float] = {}
 
     @property
@@ -144,10 +161,15 @@ class GeminiClient:
         if self.want:
             base = [self.want]
         else:
-            if not getattr(self, "_listed", None):
-                self._listed = self.models()
-            base = self._listed
-        return [m for m in base if self._bad_models.get(m, 0) < now] or base[:1]
+            with self._lock:
+                listed = getattr(self, "_listed", None)
+            if not listed:
+                listed = self.models()
+                with self._lock:
+                    self._listed = listed
+            base = listed
+        with self._lock:
+            return [m for m in base if self._bad_models.get(m, 0) < now] or base[:1]
 
     def generate(self, system: str, content: str, schema: dict | None, cancel=None, timeout: float | None = None) -> dict:
         body = {"systemInstruction": {"parts": [{"text": system}]},
@@ -173,7 +195,8 @@ class GeminiClient:
                 last = e
                 if e.kind in ("quota", "notfound", "busy"):      # 이 모델만 막힘·붐빔 → 다음 모델
                     # 붐빔(503)은 잠깐만 피함 (11/25 채팅 40개 점검: flash-lite가 '수요가 많음'으로 18번 실패)
-                    self._bad_models[m] = time.monotonic() + (BUSY_REST_SEC if e.kind == "busy" else QUOTA_REST_SEC)
+                    with self._lock:
+                        self._bad_models[m] = time.monotonic() + (BUSY_REST_SEC if e.kind == "busy" else QUOTA_REST_SEC)
                     continue
                 raise
             if cancel is not None and cancel.is_set():
@@ -216,12 +239,16 @@ class HybridClient:
 
     @property
     def external_on(self) -> bool:
-        return bool(self.gemini and self.settings.get("external", True) and not self.disabled_reason)
+        with self._lock:
+            return bool(self.gemini and self.settings.get("external", True) and not self.disabled_reason)
 
     @property
     def model(self) -> str:
-        if self.last_source == "gemini" and self.gemini:
-            return self.gemini.model
+        with self._lock:
+            gem = self.gemini
+            src = self.last_source
+        if src == "gemini" and gem:
+            return gem.model
         return getattr(self.local, "model", "netdoc")
 
     def _system(self) -> str:
@@ -241,45 +268,62 @@ class HybridClient:
 
     def _skip_reason(self) -> str:
         """Gemini를 건너뛰는 이유 (빈 문자열이면 Gemini를 씀)"""
-        if not self.gemini:
+        with self._lock:
+            gem, settings = self.gemini, self.settings
+            disabled, rest_until, last_err = self.disabled_reason, self.rest_until, self.last_error
+        if not gem:
             return "키 없음"
-        if not self.settings.get("external", True):
+        if not settings.get("external", True):
             return "외부 AI 꺼짐"
-        if self.disabled_reason:
-            return self.disabled_reason
-        if time.monotonic() < self.rest_until:
-            return "잠시 쉬는 중 (" + (self.last_error or "앞 호출 실패")[:60] + ")"
+        if disabled:
+            return disabled
+        if time.monotonic() < rest_until:
+            return "잠시 쉬는 중 (" + (last_err or "앞 호출 실패")[:60] + ")"
         return ""
 
-    def _try_external(self, fn):
+    def _try_external(self, fn, rest_on_fail: bool = True):
         """기본은 Gemini. 쓸 수 없으면 (None, 이유)를 돌려주고 부르는 쪽이 로컬로"""
         from ai.netdoc import Cancelled
-        skip = self._skip_reason()
-        if skip:
-            return None, skip
+        with self._lock:
+            gem, settings = self.gemini, self.settings
+            disabled, rest_until, last_err = self.disabled_reason, self.rest_until, self.last_error
+        if not gem:
+            return None, "키 없음"
+        if not settings.get("external", True):
+            return None, "외부 AI 꺼짐"
+        if disabled:
+            return None, disabled
+        if time.monotonic() < rest_until:
+            return None, "잠시 쉬는 중 (" + (last_err or "앞 호출 실패")[:60] + ")"
         t0 = time.perf_counter()
-        model = self.gemini.model or "gemini"
+        model = gem.model or "gemini"
+        key = getattr(gem, "key", "")
         try:
-            r = fn()
+            r = fn(gem)
             self.last_source, self.last_error = "gemini", ""
-            self._record("gemini", (r or {}).get("model") or self.gemini.model or model, t0, True)
+            self._record("gemini", (r or {}).get("model") or gem.model or model, t0, True)
             return r, ""
         except Cancelled:
             raise
         except ExternalDown as e:
-            self.last_error = str(e)
+            err_msg = _scrub(str(e), key)
+            self.last_error = err_msg
             if e.kind == "auth":
-                self.disabled_reason = "Gemini 키가 맞지 않음"
-            else:
-                rest = {"net": CONNECT_FAIL_REST_SEC, "busy": BUSY_REST_SEC}.get(e.kind, QUOTA_REST_SEC)
-                self.rest_until = time.monotonic() + rest
+                with self._lock:
+                    self.disabled_reason = "Gemini 키가 맞지 않음"
+            elif rest_on_fail or e.kind == "quota":
+                rest = {"net": CONNECT_FAIL_REST_SEC, "busy": BUSY_REST_SEC,
+                        "quota": QUOTA_REST_SEC}.get(e.kind, SERVER_REST_SEC)
+                with self._lock:
+                    self.rest_until = time.monotonic() + rest
             why = {"net": "인터넷 연결 안 됨", "quota": "무료 사용량 초과", "auth": "키 오류",
                    "server": "Gemini 서버 오류", "busy": "Gemini 서버 붐빔"}.get(e.kind, "Gemini 응답 오류")
-            self._record("gemini", model, t0, False, str(e), "")
+            self._record("gemini", model, t0, False, err_msg, "")
             return None, why
         except Exception as e:          # 예상 못 한 오류도 로컬로 넘김 (쉬지는 않음)
-            self.last_error = f"{type(e).__name__}: {e}"
-            self._record("gemini", model, t0, False, self.last_error, "")
+            err_msg = _scrub(f"{type(e).__name__}: {e}", key)
+            self.last_error = err_msg
+            self._record("gemini", model, t0, False, err_msg, "")
             return None, "Gemini 처리 오류"
 
     def _local(self, name: str, *a, cancel=None, why: str = "", **kw):
@@ -309,18 +353,19 @@ class HybridClient:
                 r.setdefault("source", "local")
             return r
         from ai.netdoc import SCHEMA
-        r, why = self._try_external(lambda: self.gemini.generate(self._system(), content, SCHEMA, cancel))
+        r, why = self._try_external(lambda g: g.generate(self._system(), content, SCHEMA, cancel))
         if r is not None:
             return r
         return self._local("chat", content, num_predict=None, cancel=cancel, why=why)
 
     def chat_custom(self, system: str, content: str, schema: dict, cancel=None, mode: str = "auto",
-                    timeout: float = CHAT_TIMEOUT_SEC) -> dict:
+                    timeout: float = CHAT_TIMEOUT_SEC, rest_on_fail: bool = True) -> dict:
         """mode (11/27): auto = Gemini, 안 되면 로컬 / external = Gemini만 (와이파이가 연결돼 있으면 로컬 AI를 쓰지 않음,
         안 되면 ExternalDown) / local = 로컬만 (와이파이가 끊겨 있으면 Gemini를 기다리지 않음). timeout: Gemini를 기다리는 초"""
         if mode != "local":
             r, why = self._try_external(
-                lambda: self.gemini.generate(system, content, schema, cancel, timeout=timeout))
+                lambda g: g.generate(system, content, schema, cancel, timeout=timeout),
+                rest_on_fail=rest_on_fail)
             if r is not None:
                 return r
             if mode == "external":
@@ -345,10 +390,13 @@ class HybridClient:
         return self.local.sync_model() if a.get("running") else "same"
 
     def status(self) -> dict:
-        s = self.settings
+        with self._lock:
+            s, gem, rest_until = self.settings, self.gemini, self.rest_until
+            disabled, last_src, last_err = self.disabled_reason, self.last_source, self.last_error
+        ext_on = bool(gem and s.get("external", True) and not disabled)
         return {"external": bool(s.get("external", True)), "has_key": bool(s.get("gemini_key")),
                 "key": mask(s.get("gemini_key", "")), "key_from_env": s.get("key_from_env", False),
-                "model": self.gemini.model if self.gemini else "", "external_on": self.external_on,
-                "resting_sec": max(0, int(self.rest_until - time.monotonic())),
-                "disabled_reason": self.disabled_reason, "last_source": self.last_source,
-                "last_error": self.last_error[:200]}
+                "model": gem.model if gem else "", "external_on": ext_on,
+                "resting_sec": max(0, int(rest_until - time.monotonic())),
+                "disabled_reason": disabled, "last_source": last_src,
+                "last_error": _scrub(last_err, s.get("gemini_key", ""))[:200]}

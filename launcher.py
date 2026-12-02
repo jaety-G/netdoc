@@ -125,17 +125,17 @@ def selftest() -> int:
 def main(argv=None) -> int:
     argv = [x for x in (sys.argv[1:] if argv is None else argv) if x != "--no-pause"]
     _console_utf8()
+    if argv and argv[0] in ("check", "checks"):
+        from checks.__main__ import main as checks_main
+        return checks_main(argv[1:])
+    if argv and argv[0] == "selftest":
+        return selftest()
     if "--sim" in argv:     # 가상 캠퍼스: netdoc_paths를 처음 불러오기 전에 정해야 함
         import os
         os.environ["NETDOC_SIM"] = "1"
         argv = [x for x in argv if x != "--sim"]
         if "--port" not in argv:    # 실제 넷닥(8765)과 같이 켜도 섞이지 않게
             argv += ["--port", "8766"]
-    if argv and argv[0] in ("check", "checks"):
-        from checks.__main__ import main as checks_main
-        return checks_main(argv[1:])
-    if argv and argv[0] == "selftest":
-        return selftest()
     from server.__main__ import main as server_main
     return server_main(argv)
 

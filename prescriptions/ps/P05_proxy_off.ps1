@@ -74,7 +74,11 @@ try {
             if ($s.blob) { Set-ItemProperty -Path $conn -Name DefaultConnectionSettings -Value ([Convert]::FromBase64String($s.blob)) -Type Binary }
             if ($s.winhttp) { Set-ItemProperty -Path $whKey -Name WinHttpSettings -Value ([Convert]::FromBase64String($s.winhttp)) -Type Binary }
             else { & netsh.exe winhttp reset proxy | Out-Null }
-            foreach ($e in @($s.env)) { if ($e) { [Environment]::SetEnvironmentVariable($e.name, $e.value, $e.scope) } }
+            foreach ($e in @($s.env)) {
+                if ($e -and ($e.name -in $envNames) -and ($e.scope -in 'Machine', 'User')) {
+                    [Environment]::SetEnvironmentVariable([string]$e.name, [string]$e.value, [string]$e.scope)
+                }
+            }
             Refresh-WinInet
             Done $true $null ''
         }

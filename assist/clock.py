@@ -24,12 +24,28 @@ class SimClock(RealClock):
     """speed배로 흐르는 시계 (speed=30이면 실제 2초가 1분). 시뮬레이션 시연용"""
 
     def __init__(self, speed: float = 30.0, start: datetime | None = None):
-        self.speed = speed
+        self._lock = threading.Lock()
+        self._speed = max(0.01, float(speed))
         self._t0 = time.monotonic()
         self._start = start or datetime.now()
 
+    @property
+    def speed(self) -> float:
+        with self._lock:
+            return self._speed
+
+    @speed.setter
+    def speed(self, value: float) -> None:
+        v = max(0.01, float(value))
+        with self._lock:
+            now_mono = time.monotonic()
+            self._start = self._start + timedelta(seconds=(now_mono - self._t0) * self._speed)
+            self._t0 = now_mono
+            self._speed = v
+
     def now(self) -> datetime:
-        return self._start + timedelta(seconds=(time.monotonic() - self._t0) * self.speed)
+        with self._lock:
+            return self._start + timedelta(seconds=(time.monotonic() - self._t0) * self._speed)
 
     def sleep(self, sec: float, cancel: threading.Event | None = None) -> bool:
         return super().sleep(sec / self.speed, cancel)

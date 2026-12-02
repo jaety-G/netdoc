@@ -39,7 +39,9 @@ echo.
 echo Self-test of the built exe (runs without the admin prompt):
 set __COMPAT_LAYER=RunAsInvoker
 dist\NetDoc.exe selftest --no-pause
+set SELFTEST_RC=%errorlevel%
 set __COMPAT_LAYER=
+if not "%SELFTEST_RC%"=="0" goto :fail
 echo.
 echo Done: %~dp0dist\NetDoc.exe
 pause

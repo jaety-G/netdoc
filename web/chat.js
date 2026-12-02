@@ -5,23 +5,44 @@ const SRC_KO = { gemini: "Gemini", local: "로컬 AI", rule: "규칙", ai: "AI" 
 const NOTE_KINDS = new Set(["step", "warn", "done", "notify", "log", "release"]);
 
 // ---------------------------------------------------------------- 강의실
+function modalErr(sel, msg) {
+  const el = $(sel);
+  if (!el) return;
+  el.textContent = msg || "";
+  el.hidden = !msg;
+}
+
 function renderRooms(rooms) {
   const box = $("#rooms");
-  box.querySelectorAll(".room").forEach((b) => b.remove());
   const add = $("#room-add");
+  const existing = new Map();
+  box.querySelectorAll("button.room[data-id]").forEach((b) => existing.set(b.dataset.id, b));
+  const keep = new Set();
   for (const r of rooms) {
-    const b = document.createElement("button");
-    b.type = "button";
-    b.className = "room";
-    b.title = `${r.name}에서 가장 알맞은 공유기에 연결`;
-    b.setAttribute("aria-current", String(!!r.here));
-    b.textContent = r.name;
-    b.addEventListener("click", () => { if (!b.dataset.held) pressRoom(r, b); delete b.dataset.held; });
-    b.addEventListener("contextmenu", (e) => { e.preventDefault(); editRoom(r); });   // 오른쪽 클릭: 이름 바꾸기·지우기
-    let hold;                                                                         // 길게 누르기 (터치)
-    b.addEventListener("pointerdown", () => { hold = setTimeout(() => { b.dataset.held = "1"; editRoom(r); }, 600); });
-    ["pointerup", "pointerleave", "pointercancel"].forEach((ev) => b.addEventListener(ev, () => clearTimeout(hold)));
+    const key = String(r.id);
+    keep.add(key);
+    let b = existing.get(key);
+    if (!b) {
+      b = document.createElement("button");
+      b.type = "button";
+      b.className = "room";
+      b.dataset.id = key;
+      b.addEventListener("click", () => { if (!b.dataset.held) pressRoom(b._room, b); delete b.dataset.held; });
+      b.addEventListener("contextmenu", (e) => { e.preventDefault(); editRoom(b._room); });   // 오른쪽 클릭: 이름 바꾸기·지우기
+      let hold;                                                                               // 길게 누르기 (터치)
+      b.addEventListener("pointerdown", () => { hold = setTimeout(() => { b.dataset.held = "1"; editRoom(b._room); }, 600); });
+      ["pointerup", "pointerleave", "pointercancel"].forEach((ev) => b.addEventListener(ev, () => clearTimeout(hold)));
+    }
+    b._room = r;
+    const title = `${r.name}에서 가장 알맞은 공유기에 연결`;
+    if (b.title !== title) b.title = title;
+    const cur = String(!!r.here);
+    if (b.getAttribute("aria-current") !== cur) b.setAttribute("aria-current", cur);
+    if (b.textContent !== r.name) b.textContent = r.name;
     box.insertBefore(b, add);
+  }
+  for (const [key, b] of existing) {
+    if (!keep.has(key)) b.remove();
   }
 }
 
@@ -32,6 +53,7 @@ function editRoom(r) {
   dlg.dataset.name = r.name;
   $("#room-edit-title").textContent = `${r.name} 고치기`;
   $("#room-edit-name").value = r.name;
+  modalErr("#room-edit-err", "");
   dlg.showModal();
   $("#room-edit-name").select();
 }
@@ -63,14 +85,20 @@ async function askWhere() {
     b.addEventListener("click", () => pickHere(r.id));
     box.append(b);
   }
+  modalErr("#where-err", "");
   dlg.showModal();
   (box.querySelector("button") || $("#where-name")).focus();
 }
 
 async function pickHere(id) {
-  try { await api("/api/assist/here", { method: "POST", body: JSON.stringify({ room_id: id }) }); } catch (e) { note(e.message, "warn"); }
-  $("#where").close();
-  refreshAssist();
+  modalErr("#where-err", "");
+  try {
+    await api("/api/assist/here", { method: "POST", body: JSON.stringify({ room_id: id }) });
+    $("#where").close();
+    refreshAssist();
+  } catch (e) {
+    modalErr("#where-err", e.message);
+  }
 }
 
 // ---------------------------------------------------------------- 진행 중인 작업
@@ -589,27 +617,30 @@ function initChat() {
   $("#room-edit-close").addEventListener("click", () => $("#room-edit").close());
   $("#room-edit-form").addEventListener("submit", async (e) => {
     e.preventDefault();
+    modalErr("#room-edit-err", "");
     const id = $("#room-edit").dataset.id, name = $("#room-edit-name").value.trim();
     if (!name) { $("#room-edit-name").focus(); return; }
     try { await api(`/api/assist/rooms/${id}`, { method: "PATCH", body: JSON.stringify({ name }) }); $("#room-edit").close(); refreshAssist(); }
-    catch (err) { note(err.message, "warn"); }
+    catch (err) { modalErr("#room-edit-err", err.message); }
   });
   $("#room-edit-delete").addEventListener("click", async () => {
+    modalErr("#room-edit-err", "");
     const id = $("#room-edit").dataset.id, name = $("#room-edit").dataset.name;
     if (!confirm(`${name}을(를) 지울까요? 이 강의실에서 배운 공유기 기록도 함께 지워지고 되돌릴 수 없어요.`)) return;
     try { await api(`/api/assist/rooms/${id}`, { method: "DELETE" }); $("#room-edit").close(); refreshAssist(); }
-    catch (err) { note(err.message, "warn"); }
+    catch (err) { modalErr("#room-edit-err", err.message); }
   });
   $("#where").addEventListener("cancel", (e) => e.preventDefault());   // Esc로 닫지 않음: 장소를 꼭 고름
   $("#where-form").addEventListener("submit", async (e) => {
     e.preventDefault();
+    modalErr("#where-err", "");
     const name = $("#where-name").value.trim();
     if (!name) { $("#where-name").focus(); return; }
     try {
       const r = await api("/api/assist/rooms", { method: "POST", body: JSON.stringify({ name }) });
       $("#where-name").value = "";
       pickHere(r.id);
-    } catch (err) { note(err.message, "warn"); }
+    } catch (err) { modalErr("#where-err", err.message); }
   });
 
   askWhere();

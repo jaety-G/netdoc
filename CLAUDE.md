@@ -25,7 +25,7 @@
 - 문서: `README.md`, `docs/설계_방향.md`, `docs/목적과_목표.md`, `docs/해야할_일.md`, `docs/검증_기록.md`, `docs/고장_목록.md`
 
 ## 실행·확인
-- 테스트: `python -m pytest` (전부 통과해야 함, 마지막 기준 380개 통과)
+- 테스트: `python -m pytest` (전부 통과해야 함, 마지막 기준 392개 통과)
 - 실행: `시작.bat`, exe 빌드: `build.bat` (PyInstaller, `netdoc.spec` — 새 모듈·웹 파일은 spec에도 추가)
 - Windows가 아닌 곳이나 `--sim`(`tools\가상캠퍼스.bat`, 8766번 포트)에서는 SimNet(가상 캠퍼스)·SimClock으로 동작
 

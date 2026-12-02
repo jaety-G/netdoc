@@ -142,9 +142,12 @@ try {
             if ($BackupFile) {
                 $bk = Read-BackupFile $BackupFile
                 $profileBack = $false
+                $allowedPath = '^(Microsoft\.PowerShell\.Core\\Registry::HKEY_LOCAL_MACHINE|HKLM:)\\SYSTEM\\CurrentControlSet\\Services\\Tcpip6?\\Parameters\\Interfaces\\\{[0-9A-Fa-f-]+\}(\\[0-9A-Fa-f]+)?$'
                 foreach ($v in @($bk.values)) {
                     if ($v.name -eq 'NameServer') { continue }
                     if (-not $v.exists) { continue }
+                    if ($v.name -ne 'ProfileNameServer' -or $v.stack -notin 'Tcpip', 'Tcpip6') { continue }
+                    if ([string]$v.path -notmatch $allowedPath) { throw "disallowed registry path in backup: $($v.path)" }
                     $isIface = ([string]$v.path).TrimEnd('\') -like "*$($a.InterfaceGuid)"
                     if ($isIface -and ([string]$v.value).Trim()) {
                         try { Set-ProfileDns ([Guid]$a.InterfaceGuid) ([string]$v.value) ($v.stack -eq 'Tcpip6') } catch { }

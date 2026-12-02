@@ -247,14 +247,31 @@ def make_assistant(store, llm, orch, *, background: bool):
         return f"{what} 시작했어요. 오른쪽에서 진행을 볼 수 있어요"
 
     def tell_when_done(job) -> None:
-        """끝나면 결과 한 줄을 대화에 (자세한 결과는 오른쪽 칸)"""
+        """끝나면 결과 한 줄을 대화에 남기고, 화면 새로고침 때 옛 결과 창이 다시 열리지 않게 fix_job을 비움"""
         for _ in range(1800):
             if getattr(job, "done", True):
                 break
             time.sleep(1)
-        rep = next((e["data"].get("report") for e in reversed(getattr(job, "events", []))
-                    if e.get("type") == "done" and isinstance(e.get("data"), dict)), None)
-        box["a"].say(fix_summary(rep), {"kind": "done", "job": getattr(job, "id", None)})
+        evs = list(getattr(job, "events", []))
+        fail_ev = next((e for e in reversed(evs) if e.get("type") == "failed"), None)
+        cancel_ev = next((e for e in reversed(evs) if e.get("type") == "cancelled"), None)
+        done_ev = next((e for e in reversed(evs) if e.get("type") == "done"), None)
+        if fail_ev:
+            err = (fail_ev.get("data") or {}).get("message") if isinstance(fail_ev.get("data"), dict) else ""
+            msg = f"작업 중 오류가 났어요{f': {err}' if err else ''}. 자세한 내용은 오른쪽에 있어요."
+            kind = "warn"
+        elif cancel_ev or (done_ev and isinstance(done_ev.get("data"), dict) and done_ev["data"].get("cancelled")):
+            msg = "작업을 취소했어요."
+            kind = "warn"
+        else:
+            rep = done_ev["data"].get("report") if done_ev and isinstance(done_ev.get("data"), dict) else None
+            msg = fix_summary(rep)
+            kind = "done"
+        box["a"].say(msg, {"kind": kind, "job": getattr(job, "id", None)})
+        if hasattr(job, "done"):
+            time.sleep(3)           # 빠른 시뮬레이션 작업도 열린 화면이 한 번 잡아 볼 시간을 줌
+            if (box["a"].fix_job or {}).get("id") == getattr(job, "id", None):
+                box["a"].fix_job = None
 
     def repair_sim() -> str:
         """가상 캠퍼스의 고장 고치기 장면: 학교 캠퍼스는 지금 상태대로 (와이파이 꺼짐 = F11, 아니면 정상 F10), 옛 캠퍼스는 방화벽 차단 F06"""

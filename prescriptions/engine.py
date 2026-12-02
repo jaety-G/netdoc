@@ -147,22 +147,31 @@ def apply_args(rx: str, ctx: dict, f: dict[str, Finding]) -> dict:
     return {}
 
 
-def restore_args(rx: str, ctx: dict, b: dict) -> dict:
+def restore_args(rx: str, ctx: dict, b: dict) -> dict | None:
+    if not isinstance(b, dict):
+        return None
+    if b.get("simulated"):
+        return {}
     idx = _idx(ctx)
     if rx == "P01":
         if b.get("backup_file"):
             return {"Index": idx, "BackupFile": b["backup_file"]}
-        return {"Index": idx, "Servers": b.get("servers") or []}
+        servers = [s for s in (b.get("servers") or []) if s]
+        return {"Index": idx, "Servers": servers} if servers else None
     if rx == "P04":
-        a = {"Index": idx, "Address": b.get("address"), "Prefix": b.get("prefix") or 24}
+        if not b.get("address"):
+            return None
+        a = {"Index": idx, "Address": b["address"], "Prefix": int(b.get("prefix") or 24)}
         if b.get("gateway"):
             a["Gateway"] = b["gateway"]
         if b.get("servers"):
             a["Servers"] = b["servers"]
         return a
-    if rx in ("P05", "P15", "P20", "P23"):
-        return {"BackupFile": b.get("backup_file")}
+    if rx in ("P05", "P11", "P15", "P20", "P23"):
+        return {"BackupFile": b["backup_file"]} if b.get("backup_file") else None
     if rx == "P16":
+        if b.get("enabled") is True:
+            return None
         return {"Index": idx}
     if rx == "P19":
         return {"Index": idx, **({"Servers": b["servers"]} if b.get("servers") else {})}
@@ -171,11 +180,13 @@ def restore_args(rx: str, ctx: dict, b: dict) -> dict:
     if rx == "P08":
         return {"Ac": int(b.get("ac") or 0), "Dc": int(b.get("dc") or 0)}
     if rx in ("P09", "P10"):
-        return apply_args(rx, ctx, {}) | {"Value": b.get("value")}
-    if rx == "P11":
-        return {"BackupFile": b.get("backup_file")}
+        if b.get("value") is None:
+            return None
+        return apply_args(rx, ctx, {}) | {"Value": b["value"]}
     if rx in ("P24", "P25"):
-        return {"Bssid": b.get("bssid"), "WifiProfile": b.get("profile")} | ({"Guid": b["guid"]} if b.get("guid") else {})
+        if not b.get("bssid") or not b.get("profile"):
+            return None
+        return {"Bssid": b["bssid"], "WifiProfile": b["profile"]} | ({"Guid": b["guid"]} if b.get("guid") else {})
     return {}
 
 
@@ -183,6 +194,8 @@ def restore_args(rx: str, ctx: dict, b: dict) -> dict:
 def judge_verify(rx: str, before: dict[str, Finding], after: dict[str, Finding]) -> tuple[bool, str]:
     checks = [c for c in VERIFY[rx][0] if c in after]
     if rx in PREDICATE and all(c in after for c in VERIFY[rx][0]):
+        if any(after[c].status == Status.ERROR for c in checks):
+            return False, ", ".join(f"{c} {before[c].status.ko}→{after[c].status.ko}" for c in checks if c in before) + " (확인 검사 오류)"
         ok = bool(PREDICATE[rx](after))
         return ok, ", ".join(f"{c} {before[c].status.ko}→{after[c].status.ko}" for c in checks if c in before) + (
             "" if ok else " (아직 꺼져 있음)")
@@ -192,12 +205,24 @@ def judge_verify(rx: str, before: dict[str, Finding], after: dict[str, Finding])
         must = [c for c in checks if c in before and before[c].status in (Status.PROBLEM, Status.WARNING)]
     if rx in ("P24", "P25"):
         return _verify_p24(before, after)
-    if rx == "P09" and after.get("C02") and after["C02"].metrics.get("band") not in ("2.4GHz", None):
+    if rx == "P09" and after.get("C02") and after["C02"].status != Status.ERROR and after["C02"].metrics.get("band") not in ("2.4GHz", None):
         return True, f"대역 {before['C02'].metrics.get('band')} → {after['C02'].metrics.get('band')}"
     if not must:
         must = checks
     parts = [f"{c} {before[c].status.ko}→{after[c].status.ko}" for c in must if c in before]
-    improved = all(after[c].status.rank < before[c].status.rank for c in must if c in before) if must else False
+    errored = [c for c in must if c in after and after[c].status == Status.ERROR]
+    improved = (
+        bool(must)
+        and not errored
+        and all(
+            (after[c].status.rank < before[c].status.rank)
+            if before[c].status != Status.ERROR
+            else (after[c].status == Status.NORMAL)
+            for c in must if c in before
+        )
+    )
+    if errored:
+        parts.append(f"{', '.join(errored)} 확인 불가")
     worse = [c for c in checks if c in before and after[c].status == Status.PROBLEM
              and before[c].status != Status.PROBLEM]
     if worse:
@@ -207,6 +232,8 @@ def judge_verify(rx: str, before: dict[str, Finding], after: dict[str, Finding])
 
 def _verify_p24(before: dict[str, Finding], after: dict[str, Finding]) -> tuple[bool, str]:
     """다른 공유기로 옮겨졌고, 신호가 10 이상 오르거나 2.4GHz → 5·6GHz가 됐고, 공유기 ping이 나빠지지 않았는가."""
+    if "C02" in after and after["C02"].status == Status.ERROR:
+        return False, "옮긴 뒤 와이파이 상태 확인 불가"
     b2, a2 = before["C02"].metrics, after["C02"].metrics if "C02" in after else {}
     if not a2.get("connected"):
         return False, "옮긴 뒤 와이파이 연결 안 됨"
@@ -218,7 +245,9 @@ def _verify_p24(before: dict[str, Finding], after: dict[str, Finding]) -> tuple[
            f"{b2.get('band')} → {a2.get('band')}")
     if b2.get("ssid") != a2.get("ssid"):
         msg = f"와이파이 {b2.get('ssid')} → {a2.get('ssid')}, " + msg
-    worse = "C04" in before and "C04" in after and after["C04"].status.rank > before["C04"].status.rank
+    c4_err = "C04" in after and after["C04"].status == Status.ERROR and ("C04" not in before or before["C04"].status != Status.ERROR)
+    worse = c4_err or ("C04" in before and "C04" in after and after["C04"].status != Status.ERROR
+                       and after["C04"].status.rank > before["C04"].status.rank)
     if worse:
         msg += f", C04 {before['C04'].status.ko}→{after['C04'].status.ko} 나빠짐"
     return moved and (up or band_up) and not worse, msg
@@ -454,8 +483,19 @@ def _run_change(s: Step, spec, backend, current: dict[str, Finding], push) -> No
 def _rollback(s: Step, backend, ctx: dict) -> None:
     if s.backup is None:
         return
+    if s.rx == "P16" and isinstance(s.backup, dict) and s.backup.get("enabled") is True and not s.backup.get("simulated"):
+        s.status = "rolled_back"        # 원래 IPv4가 켜져 있었으면 끄지 않고 그대로 둠
+        return
     s.phase = "restore"
-    r = backend.call(s.rx, "restore", restore_args(s.rx, ctx, s.backup), s.chosen_by)
+    rargs = restore_args(s.rx, ctx, s.backup)
+    if rargs is None:
+        s.message += f" / 되돌리기 생략: 복원할 백업값이 없음 (백업값: {s.backup})"
+        return
+    try:
+        r = backend.call(s.rx, "restore", rargs, s.chosen_by)
+    except Exception as e:
+        s.message += f" / 되돌리기 실패: {type(e).__name__}: {e} (백업값: {s.backup})"
+        return
     if r.get("ok"):
         s.status = "rolled_back"
     else:

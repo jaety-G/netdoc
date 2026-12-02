@@ -41,8 +41,7 @@ PLAN_SCHEMA = {
         "strict": {"type": "boolean"},
         "when": {"type": "object", "properties": {
             "type": {"type": "string", "enum": list(WHEN)},
-            "minutes": {"type": "integer"}, "time": {"type": "string"}, "subject": {"type": "string"},
-            "edge": {"type": "string", "enum": ["start", "end"]}, "offset_min": {"type": "integer"},
+            "minutes": {"type": "integer"}, "time": {"type": "string"},
             "app": {"type": "string", "enum": list(APPS)}, "repeat": {"type": "boolean"},
             "max_wait_min": {"type": "integer"}}, "required": ["type"]},
         "steps": {"type": "array", "items": {"type": "object", "properties": {

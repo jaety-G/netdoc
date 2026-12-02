@@ -56,7 +56,7 @@ def build_report(run_id: str, findings: list[Finding], final: dict, version: str
         "4. 측정 근거 (넷닥 기본 검사)",
     ]
     out += [x for x in (line(c) for c in ["C01", "C02", "C03", "C04", "C05", "C06", "C07", "C08"]) if x]
-    out += ["", "※ 넷닥은 이 PC 안에서만 검사하며 측정 기록은 외부로 전송되지 않습니다."]
+    out += ["", "※ 이 신고서는 이 PC에서 자동으로 만들어졌으며, 신고서 자체는 외부로 전송되지 않습니다. (외부 AI인 Gemini를 켠 경우에만 원인 분석을 위해 검사 요약이 Google로 전송됩니다.)"]
     return "\n".join(out)
 
 

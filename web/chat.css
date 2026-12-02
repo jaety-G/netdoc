@@ -161,7 +161,9 @@ button.ai:active { transform: scale(0.96); }
 .trace-legend + .trace { margin-top: var(--space-xs); }
 .trace { cursor: grab; touch-action: pan-y; user-select: none; }
 .trace[data-drag] { cursor: grabbing; }
-.trace-now { position: absolute; right: 60px; bottom: 28px; z-index: 2; min-height: 26px; padding: 0 var(--space-sm); border-radius: 999px; font-size: 12px; cursor: pointer; }
+.trace-now { position: absolute; right: 60px; bottom: 28px; z-index: 2; min-height: 26px; padding: 0 var(--space-sm); border-radius: 999px; font-size: 12px; font-weight: 700; cursor: pointer;
+  background: var(--color-paper); color: var(--color-ink); border: var(--rule-bar) solid var(--color-paper); box-shadow: 0 2px 8px rgb(0 0 0 / .28); }
+.trace-now:hover { background: var(--color-accent-on-ink); border-color: var(--color-accent-on-ink); color: var(--color-ink); }
 .trace-axis span { position: absolute; right: 0; transform: translateY(-50%); }
 .trace-axis { position: absolute; top: 0; right: 0; bottom: 0; width: 48px; display: flex; flex-direction: column; justify-content: space-between; padding-block: var(--space-3xs); font-family: var(--font-mono); font-size: 11px; color: var(--color-muted-on-ink); text-align: right; }
 .trace .grid { stroke: var(--color-ink-rule); stroke-width: 1; vector-effect: non-scaling-stroke; }
@@ -269,3 +271,4 @@ button.secondary.text { width: auto; padding: 0 var(--space-sm); }
 .where form { margin-bottom: var(--space-sm); }
 .where form input { flex: 1; min-width: 0; }
 .where #where-none { width: 100%; }
+.where .error { margin: var(--space-xs) 0 0; font-size: var(--text-sm); color: var(--color-error, #b33); }

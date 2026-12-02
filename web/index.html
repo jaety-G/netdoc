@@ -51,6 +51,7 @@
     <button type="submit" class="secondary" title="새 장소로"><svg class="ic" width="18" height="18" aria-hidden="true"><use href="#i-plus"/></svg><span class="lbl">새 장소로</span></button>
   </form>
   <button type="button" class="secondary" id="where-none">학교 밖이거나 잘 모르겠어요</button>
+  <p class="error" id="where-err" role="alert" hidden></p>
 </dialog>
 
 <dialog class="where" id="room-edit" aria-labelledby="room-edit-title">
@@ -60,9 +61,10 @@
     <button type="submit" class="primary" title="이름 저장"><svg class="ic" width="18" height="18" aria-hidden="true"><use href="#i-check"/></svg><span class="lbl">이름 저장</span></button>
   </form>
   <p class="hint">지우면 이 강의실에서 배운 공유기 기록도 함께 지워져요.</p>
+  <p class="error" id="room-edit-err" role="alert" hidden></p>
   <div class="ask-buttons">
-    <button type="button" class="secondary" id="room-edit-delete">강의실 지우기</button>
-    <button type="button" class="secondary" id="room-edit-close">닫기</button>
+    <button type="button" class="secondary text" id="room-edit-delete">강의실 지우기</button>
+    <button type="button" class="secondary text" id="room-edit-close">닫기</button>
   </div>
 </dialog>
 
@@ -92,7 +94,7 @@
       <button type="button" class="chip" data-say="아까 왜 끊겼어?">아까 왜 끊겼어?</button>
     </div>
     <form class="composer" id="composer" autocomplete="off">
-      <textarea id="say" rows="1" maxlength="1500" aria-label="부탁하기" placeholder="netdoc에게 물어보세요"></textarea>
+      <textarea id="say" rows="1" maxlength="500" aria-label="부탁하기" placeholder="netdoc에게 물어보세요"></textarea>
       <button type="submit" class="primary" id="say-go" title="보내기"><svg class="ic" width="18" height="18" aria-hidden="true"><use href="#i-send"/></svg><span class="lbl">보내기</span></button>
     </form>
     <p class="error" id="error" role="alert" hidden></p>
@@ -115,9 +117,9 @@
       </figure>
       <dl class="v-nums">
         <div><dt>신호<em class="lvl" id="l-signal" hidden></em></dt><dd><b id="n-signal">-</b><span>%</span></dd></div>
-        <div><dt>응답 시간<em class="lvl" id="l-rtt" hidden></em></dt><dd><b id="n-rtt">-</b><span>ms</span></dd></div>
-        <div><dt>흔들림<em class="lvl" id="l-jitter" hidden></em></dt><dd><b id="n-jitter">-</b><span>ms</span></dd></div>
-        <div><dt>손실<em class="lvl" id="l-loss" hidden></em></dt><dd><b id="n-loss">-</b><span>%</span></dd></div>
+        <div><dt>latency<em class="lvl" id="l-rtt" hidden></em></dt><dd><b id="n-rtt">-</b><span>ms</span></dd></div>
+        <div><dt>jitter<em class="lvl" id="l-jitter" hidden></em></dt><dd><b id="n-jitter">-</b><span>ms</span></dd></div>
+        <div><dt>packet loss<em class="lvl" id="l-loss" hidden></em></dt><dd><b id="n-loss">-</b><span>%</span></dd></div>
       </dl>
       <ol class="v-events" id="v-events" aria-label="공유기가 바뀐 순간"></ol>
     </div>

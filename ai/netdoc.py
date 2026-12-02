@@ -171,11 +171,7 @@ class OllamaClient:
     def _post(self, body: dict, cancel=None) -> dict:
         return self._stream("/api/chat", body, cancel) if cancel is not None else self._request("/api/chat", body)
 
-    def chat(self, content: str, num_predict: int | None = None, cancel=None) -> dict:
-        body = {"model": self.model, "messages": [{"role": "user", "content": content}], "stream": False,
-                "format": SCHEMA, "keep_alive": KEEP_ALIVE}
-        if num_predict is not None:
-            body["options"] = {"num_predict": num_predict}
+    def _post_chat(self, body: dict, cancel=None) -> dict:
         if self.think_supported:
             body["think"] = THINK
         try:
@@ -189,14 +185,19 @@ class OllamaClient:
                 return self._post(body, cancel)
             raise
 
+    def chat(self, content: str, num_predict: int | None = None, cancel=None) -> dict:
+        body = {"model": self.model, "messages": [{"role": "user", "content": content}], "stream": False,
+                "format": SCHEMA, "keep_alive": KEEP_ALIVE}
+        if num_predict is not None:
+            body["options"] = {"num_predict": num_predict}
+        return self._post_chat(body, cancel)
+
     def chat_custom(self, system: str, content: str, schema: dict, cancel=None) -> dict:
         """Modelfile 지시문 대신 다른 지시문으로 (B 모드 시도 순서 등)"""
         body = {"model": self.model, "messages": [{"role": "system", "content": system},
                                                   {"role": "user", "content": content}],
                 "stream": False, "format": schema, "keep_alive": KEEP_ALIVE}
-        if self.think_supported:
-            body["think"] = THINK
-        return self._post(body, cancel)
+        return self._post_chat(body, cancel)
 
     def model_up_to_date(self) -> bool | None:
         """설치된 netdoc 모델의 지시문이 ai/Modelfile과 같은가. 알 수 없으면 None."""

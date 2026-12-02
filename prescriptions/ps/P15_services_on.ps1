@@ -25,8 +25,10 @@ try {
         }
         'restore' {
             foreach ($e in @(Read-BackupFile $BackupFile)) {
-                if (-not $e) { continue }
-                if ($e.start) { Set-Service -Name $e.name -StartupType $e.start -ErrorAction SilentlyContinue }
+                if (-not $e -or ($e.name -notin 'WlanSvc', 'Dhcp', 'Dnscache')) { continue }
+                if ($e.start -in 'Automatic', 'Manual', 'Disabled') {
+                    Set-Service -Name $e.name -StartupType $e.start -ErrorAction SilentlyContinue
+                }
                 if ($e.status -eq 'Stopped') { Stop-Service -Name $e.name -Force -ErrorAction SilentlyContinue }
             }
             Done $true $null ''

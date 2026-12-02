@@ -138,45 +138,61 @@ def run_roam(findings: list, *, backend, emit: Callable[[str, dict], None], max_
     emit("roam_measure", {"label": "지금 공유기", "ap": cur, **_m(base)})
     best, best_ap = base, cur
     trials = []
-    for c in cands:
-        if netdoc_cancel.requested():      # 취소: 남은 공유기는 시도하지 않고, 아래 묶음 풀기는 그대로 함
-            break
-        args = {"Bssid": c["bssid"], "WifiProfile": c["profile"]}
-        guid = (getattr(backend, "ctx", {}).get("adapter") or {}).get("guid")
-        if guid:
-            args["Guid"] = guid
-        emit("roam_try", {"ap": c})
-        b = backend.call("P24", "backup", args, "rule")
-        if not b.get("ok"):
-            trials.append({"ap": c, "result": "failed", "message": f"지금 공유기 기록 실패: {b.get('error')}"})
+    rel = None
+    attempted = False
+
+    def _safe_restore(back_args: dict | None) -> str:
+        if back_args is None:
+            return " (복원할 백업값 없음)"
+        try:
+            rr = backend.call("P24", "restore", back_args, "rule")
+        except Exception as e:
+            return f" (되돌리기 실패: {type(e).__name__}: {e})"
+        return "" if rr.get("ok") else f" (되돌리기 실패: {rr.get('error')})"
+
+    try:
+        for c in cands:
+            if netdoc_cancel.requested():      # 취소: 남은 공유기는 시도하지 않고, 아래 묶음 풀기는 그대로 함
+                break
+            args = {"Bssid": c["bssid"], "WifiProfile": c["profile"]}
+            guid = (getattr(backend, "ctx", {}).get("adapter") or {}).get("guid")
+            if guid:
+                args["Guid"] = guid
+            emit("roam_try", {"ap": c})
+            b = backend.call("P24", "backup", args, "rule")
+            if not b.get("ok"):
+                trials.append({"ap": c, "result": "failed", "message": f"지금 공유기 기록 실패: {b.get('error')}"})
+                emit("roam_result", trials[-1])
+                continue
+            bk = b.get("data") or {}
+            back = engine.restore_args("P24", getattr(backend, "ctx", {}), bk)
+            attempted = True
+            r = backend.call("P24", "apply", args, "rule")
+            if not r.get("ok"):
+                rerr = _safe_restore(back)
+                trials.append({"ap": c, "result": "failed", "message": f"옮기지 못함: {r.get('error')}{rerr}"})
+                emit("roam_result", trials[-1])
+                continue
+            time.sleep(SETTLE_SEC * getattr(backend, "wait_scale", 1.0))
+            m = backend.measure(metered)
+            ok, msg = better(m, best, metered)
+            if ok:
+                best, best_ap = m, c
+                trials.append({"ap": c, "result": "kept", "message": msg, **_m(m)})
+            else:
+                rerr = _safe_restore(back)
+                trials.append({"ap": c, "result": "reverted", "message": f"{msg}{rerr}", **_m(m)})
             emit("roam_result", trials[-1])
-            continue
-        bk = b.get("data") or {}
-        back = engine.restore_args("P24", getattr(backend, "ctx", {}), bk)
-        r = backend.call("P24", "apply", args, "rule")
-        if not r.get("ok"):
-            backend.call("P24", "restore", back, "rule")
-            trials.append({"ap": c, "result": "failed", "message": f"옮기지 못함: {r.get('error')}"})
-            emit("roam_result", trials[-1])
-            continue
-        time.sleep(SETTLE_SEC * getattr(backend, "wait_scale", 1.0))
-        m = backend.measure(metered)
-        ok, msg = better(m, best, metered)
-        if ok:
-            best, best_ap = m, c
-            trials.append({"ap": c, "result": "kept", "message": msg, **_m(m)})
-        else:
-            backend.call("P24", "restore", back, "rule")
-            trials.append({"ap": c, "result": "reverted", "message": msg, **_m(m)})
-        emit("roam_result", trials[-1])
+    finally:
+        # 옮겨 보거나 되돌리며 '이 공유기에만' 묶였으니 예외가 나더라도 풀어 둠
+        if attempted or any(t["result"] != "failed" or "옮기지 못함" in t.get("message", "") for t in trials):
+            worse = ({str(t["ap"].get("bssid") or "") for t in trials} | {str(cur.get("bssid") or "")}) \
+                - {str(best_ap.get("bssid") or "")}
+            try:
+                rel = release(backend, best_ap.get("profile") or cur.get("profile"), best_ap.get("bssid"), worse, emit)
+            except Exception:
+                pass
     moved = best_ap is not cur
-    # 옮겨 보거나 되돌리며 '이 공유기에만' 묶였으니 풀어 둠 (한 번이라도 옮기기를 시도했을 때)
-    if any(t["result"] != "failed" or "옮기지 못함" in t.get("message", "") for t in trials):
-        worse = ({str(t["ap"].get("bssid") or "") for t in trials} | {str(cur.get("bssid") or "")}) \
-            - {str(best_ap.get("bssid") or "")}
-        rel = release(backend, best_ap.get("profile") or cur.get("profile"), best_ap.get("bssid"), worse, emit)
-    else:
-        rel = None
     if store:      # 속도 등급의 기준이 되는 기록 (modes/grade.py)
         rows = [{"ssid": cur.get("ssid"), "bssid": cur.get("bssid"), "down_mbps": base.get("down_mbps")}]
         rows += [{"ssid": t["ap"].get("ssid"), "bssid": t["ap"].get("bssid"), "down_mbps": t.get("down_mbps")}

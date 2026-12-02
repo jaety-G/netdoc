@@ -42,9 +42,22 @@ class Task:
         self.stats: dict = {}
 
     def view(self) -> dict:
+        stats_copy = {}
+        for k, v in list(self.stats.items()):
+            if isinstance(v, dict):
+                d = dict(v)
+                if "rtts" in d:
+                    d["rtts"] = list(d["rtts"][-60:])
+                if "losses" in d:
+                    d["losses"] = list(d["losses"][-60:])
+                if "recent" in d:
+                    d["recent"] = list(d["recent"])
+                stats_copy[k] = d
+            else:
+                stats_copy[k] = v
         return {"id": self.id, "status": self.status, "title": self.plan.get("title"),
                 "text": planlib.describe(self.plan), "plan": self.plan, "summary": self.summary,
-                "log": self.log[-12:], "created_at": self.created_at, "stats": self.stats}
+                "log": list(self.log[-12:]), "created_at": self.created_at, "stats": stats_copy}
 
 
 class Runner:
@@ -74,20 +87,27 @@ class Runner:
         return t
 
     def cancel(self, task_id: str) -> bool:
-        t = self.tasks.get(task_id)
+        with self._lock:
+            t = self.tasks.get(task_id)
         if not t or t.status not in ("waiting", "running"):
             return False
         t.cancel_ev.set()
         return True
 
     def active(self) -> list[Task]:
-        return [t for t in self.tasks.values() if t.status in ("waiting", "running")]
+        with self._lock:
+            snap = list(self.tasks.values())
+        return [t for t in snap if t.status in ("waiting", "running")]
 
     def views(self) -> list[dict]:
-        return [t.view() for t in sorted(self.tasks.values(), key=lambda x: x.created_at or "", reverse=True)][:20]
+        with self._lock:
+            snap = list(self.tasks.values())
+        return [t.view() for t in sorted(snap, key=lambda x: x.created_at or "", reverse=True)][:20]
 
     def join(self, timeout: float = 5.0) -> None:
-        for t in list(self.tasks.values()):
+        with self._lock:
+            snap = list(self.tasks.values())
+        for t in snap:
             if t.thread:
                 t.thread.join(timeout)
 
@@ -288,19 +308,24 @@ class Runner:
         p = t.plan
         goal, strict = p["goal"], bool(p.get("strict"))
         u = p.get("until") or {"type": "minutes", "minutes": 60}
-        if self.brain.guard_owner and self.brain.guard_owner != t.id:
-            old = self.tasks.get(self.brain.guard_owner)
-            if old and old.status in ("waiting", "running"):     # 새로 부탁한 지키기가 앞의 것을 대신함 (11/27 시험: 새 부탁이 무시됨)
-                self._log(t, "앞에서 연결을 유지하던 작업은 멈추고, 새로 부탁한 대로 유지할게요", "step", tell=True)
-                old.cancel_ev.set()
-                for _ in range(50):
-                    if self.brain.guard_owner != old.id:
-                        break
-                    time.sleep(0.1)
-            if self.brain.guard_owner and self.brain.guard_owner != t.id:
+        with self._lock:
+            old_id = self.brain.guard_owner
+            old = self.tasks.get(old_id) if old_id and old_id != t.id else None
+        if old and old.status in ("waiting", "running"):     # 새로 부탁한 지키기가 앞의 것을 대신함 (11/27 시험: 새 부탁이 무시됨)
+            self._log(t, "앞에서 연결을 유지하던 작업은 멈추고, 새로 부탁한 대로 유지할게요", "step", tell=True)
+            old.cancel_ev.set()
+            for _ in range(150):
+                if self.brain.guard_owner != old.id or t.cancel_ev.is_set():
+                    break
+                time.sleep(0.1)
+            if t.cancel_ev.is_set():
+                return
+        with self._lock:
+            # 이전 작업에 취소 신호를 보냈는데 15초 넘게 안 끝나더라도 새 작업이 소유권을 넘겨받아 둘 다 꺼지지 않게 함
+            if self.brain.guard_owner and self.brain.guard_owner != t.id and not (old and old.cancel_ev.is_set()):
                 self._log(t, "다른 작업이 이미 연결을 유지하고 있어서 이 작업은 따로 유지하지 않아요", "warn", tell=True)
                 return
-        self.brain.guard_owner = t.id
+            self.brain.guard_owner = t.id
         end = self._end_at(t)
         names = planlib.APPS.get(u.get("app") or "", [])
         st = {"samples": 0, "bad": 0, "drops": 0, "moves": 0, "rtts": [], "losses": [], "since": self.clock.now()}
@@ -383,7 +408,11 @@ class Runner:
                 window.append((m["ap"], q))
                 if q.get("rtt_ms") is not None:
                     st["rtts"].append(q["rtt_ms"])
+                    if len(st["rtts"]) > 360:
+                        del st["rtts"][:-360]
                 st["losses"].append(q.get("loss", 1.0))
+                if len(st["losses"]) > 360:
+                    del st["losses"][:-360]
                 st.setdefault("recent", []).append(quality.reward(q, goal))
                 st["recent"] = st["recent"][-3:]
                 drop = m["state"] == "끊김"
@@ -426,13 +455,15 @@ class Runner:
                 if self.clock.sleep(self.guard_sec, t.cancel_ev):
                     break
         finally:
-            if self.brain.guard_owner == t.id:
-                self.brain.guard_owner = None
+            with self._lock:
+                if self.brain.guard_owner == t.id:
+                    self.brain.guard_owner = None
             self._guard_mark(t, "end")
         if self.brain.pinned_by == t.id and not p.get("keep_pin") and not t.cancel_ev.is_set():
             self.brain.release(t.id, room_id)
-        t.summary = self._report(t)
-        self._log(t, t.summary, "done", tell=True)
+        if not t.cancel_ev.is_set():
+            t.summary = self._report(t)
+            self._log(t, t.summary, "done", tell=True)
 
     def _guard_mark(self, t: Task, edge: str) -> None:
         """연결 유지 시작·끝을 화면 그래프에 점선으로 (11/30, service가 hooks['guard_mark']로 받음)"""
@@ -492,10 +523,12 @@ class Runner:
                 self._log(t, f"연결이 나빠요({quality.text(q)}). {why}. 그대로 지켜볼게요", "warn", tell=True)
                 told_stuck = now
             return told_stuck, told_limit, False
-        r = self.brain.net.connect(alt["bssid"], alt.get("profile") or alt.get("ssid"))
+        with self.brain.lock:
+            r = self.brain.net.connect(alt["bssid"], alt.get("profile") or alt.get("ssid"))
+            if r["ok"]:
+                self.brain.pinned_by = t.id
         st["moves"] += 1
         st["ai_waits"] = 0
-        self.brain.pinned_by = t.id
         self.db.add_event(now, "move", room_id, alt["bssid"], {"from": cur.get("bssid"), "why": decision.get("why")},
                           t.id)
         if not r["ok"]:

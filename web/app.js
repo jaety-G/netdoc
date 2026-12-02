@@ -29,8 +29,10 @@ let es = null;
 let clock = null;
 let S = null;          // 이번 작업의 상태
 
+const NETDOC_TOKEN = document.querySelector('meta[name="netdoc-token"]')?.content || "1";
+
 async function api(path, opts = {}) {
-  const r = await fetch(path, { ...opts, headers: { "Content-Type": "application/json", "X-NetDoc": "1", ...(opts.headers || {}) } });
+  const r = await fetch(path, { ...opts, headers: { "Content-Type": "application/json", "X-NetDoc": NETDOC_TOKEN, ...(opts.headers || {}) } });
   const body = await r.json().catch(() => ({}));
   if (!r.ok) {
     const d = body.detail;

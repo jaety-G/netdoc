@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import random
 import threading
+import time
 
 from . import quality
 
@@ -53,11 +54,13 @@ def normalize(raw: dict | None) -> dict:
 class LiveNet:
     """실제 노트북 (Windows). 설정을 바꾸는 명령(P24)은 학생이 부탁했거나 승인한 계획에서만 부른다."""
     sim = False
+    CTX_TTL_SEC = 60.0
 
     def __init__(self, gateway=None):
         from gateway import Gateway
         self.gw = gateway or Gateway()
         self._ctx: dict | None = None
+        self._ctx_at: float = 0.0
         self.lock = threading.RLock()        # 스캔하는 동안 연결을 바꾸지 않게 (한 번에 하나)
 
     def _trim(self) -> None:
@@ -66,12 +69,22 @@ class LiveNet:
             del a[:-200]
 
     def ctx(self, refresh: bool = False) -> dict:
-        if refresh or self._ctx is None:
-            try:
-                self._ctx = self.gw.run("context").data or {}
-            except Exception:
-                self._ctx = self._ctx or {}
-        return self._ctx
+        with self.lock:
+            now = time.monotonic()
+            stale = (
+                refresh
+                or self._ctx is None
+                or (self._ctx_at > 0 and (now - self._ctx_at) >= self.CTX_TTL_SEC)
+            )
+            if stale:
+                try:
+                    data = self.gw.run("context").data or {}
+                    if data:
+                        self._ctx = data
+                        self._ctx_at = now
+                except Exception:
+                    pass
+            return self._ctx if self._ctx is not None else {}
 
     def _guid(self) -> dict:
         g = (self.ctx().get("adapter") or {}).get("guid")

@@ -440,7 +440,7 @@ def test_advisor_skipped_when_dropped_and_gemini_only():
     try:
         h = Hybrid()
         assert agent_mod.Agent(h).advise({"now": "나쁨"})["move"] is True
-        assert h.kw == {"mode": "external", "timeout": agent_mod.ADVISE_SEC}     # 로컬 AI로 넘어가지 않음
+        assert h.kw == {"mode": "external", "timeout": agent_mod.ADVISE_SEC, "rest_on_fail": False}     # 로컬 AI로 넘어가지 않고 전역 휴식도 걸지 않음
         assert agent_mod.Agent(Hybrid(fail=True)).advise({"now": "나쁨"}) is None  # 실패하면 규칙으로
     finally:
         am.external_ready = orig

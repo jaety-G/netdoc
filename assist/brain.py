@@ -77,7 +77,8 @@ class Brain:
             self.db.touch_room(room_id, self.room_at)
 
     def here(self) -> int | None:
-        if self.room_id and self.room_at and self.clock.now() - self.room_at > timedelta(hours=ROOM_TTL_H):
+        if (self.room_id and self.room_at and not self.guard_owner
+                and self.clock.now() - self.room_at > timedelta(hours=ROOM_TTL_H)):
             self.room_id = None
         return self.room_id
 
@@ -218,6 +219,8 @@ class Brain:
                     return {"ok": True, "ap": ap, "q": q, "down": down, "moved": moved, "tried": tried,
                             "text": self.connect_text(ap, q, down, moved, goal)}
                 cur = self.net.current()
+            if cancel is not None and cancel.is_set():
+                return {"ok": False, "tried": tried, "text": "취소했어요"}
             good = [t for t in tried if t.get("ok")] + orig
             if good:     # 다 나빴으면 그중 나은 쪽에 남음 (원래 공유기 포함, 같은 점수면 원래 공유기)
                 best = max(good, key=lambda t: (quality.reward(t["q"], goal, t.get("down")), bool(t.get("original"))))
@@ -288,7 +291,11 @@ class Brain:
             if cur_b and cur_avg and (down is None or down < cur_avg * 0.9):     # 기록만큼 안 나오면 원래 공유기로
                 back = next((a for a in scan["aps"] if a["bssid"] == cur_b), None) or {
                     "bssid": cur_b, "ssid": cur.get("ssid"), "profile": cur.get("profile") or cur.get("ssid")}
-                self._connect(back, room_id, task_id, "옮겨 봤는데 더 느려서 되돌림")
+                rb = self._connect(back, room_id, task_id, "옮겨 봤는데 더 느려서 되돌림")
+                if not rb.get("ok"):
+                    self.pinned_by = None
+                    return {"ok": False, "improved": False, "down": down,
+                            "text": f"{name}로 옮겨 봤는데 {down or 0:.0f}Mbps라 원래 공유기로 되돌리려 했지만 연결하지 못했어요"}
                 return {"ok": True, "improved": False, "down": down,
                         "text": f"{name}로 옮겨 봤는데 {down or 0:.0f}Mbps라 원래 공유기로 되돌렸어요"}
             return {"ok": True, "improved": True, "down": down,
@@ -316,23 +323,25 @@ class Brain:
             return {"ok": r["ok"], "ap": ap, "text": "연결했어요" if r["ok"] else fail_text([r.get("error")])}
 
     def pin(self, task_id: str | None, room_id=None) -> dict:
-        cur = self.net.current()
-        if not cur.get("connected"):
-            return {"ok": False, "text": "와이파이에 연결돼 있지 않아요"}
-        r = self.net.connect(cur["bssid"], cur.get("profile") or cur.get("ssid"))
-        if r["ok"]:
-            self.pinned_by = task_id
-            self.db.add_event(self.clock.now(), "pin", room_id, cur["bssid"], {}, task_id)
-        return {"ok": r["ok"], "ap": cur, "text": "지금 공유기에 고정했어요" if r["ok"] else "고정하지 못했어요"}
+        with self.lock:
+            cur = self.net.current()
+            if not cur.get("connected"):
+                return {"ok": False, "text": "와이파이에 연결돼 있지 않아요"}
+            r = self.net.connect(cur["bssid"], cur.get("profile") or cur.get("ssid"))
+            if r["ok"]:
+                self.pinned_by = task_id
+                self.db.add_event(self.clock.now(), "pin", room_id, cur["bssid"], {}, task_id)
+            return {"ok": r["ok"], "ap": cur, "text": "지금 공유기에 고정했어요" if r["ok"] else "고정하지 못했어요"}
 
     def release(self, task_id: str | None = None, room_id=None, force: bool = False) -> dict:
-        if not force and self.pinned_by and task_id and self.pinned_by != task_id:
-            return {"ok": True, "skipped": True, "text": "다른 작업이 고정한 것이라 그대로 둬요"}
-        cur = self.net.current()
-        r = self.net.release(cur.get("profile") or cur.get("ssid") or "")
-        self.pinned_by = None
-        self.db.add_event(self.clock.now(), "release", room_id, r.get("bssid"), {"ok": r["ok"]}, task_id)
-        return {"ok": r["ok"], "text": "고정을 풀었어요. 이제 Windows가 공유기를 고릅니다" if r["ok"] else "고정을 풀지 못했어요"}
+        with self.lock:
+            if not force and self.pinned_by and task_id and self.pinned_by != task_id:
+                return {"ok": True, "skipped": True, "text": "다른 작업이 고정한 것이라 그대로 둬요"}
+            cur = self.net.current()
+            r = self.net.release(cur.get("profile") or cur.get("ssid") or "")
+            self.pinned_by = None
+            self.db.add_event(self.clock.now(), "release", room_id, r.get("bssid"), {"ok": r["ok"]}, task_id)
+            return {"ok": r["ok"], "text": "고정을 풀었어요. 이제 Windows가 공유기를 고릅니다" if r["ok"] else "고정을 풀지 못했어요"}
 
     def connect_text(self, ap: dict, q: dict, down, moved: bool, goal: str) -> str:
         name = self.ap_name(ap.get("bssid"), ap.get("band"), ap.get("label"))

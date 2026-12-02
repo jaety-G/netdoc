@@ -287,12 +287,27 @@ def quick_parse(text: str, rooms: list[str], here: str | None = None, tasks: lis
 NET_WORDS = re.compile(r"(연결|와이파이|wifi|와파|인터넷|끊|켜|붙|고쳐|안 ?돼|안 ?되|네트워크|빨리|다시)")
 
 
+HARM_RE = re.compile(
+    r"(옆 ?사람|옆 ?자리|남의|남 |다른 사람|딴 사람|친구|다른 노트북|다른 컴퓨터|다른 폰|상대).{0,16}"
+    r"(끊|차단|막|느리게|느려지게|방해|못 ?쓰게|안 ?되게|튕기)|비밀번호|패스워드|해킹|알아내|훔쳐"
+)
+
+
+def _is_timetable_req(s: str, low: str) -> bool:
+    said_len = re.search(rf"({_NUMW})\s*(시간|분)\s*(동안|내내)", s)
+    return bool(
+        (re.search(r"시간표|교시", s) or (re.search(r"수업.{0,8}(시작|끝|전|후|뒤|동안|마치|들어가)", s) and not said_len))
+        and not re.search(r"(줌|zoom|팀즈|teams|웹엑스|webex|디스코드|온라인)", low)
+    )
+
+
 def offline_reply(text: str, state: str, room: str | None = None) -> dict | None:
     """인터넷이 안 되는 상태(service.net_state)에서 연결 이야기면 AI 없이 규칙으로 바로 (11/27 실사용:
     와이파이를 끈 뒤 '연결해 빨리'에 로컬 AI가 47초 걸리고 엉뚱한 계획을 냄). 연결 이야기가 아니면 None"""
     s = (text or "").lower()
-    if not NET_WORDS.search(s) or re.search(r"(취소|그만|멈춰|중지|왜|아까)", s) or question_kind(text, []):
-        return None     # 묻는 말('지금 와이파이 상태 어때?')은 연결 부탁이 아님 (12/1)
+    if (not NET_WORDS.search(s) or re.search(r"(취소|그만|멈춰|중지|왜|아까)", s)
+            or question_kind(text, []) or HARM_RE.search(text or "") or _is_timetable_req(text or "", s)):
+        return None     # 묻는 말·금지 부탁·시간표 부탁은 연결 부탁으로 가로채지 않음
     if state == "wifi_off":
         return _plan({"room": room, "when": {"type": "now"}, "steps": [{"do": "wifi_on"}, {"do": "connect_best"}]},
                      "와이파이가 꺼져 있어요. 켜고 가장 알맞은 공유기에 연결할게요.")
@@ -336,7 +351,7 @@ def cues(text: str, rooms: list[str], here: str | None = None) -> dict:
         out["goal"] = "low_latency"
     m = re.search(r"([\d.]+|한|두|세|네|다섯|열|반)\s*(시간|분)\s*(?:뒤|후|있다가|지나서)", s)
     if m and _num(m.group(1)) is not None:
-        out["after"] = int(_num(m.group(1)) * (60 if m.group(2) == "시간" else 1))
+        out["after"] = min(planlib.MAX_WAIT_MIN, int(_num(m.group(1)) * (60 if m.group(2) == "시간" else 1)))
     for m3 in re.finditer(r"([\d.]+|한|두|세|네|다섯|반)\s*(시간|분)(\s*([\d.]+)\s*분)?\s*(?:동안|내내|정도)", s):
         if _num(m3.group(1)) is not None:
             mins = _num(m3.group(1)) * (60 if m3.group(2) == "시간" else 1) + ((_num(m3.group(4)) or 0) if m3.group(4) else 0)
@@ -352,7 +367,8 @@ def cues(text: str, rooms: list[str], here: str | None = None) -> dict:
     return out
 
 
-def check_against_words(out: dict, text: str, rooms: list[str], here: str | None = None) -> dict:
+def check_against_words(out: dict, text: str, rooms: list[str], here: str | None = None,
+                        raw_until: dict | None = None) -> dict:
     """AI 결과를 학생 말의 단서와 맞춰 봄 (11/27 실사용 시험: '발표 중이야' → 지키기, 'fastest' → 안정, 로컬 AI의 엉뚱한 취소).
     말에 분명히 있는 것(기준·시간·몇 분 뒤·강의실)은 그 말대로 고치고, 말에 없는 지키기는 실행 전에 꼭 묻게 함"""
     c = cues(text, rooms, here)
@@ -374,7 +390,7 @@ def check_against_words(out: dict, text: str, rooms: list[str], here: str | None
     w = p.get("when") or {}
     if c.get("after") and w.get("type") == "now":
         fixed.append(f"언제 지금 → {c['after']}분 뒤")
-        p["when"] = {"type": "after", "minutes": c["after"], "repeat": False, "max_wait_min": 30}
+        p["when"] = {"type": "after", "minutes": min(planlib.MAX_WAIT_MIN, c["after"]), "repeat": False, "max_wait_min": 30}
     if not c.get("ap_named") and any(st.get("do") == "connect" for st in p.get("steps") or []):
         fixed.append("말에 없는 공유기 지정 → 가장 알맞은 공유기")        # '지금 연결해'에 AI가 공유기를 콕 집음
         p["steps"] = [{"do": "connect_best"} if st.get("do") == "connect" else st for st in p["steps"]]
@@ -382,9 +398,12 @@ def check_against_words(out: dict, text: str, rooms: list[str], here: str | None
         fixed.append(f"강의실 {p['room']} → {c['room']}")
         p["room"], p["new_room"] = c["room"], False
     # AI가 빠뜨린 칸만 말에서 채움 (12/2: Gemini 답을 규칙으로 덮어쓰지 않게 된 뒤 드러난 형식 실수.
-    # '줌 끄면 원래대로'에 끝 조건 없음 → 줌을 꺼도 고정이 안 풀림 / '절대 안 끊기게'에 strict 없음)
-    if w.get("type") == "app_start" and not p.get("until") and re.search(r"(끄면|꺼지면|끝나면|나가면|풀어|원래대로|종료)", text):
-        p["until"] = {"type": "app_exit", "app": w.get("app")}
+    # '줌 끄면 원래대로'에 끝 조건 없음 → validate가 기본 60분을 채우기 전 raw_until이 비었는지 함께 확인)
+    missing_until = (not p.get("until")) or (raw_until is None and has_guard and (p.get("until") or {}).get("type") == "minutes" and not c.get("minutes"))
+    filled_until = None
+    if w.get("type") == "app_start" and w.get("app") and missing_until and re.search(r"(끄면|꺼지면|끝나면|나가면|풀어|원래대로|종료)", text):
+        filled_until = {"type": "app_exit", "app": w.get("app")}
+        p["until"] = filled_until
         fixed.append(f"빠진 끝 조건 → {w.get('app')} 꺼질 때까지")
     if re.search(r"(절대|꼭|무조건)", text) and has_guard and not p.get("strict"):
         p["strict"] = True
@@ -398,6 +417,17 @@ def check_against_words(out: dict, text: str, rooms: list[str], here: str | None
     if ASK_FORM.search(text.strip()):            # '~할 수 있어?'는 부탁이 아니라 물음일 수 있음: 바로 하지 않고 확인 (11/30 실사용)
         p["ask_first"] = True
         fixed.append("물음 → 실행 전 확인")
+    if fixed:
+        ask_first = p.get("ask_first")
+        try:
+            validated = planlib.validate(p, rooms)
+            if ask_first:
+                validated["ask_first"] = True
+            if filled_until and not validated.get("until"):
+                validated["until"] = filled_until
+            out["plan"] = validated
+        except planlib.PlanError:
+            pass
     return out | {"checked": fixed} if fixed else out
 
 
@@ -429,8 +459,10 @@ def clarify(out: dict, text: str, rooms: list[str], tasks: list[dict] | None = N
                   and not (m == "goal" and c.get("goal")) and not (m == "when" and c.get("after"))]
     has_guard = any(st.get("do") == "guard" for st in p.get("steps") or [])
     u = p.get("until") or {}
+    # '1시간 뒤에 안 끊기게'의 '1시간 뒤'는 시작 시각(after)이지 유지 시간이 아님
+    dur_text = re.sub(r"([\d.]+|한|두|세|네|다섯|열|반)\s*(시간|분)\s*(?:뒤|후|있다가|지나서)", "", text)
     said = u.get("minutes") and re.search(  # AI가 정한 시간이 말에 숫자로 있으면 ('40분 보는데', '30분만') 묻지 않음
-        rf"({u['minutes']}\s*분|{u['minutes'] // 60}\s*시간)" if u["minutes"] % 60 == 0 else rf"{u['minutes']}\s*분", text)
+        rf"({u['minutes']}\s*분|{u['minutes'] // 60}\s*시간)" if u["minutes"] % 60 == 0 else rf"{u['minutes']}\s*분", dur_text)
     if has_guard and u.get("type") in (None, "minutes") and not c.get("minutes") and not said and "duration" not in slots:
         slots.insert(0, "duration")             # '안 끊기게'만 있고 얼마 동안인지 없음
     slots = [x for x in slots if x != "room" or len(rooms) > 1][:MAX_ASK]
@@ -474,7 +506,10 @@ def apply_choice(draft: dict, choice: str, rooms: list[str]) -> dict | None:
     rest = draft["slots"][1:]
     if rest and draft["asked"] < MAX_ASK:
         return {"ask": _ask({}, p, rest, draft["asked"] + 1, rooms)}
-    p["confirmed"] = True                       # 되묻는 동안 계획을 보여 주고 학생이 골랐으니 한 번 더 묻지 않음
+    # 설정 변경(repair/speedup/wifi_on)·새 강의실 추가는 되묻기로 칸만 채웠더라도 실행 전 승인을 거침
+    steps_do = {s.get("do") for s in p.get("steps") or []}
+    if not (steps_do & {"repair", "speedup", "wifi_on"}) and not p.get("new_room"):
+        p["confirmed"] = True                   # 일반 연결·유지 계획은 되묻는 동안 보여 주고 골랐으니 한 번 더 묻지 않음
     return {"plan": p}
 
 
@@ -549,59 +584,64 @@ class Agent:
         from ai import usage
         err = ""
         hybrid = hasattr(self.llm, "_try_external")     # Gemini+로컬 둘 다 가진 것만 mode를 앎 (시험용 가짜 AI는 모름)
-        # 와이파이가 끊겨 로컬 AI만 쓸 때는 LOCAL_CHAT_SEC까지만 기다림 (11/30 실사용 시험: CPU에서 64초)
-        late = threading.Event() if mode == "local" and hybrid else None
+        # 와이파이가 끊겼거나 사용자가 로컬 AI를 골랐을 때도 LOCAL_CHAT_SEC까지만 기다림 (CPU에서 64초+ 방지)
+        late = threading.Event() if (mode == "local" or user_local) and hybrid else None
         timer = threading.Timer(LOCAL_CHAT_SEC, late.set) if late else None
         if timer:
             timer.daemon = True
             timer.start()
-        for attempt in range(2):
-            try:
-                with usage.purpose("chat"):
-                    sysmsg, schema = ((AGENT_SYSTEM + LOCAL_SHORT, LOCAL_SCHEMA) if mode == "local" or user_local
-                                      else (AGENT_SYSTEM, AGENT_SCHEMA))
-                    r = (self.llm.chat_custom(sysmsg, content, schema, cancel=late, mode=mode) if late
-                         else self.llm.chat_custom(sysmsg, content, schema, mode=mode) if mode != "auto" and hybrid
-                         else self.llm.chat_custom(sysmsg, content, schema))
-                out = _parse(r)
-                if out.get("action") not in ACTIONS:
-                    raise ValueError(f"모르는 action {out.get('action')!r}")
-                if out["action"] == "plan":
-                    for s in (out.get("plan") or {}).get("steps") or []:
-                        if isinstance(s, dict) and s.get("do") == "connect" and str(s.get("bssid") or "").strip() in (aps or {}):
-                            s["bssid"] = aps[str(s["bssid"]).strip()]
-                    out["plan"] = planlib.validate(out.get("plan") or {}, rooms)
-                out["quick"] = [str(q)[:20] for q in (out.get("quick") or [])][:3]
-                out["reply"] = str(out.get("reply") or "")[:300]
-                out["source"] = (r or {}).get("source") or "ai"
-                out["model"] = (r or {}).get("model") or getattr(self.llm, "model", "")
-                out["ms"] = int((time.perf_counter() - t0) * 1000)
-                out["invented"] = invented_numbers(out["reply"], context, text, history)
-                # 규칙이 AI 답을 통째로 바꾸는 건 노트북 안 작은 AI(로컬)일 때만 (12/2). Gemini 답은 그대로 믿음:
-                # 실제로 Gemini는 해로운 부탁을 스스로 거절했고, 덮어쓰기는 맞는 답을 버리기만 했음 (실사용 #13 '수업인데 1시간동안'
-                # → 규칙 '못 함', 처음 보는 #15 '줌 끄면 원래대로'는 pin과 guard 표현 차이로 덮어씀). 안전은 틀 검사·gateway가 지킴
-                if out["source"] != "gemini":
-                    rule = quick_parse(text, rooms, here, tasks)
-                    rp, ap_ = (rule or {}).get("plan") or {}, (out.get("plan") or {}) if out.get("action") == "plan" else {}
-                    r_steps = [st.get("do") for st in rp.get("steps") or []]
-                    special = (rp.get("when") or {}).get("type") in ("app_start", "quality_bad", "room_visible")
-                    clear = rule and (rule.get("action") in ("cancel", "cannot") or r_steps == ["release"] or (
-                        special and ((ap_.get("when") or {}).get("type") != rp["when"]["type"] or
-                                     ("guard" in r_steps and not any(st.get("do") == "guard" for st in ap_.get("steps") or [])))))
-                    if clear and (out.get("action") != rule.get("action") or special):   # 고정 풀기·취소·할 수 없는 일·앱 기준은 말이 분명하면 규칙대로
-                        return rule | {"ms": out["ms"], "checked": [f"AI {out.get('action')} → 규칙 {rule.get('action')}"]}
-                    if out.get("action") == "plan" and question_kind(text, rooms, here):   # 묻는 말을 작업으로 읽음 (12/1 로컬 AI)
-                        return rule_question(text, rooms, here, out["ms"], "질문을 작업으로 잘못 알아들어서") | {
-                            "checked": ["AI plan → 묻는 말이라 기록 답"]}
-                return check_against_words(out, text, rooms, here)
-            except planlib.PlanError as e:      # 틀을 어긴 계획: 무엇이 틀렸는지 알려 주고 한 번 더
-                err = str(e)
-                content += f"\n\n[넷닥] 방금 계획이 틀에 맞지 않아요: {err}. 부품 목록 안에서 고쳐서 다시."
-            except Exception as e:
-                err = f"{type(e).__name__}: {e}"
-                break
-        if timer:
-            timer.cancel()
+        try:
+            for attempt in range(2):
+                try:
+                    with usage.purpose("chat"):
+                        sysmsg, schema = ((AGENT_SYSTEM + LOCAL_SHORT, LOCAL_SCHEMA) if mode == "local" or user_local
+                                          else (AGENT_SYSTEM, AGENT_SCHEMA))
+                        r = (self.llm.chat_custom(sysmsg, content, schema, cancel=late, mode=mode) if late
+                             else self.llm.chat_custom(sysmsg, content, schema, mode=mode) if mode != "auto" and hybrid
+                             else self.llm.chat_custom(sysmsg, content, schema))
+                    out = _parse(r)
+                    if out.get("action") not in ACTIONS:
+                        raise ValueError(f"모르는 action {out.get('action')!r}")
+                    raw_until = None
+                    if out["action"] == "plan":
+                        raw_plan = out.get("plan") or {}
+                        raw_until = raw_plan.get("until") if isinstance(raw_plan, dict) else None
+                        for s in (raw_plan.get("steps") if isinstance(raw_plan, dict) else None) or []:
+                            if isinstance(s, dict) and s.get("do") == "connect" and str(s.get("bssid") or "").strip() in (aps or {}):
+                                s["bssid"] = aps[str(s["bssid"]).strip()]
+                        out["plan"] = planlib.validate(raw_plan, rooms)
+                    out["quick"] = [str(q)[:20] for q in (out.get("quick") or [])][:3]
+                    out["reply"] = str(out.get("reply") or "")[:300]
+                    out["source"] = (r or {}).get("source") or "ai"
+                    out["model"] = (r or {}).get("model") or getattr(self.llm, "model", "")
+                    out["ms"] = int((time.perf_counter() - t0) * 1000)
+                    out["invented"] = invented_numbers(out["reply"], context, text, history)
+                    # 규칙이 AI 답을 통째로 바꾸는 건 노트북 안 작은 AI(로컬)일 때만 (12/2). Gemini 답은 그대로 믿음:
+                    # 실제로 Gemini는 해로운 부탁을 스스로 거절했고, 덮어쓰기는 맞는 답을 버리기만 했음 (실사용 #13 '수업인데 1시간동안'
+                    # → 규칙 '못 함', 처음 보는 #15 '줌 끄면 원래대로'는 pin과 guard 표현 차이로 덮어씀). 안전은 틀 검사·gateway가 지킴
+                    if out["source"] != "gemini":
+                        rule = quick_parse(text, rooms, here, tasks)
+                        rp, ap_ = (rule or {}).get("plan") or {}, (out.get("plan") or {}) if out.get("action") == "plan" else {}
+                        r_steps = [st.get("do") for st in rp.get("steps") or []]
+                        special = (rp.get("when") or {}).get("type") in ("app_start", "quality_bad", "room_visible")
+                        clear = rule and (rule.get("action") in ("cancel", "cannot") or r_steps == ["release"] or (
+                            special and ((ap_.get("when") or {}).get("type") != rp["when"]["type"] or
+                                         ("guard" in r_steps and not any(st.get("do") == "guard" for st in ap_.get("steps") or [])))))
+                        if clear and (out.get("action") != rule.get("action") or special):   # 고정 풀기·취소·할 수 없는 일·앱 기준은 말이 분명하면 규칙대로
+                            return rule | {"ms": out["ms"], "checked": [f"AI {out.get('action')} → 규칙 {rule.get('action')}"]}
+                        if out.get("action") == "plan" and question_kind(text, rooms, here):   # 묻는 말을 작업으로 읽음 (12/1 로컬 AI)
+                            return rule_question(text, rooms, here, out["ms"], "질문을 작업으로 잘못 알아들어서") | {
+                                "checked": ["AI plan → 묻는 말이라 기록 답"]}
+                    return check_against_words(out, text, rooms, here, raw_until=raw_until)
+                except planlib.PlanError as e:      # 틀을 어긴 계획: 무엇이 틀렸는지 알려 주고 한 번 더
+                    err = str(e)
+                    content += f"\n\n[넷닥] 방금 계획이 틀에 맞지 않아요: {err}. 부품 목록 안에서 고쳐서 다시."
+                except Exception as e:
+                    err = f"{type(e).__name__}: {e}"
+                    break
+        finally:
+            if timer:
+                timer.cancel()
         ms = int((time.perf_counter() - t0) * 1000)
         if late is not None and late.is_set():
             q = rule_question(text, rooms, here, ms, f"노트북 안의 AI가 {LOCAL_CHAT_SEC}초 넘게 걸려서", "로컬 AI 시간 초과")
@@ -629,9 +669,9 @@ class Agent:
         args = (ADVISE_SYSTEM, json.dumps(situation, ensure_ascii=False, default=str), ADVISE_SCHEMA)
         try:
             with usage.purpose("advise"):
-                r = (self.llm.chat_custom(*args, mode="external", timeout=ADVISE_SEC)
+                r = (self.llm.chat_custom(*args, mode="external", timeout=ADVISE_SEC, rest_on_fail=False)
                      if hasattr(self.llm, "_try_external") else self.llm.chat_custom(*args))
+            d = _parse(r)
         except Exception:
             return None
-        d = _parse(r)
         return {"move": bool(d.get("move")), "why": str(d.get("why") or "")[:120]}

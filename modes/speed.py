@@ -359,72 +359,90 @@ def run_speed(findings: list, *, backend, emit: Callable[[str, dict], None], pla
 
     best = base
     trials = []
-    for it in items:
-        rx, key, name = it["rx"], it["key"], it["name"]
-        ts = time.monotonic()
-
-        def rec(result, message, **more):
-            trials.append({"rx": rx, "key": key, "name": name, "result": result, "message": message,
-                           "sec": round(time.monotonic() - ts, 1), **more})
-        if netdoc_cancel.requested():
-            rec("skipped", "취소")
-            continue
-        if time.monotonic() - t0 > time_limit:
-            rec("skipped", "시간 제한")
-            continue
-        if "ap" not in it and rx not in candidates(fs):   # 앞에서 남긴 것으로 필요 없어짐 (예: 5GHz가 됐으면 P09는 안 함)
-            rec("skipped", "앞 처방으로 필요 없어짐")
-            emit("speed_result", trials[-1])
-            continue
-        ctx = getattr(backend, "ctx", {})
-        args = dict(it["args"]) if "args" in it else engine.apply_args(rx, ctx, fs)
-        if "ap" in it and (ctx.get("adapter") or {}).get("guid"):
-            args["Guid"] = ctx["adapter"]["guid"]
-        emit("speed_try", {"rx": rx, "key": key, "name": name, "why": it["why"]})
-        peer = (fs["C02"].metrics.get("band_peer") or {}) if fs.get("C02") else {}
-        where.clear()
-        where.update({"ssid": it["ap"]["ssid"], "bssid": it["ap"]["bssid"]} if "ap" in it
-                     else {"ssid": peer.get("ssid"), "bssid": peer.get("bssid")} if rx == "P25" else here)
-        b = backend.call(rx, "backup", args, source)
-        if not b.get("ok"):
-            rec("failed", f"백업 실패: {b.get('error')}")
-            continue
-        bk = b.get("data") or {}
-        r = backend.call(rx, "apply", args, source)
-        if not r.get("ok"):
-            backend.call(rx, "restore", engine.restore_args(rx, ctx, bk), source)
-            rec("failed", f"적용 실패: {r.get('error')}")
-            emit("speed_result", trials[-1])
-            continue
-        time.sleep(SETTLE_SEC.get(rx, 3) * getattr(backend, "wait_scale", 1.0))
-        new = take(f"{name} 후")
-        broken = not new.get("ok") or (not metered and new.get("down_mbps") is None)
-        ok, msg = (False, "적용 후 측정 실패 (연결이 끊겼을 수 있음)") if broken else better(new, best, noise, metered)
-        if ok:
-            best = new
-            here = dict(where)
-            if hasattr(backend, "wifi"):          # 남긴 처방으로 와이파이 상태가 바뀜 → 다음 후보 판단에 반영
-                fs = fs | backend.wifi()
-            rec("kept", msg)
-        else:
-            backend.call(rx, "restore", engine.restore_args(rx, ctx, bk), source)
-            rec("reverted", msg)
-        if store:
-            store.save_action(run_id, rx, approved=True, backup=bk, result=trials[-1],
-                              rolled_back=trials[-1]["result"] == "reverted")
-        emit("speed_result", trials[-1])
-
-    # 다른 공유기에 붙어 봤으면 '이 공유기에만' 묶인 연결을 풀어 Windows가 다시 옮겨 다닐 수 있게 (modes/roam.release)
     release, moved_by_windows = None, False
-    ap_tried = [t for t in trials if t["key"].startswith("AP-") and t["result"] in ("kept", "reverted")
-                or t["key"].startswith("AP-") and "적용 실패" in t.get("message", "")]
-    if ap_tried:
-        from . import roam
-        worse = ({t["key"][3:] for t in ap_tried} | {str(c2.get("bssid") or "")}) - {str(here.get("bssid") or "")}
-        release = roam.release(backend, c2.get("profile") or c2.get("ssid"), here.get("bssid"), worse, emit)
-        if release.get("bssid") and release["bssid"] != str(here.get("bssid") or "").lower():
-            here["bssid"] = release["bssid"]          # Windows가 다른(재 보지 않은) 공유기를 골랐으면 마지막 측정이 그곳
-            moved_by_windows = True
+    pinned_ap = False
+
+    def _safe_restore(rx: str, ctx: dict, bk: dict) -> str:
+        rargs = engine.restore_args(rx, ctx, bk)
+        if rargs is None:
+            return " (복원할 백업값 없음)"
+        try:
+            rr = backend.call(rx, "restore", rargs, source)
+        except Exception as e:
+            return f" (되돌리기 실패: {type(e).__name__}: {e})"
+        return "" if rr.get("ok") else f" (되돌리기 실패: {rr.get('error')})"
+
+    try:
+        for it in items:
+            rx, key, name = it["rx"], it["key"], it["name"]
+            ts = time.monotonic()
+
+            def rec(result, message, **more):
+                trials.append({"rx": rx, "key": key, "name": name, "result": result, "message": message,
+                               "sec": round(time.monotonic() - ts, 1), **more})
+            if netdoc_cancel.requested():
+                rec("skipped", "취소")
+                continue
+            if time.monotonic() - t0 > time_limit:
+                rec("skipped", "시간 제한")
+                continue
+            if "ap" not in it and rx not in candidates(fs):   # 앞에서 남긴 것으로 필요 없어짐 (예: 5GHz가 됐으면 P09는 안 함)
+                rec("skipped", "앞 처방으로 필요 없어짐")
+                emit("speed_result", trials[-1])
+                continue
+            ctx = getattr(backend, "ctx", {})
+            args = dict(it["args"]) if "args" in it else engine.apply_args(rx, ctx, fs)
+            if "ap" in it and (ctx.get("adapter") or {}).get("guid"):
+                args["Guid"] = ctx["adapter"]["guid"]
+            emit("speed_try", {"rx": rx, "key": key, "name": name, "why": it["why"]})
+            peer = (fs["C02"].metrics.get("band_peer") or {}) if fs.get("C02") else {}
+            where.clear()
+            where.update({"ssid": it["ap"]["ssid"], "bssid": it["ap"]["bssid"]} if "ap" in it
+                         else {"ssid": peer.get("ssid"), "bssid": peer.get("bssid")} if rx == "P25" else here)
+            b = backend.call(rx, "backup", args, source)
+            if not b.get("ok"):
+                rec("failed", f"백업 실패: {b.get('error')}")
+                continue
+            bk = b.get("data") or {}
+            if "ap" in it or rx in ("P24", "P25"):
+                pinned_ap = True
+            r = backend.call(rx, "apply", args, source)
+            if not r.get("ok"):
+                rerr = _safe_restore(rx, ctx, bk)
+                rec("failed", f"적용 실패: {r.get('error')}{rerr}")
+                emit("speed_result", trials[-1])
+                continue
+            time.sleep(SETTLE_SEC.get(rx, 3) * getattr(backend, "wait_scale", 1.0))
+            new = take(f"{name} 후")
+            broken = not new.get("ok") or (not metered and new.get("down_mbps") is None)
+            ok, msg = (False, "적용 후 측정 실패 (연결이 끊겼을 수 있음)") if broken else better(new, best, noise, metered)
+            if ok:
+                best = new
+                here = dict(where)
+                if hasattr(backend, "wifi"):          # 남긴 처방으로 와이파이 상태가 바뀜 → 다음 후보 판단에 반영
+                    fs = fs | backend.wifi()
+                rec("kept", msg)
+            else:
+                rerr = _safe_restore(rx, ctx, bk)
+                rec("reverted", f"{msg}{rerr}")
+            if store:
+                store.save_action(run_id, rx, approved=True, backup=bk, result=trials[-1],
+                                  rolled_back=trials[-1]["result"] == "reverted")
+            emit("speed_result", trials[-1])
+    finally:
+        # 다른 공유기에 붙어 봤으면 예외가 나더라도 '이 공유기에만' 묶인 연결을 풀어 Windows가 다시 옮겨 다닐 수 있게
+        ap_tried = [t for t in trials if t["key"].startswith("AP-") and t["result"] in ("kept", "reverted")
+                    or t["key"].startswith("AP-") and "적용 실패" in t.get("message", "")]
+        if ap_tried or pinned_ap:
+            from . import roam
+            worse = ({t["key"][3:] for t in ap_tried} | {str(c2.get("bssid") or "")}) - {str(here.get("bssid") or "")}
+            try:
+                release = roam.release(backend, c2.get("profile") or c2.get("ssid"), here.get("bssid"), worse, emit)
+                if release.get("bssid") and release["bssid"] != str(here.get("bssid") or "").lower():
+                    here["bssid"] = release["bssid"]          # Windows가 다른(재 보지 않은) 공유기를 골랐으면 마지막 측정이 그곳
+                    moved_by_windows = True
+            except Exception:
+                pass
     where.clear()
     where.update(here)
     final = (take("마지막 측정") if (any(t["result"] == "kept" for t in trials) or moved_by_windows)

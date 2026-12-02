@@ -8,7 +8,12 @@ $ProgressPreference = 'SilentlyContinue'
 $bdir = Join-Path $env:ProgramData 'NetDoc\backup'
 function Done($ok, $data, $err) { [ordered]@{ ok = $ok; action = $Action; data = $data; error = $err } | ConvertTo-Json -Depth 8 -Compress; exit 0 }
 function New-BackupFile([string]$rx, $obj) {
+    $created = -not (Test-Path $bdir)
     New-Item -ItemType Directory -Force -Path $bdir | Out-Null
+    if ($created) {
+        # Restrict backup folder to SYSTEM and Administrators so unprivileged processes cannot tamper with backup JSON
+        & icacls.exe $bdir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' 2>&1 | Out-Null
+    }
     $f = Join-Path $bdir ($rx + '-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.json')
     # -InputObject: an empty list must still be written as [] (piping @() writes nothing and no file is made)
     ConvertTo-Json -InputObject $obj -Depth 8 | Set-Content -Path $f -Encoding UTF8

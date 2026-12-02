@@ -8,12 +8,14 @@
 from __future__ import annotations
 
 import asyncio
+import hmac
 import json
+import secrets
 import sys
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -67,8 +69,10 @@ def _on_exit(fn) -> None:
 
 
 def create_app(*, store: Store | None = None, llm: OllamaClient | None = None, runs_dir=None,
-               port: int = PORT, warmup: bool = True, assistant=None) -> FastAPI:
-    """warmup=False(테스트): AI 예열도, 비서의 배경 작업(위치 묻기·고정 풀기)도 띄우지 않음"""
+               port: int = PORT, warmup: bool = True, assistant=None, auth_token: str | None = None) -> FastAPI:
+    """warmup=False(테스트): AI 예열도, 비서의 배경 작업(위치 묻기·고정 풀기)도 띄우지 않음.
+    실제 실행(warmup=True)에서는 실행마다 난수 토큰을 발급해 화면(index.html)에만 심고 X-NetDoc 헤더로 검사한다."""
+    token = auth_token if auth_token is not None else (secrets.token_urlsafe(24) if warmup else "1")
     store = store or Store()
     if llm is None:
         # 외부 AI(Gemini) 먼저, 인터넷이 안 되거나 실패하면 로컬 AI(Ollama netdoc)
@@ -98,6 +102,7 @@ def create_app(*, store: Store | None = None, llm: OllamaClient | None = None, r
     app.state.orch = orch
     app.state.store = store
     app.state.assistant = asst
+    app.state.auth_token = token
     app.include_router(make_router(lambda: asst))
 
     @app.middleware("http")
@@ -109,7 +114,7 @@ def create_app(*, store: Store | None = None, llm: OllamaClient | None = None, r
             origin = request.headers.get("origin")
             if origin and origin not in allowed_origins:
                 return JSONResponse({"detail": "다른 사이트에서 온 요청은 받지 않습니다"}, status_code=403)
-            if request.headers.get("x-netdoc") != "1":
+            if not hmac.compare_digest(request.headers.get("x-netdoc", ""), token):
                 return JSONResponse({"detail": "넷닥 화면에서 온 요청이 아닙니다"}, status_code=403)
         resp = await call_next(request)
         resp.headers["Cache-Control"] = "no-store"
@@ -118,7 +123,10 @@ def create_app(*, store: Store | None = None, llm: OllamaClient | None = None, r
 
     @app.get("/")
     def index():
-        return FileResponse(WEB / "index.html")
+        html = (WEB / "index.html").read_text(encoding="utf-8")
+        meta = f'<meta name="netdoc-token" content="{token}">'
+        html = html.replace("</head>", f"  {meta}\n</head>", 1) if "</head>" in html else meta + html
+        return HTMLResponse(html)
 
     @app.get("/api/ai/usage")
     def ai_usage():

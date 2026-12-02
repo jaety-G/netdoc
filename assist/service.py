@@ -71,6 +71,7 @@ class Assistant:
         self._live = deque(maxlen=LIVE_KEEP)
         self._live_events = deque(maxlen=120)
         self._live_seen = 0.0
+        self._live_lock = threading.Lock()
         self._live_thread: threading.Thread | None = None
         self._live_bssid: str | None = None
         self._live_mono = 0.0                       # 마지막 실시간 기록을 잰 때 (time.monotonic)
@@ -357,7 +358,8 @@ class Assistant:
         if cur.get("connected"):
             lq = quality.text({"connected": bool(last["connected"]), "rtt_ms": last["rtt_ms"], "loss": last["loss"] or 0,
                                "jitter_ms": last["jitter_ms"]}) if last else "아직 안 잼"
-            lines.append(f"[지금 연결] {cur.get('ssid')} {self.brain.ap_name(cur.get('bssid'), cur.get('band'))}, "
+            # 개인정보: 개인 핫스팟·집 와이파이 이름(SSID)은 외부 AI로 보내지 않고 공유기 이름만 전달
+            lines.append(f"[지금 연결] {self.brain.ap_name(cur.get('bssid'), cur.get('band'))}, "
                          f"신호 {cur.get('quality')}%, 최근 품질 {lq}, 고정 {'함' if self.brain.pinned_by else '안 함'}")
         else:
             lines.append("[지금 연결] 와이파이 연결 안 됨")
@@ -525,9 +527,10 @@ class Assistant:
             return {"points": [], "events": [], "now": None, "moving": False, "here": None, "pinned": False,
                     "guarding": False, "tasks": [], "ai_why": self.ai_why(), "ai": self._ai_state(),
                     "sim": bool(getattr(self.net, "sim", False)), "fix_job": self.fix_job, "need_place": True}
-        if self._live_thread is None or not self._live_thread.is_alive():
-            self._live_thread = threading.Thread(target=self._live_loop, name="assist-live", daemon=True)
-            self._live_thread.start()
+        with self._live_lock:
+            if self._live_thread is None or not self._live_thread.is_alive():
+                self._live_thread = threading.Thread(target=self._live_loop, name="assist-live", daemon=True)
+                self._live_thread.start()
         pts = list(self._live)
         last = pts[-1] if pts else None
         act = self.runner.active()
